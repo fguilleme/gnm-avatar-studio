@@ -1,0 +1,119 @@
+# GNM Avatar Studio
+
+[Français](README.md) · **English**
+
+Create a 3D avatar from a portrait, style its hair and makeup, and export it as a GLB file. In the Player, you can talk to your avatar hands-free and watch its lips move in sync with its voice. GNM Avatar Studio is an independent project and is not affiliated with Google.
+
+## Install with one command
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
+```
+
+Use a dedicated **Linux x86-64** server with `curl`, internet access, and root or sudo privileges. We recommend Ubuntu 24.04, at least 16 GB of RAM, and about 30 GB of free disk space for builds and caches. Review [install.sh](install.sh) and the [deployment scripts](deploy/) before running remote code with elevated privileges.
+
+The installer installs system packages with `apt`, downloads the source code and model weights, builds the inference engines, creates a synthetic demo avatar, and starts Studio. This can take several minutes. You don't need Docker, systemd, a hosted LLM account, or a subscription.
+
+**By default, no API key is required.** The local setup uses Hermes with quantized Qwen3 4B Instruct 2507 through llama.cpp, faster-whisper `small` for speech recognition, and Qwen3-TTS 0.6B for speech synthesis.
+
+**If `OPENROUTER_API_KEY` is already set**, the first installation selects OpenRouter instead of the local LLM. This may incur charges. To keep the LLM local, replace `| sh` with `| GNM_LLM_URL=local sh` in the install command.
+
+## Connect to Studio
+
+### RunPod
+
+1. Choose an Ubuntu **CUDA devel** image with `nvcc` and working NVIDIA drivers to accelerate llama.cpp and Qwen TTS. Use a private, persistent volume.
+2. Add **17821 to the Pod's HTTP ports**, not its public TCP ports. The proxy must support WebSockets and preserve the `Host` header. See [RunPod's port configuration guide](https://docs.runpod.io/pods/configuration/expose-ports).
+3. Run the install command. The installer detects `RUNPOD_POD_ID`, installs Studio in `/workspace/gnm-avatar-studio`, and prints the address: `https://<POD_ID>-17821.proxy.runpod.net/`.
+
+### Other Linux servers
+
+Studio installs in `$HOME/gnm-avatar-studio` and listens on the loopback interface by default. From your client computer, open an SSH tunnel, replacing `user@server` with your SSH destination:
+
+```sh
+ssh -N -L 17821:127.0.0.1:17821 user@server
+```
+
+Keep the tunnel open and visit `http://127.0.0.1:17821/`. For phone access, use an HTTPS reverse proxy with WebSocket support, set `GNM_PROXY=1` at installation, and block direct access to the unencrypted port.
+
+### Sign in and start talking
+
+The installer prints a private access token in an interactive terminal. To retrieve it later, run `./gnm token` from the installation directory. Enter it in **Studio access token**. Open `/player?talk=1` on your Studio server, select **Mains libres** (hands-free), and grant microphone access. The microphone requires HTTPS or a trusted local origin.
+
+## Choose a different LLM on first install
+
+### OpenRouter
+
+Add `OPENROUTER_API_KEY` to your Pod secrets and run the standard install command. To select a specific model, use its OpenRouter ID:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | GNM_LLM_MODEL=qwen/qwen3-30b-a3b-instruct-2507 sh
+```
+
+### PolyStrata, vLLM, or another Chat Completions API
+
+Start the inference server first. The installer does **not** install PolyStrata. Supply the base URL without `/chat/completions` and replace `my-model` with the exact ID of the loaded model. If the server requires authentication, provide `GNM_LLM_KEY` as a secret.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | GNM_LLM_URL=http://127.0.0.1:8081/v1 GNM_LLM_MODEL=my-model sh
+```
+
+Remote endpoints must use HTTPS. Hermes requires a context window of at least 64,000 tokens. Set `GNM_HERMES=0` to use a model with a smaller context window or stream responses directly from the provider over SSE.
+
+Hermes runs in isolation without tools, a gateway, or shared memory. It receives only a short conversation history from the current WebSocket session. When a turn uses web sources, Studio sends it directly to the configured model without tools.
+
+## Customize your installation
+
+Studio keeps `config.json` and `token` in the installation directory, outside the Git checkout. Both files have permissions `0600`. The installer reads the settings below **only when it creates `config.json`**. After that, edit the JSON file instead of the scripts.
+
+API keys are stored in plain text. Protect the volume, backups, and `services.log`. Never share the Studio token. When switching providers, clear the old `key` before changing the URL.
+
+| Initial environment variable | JSON field | Purpose |
+| --- | --- | --- |
+| `GNM_LLM_URL` / `GNM_LLM_MODEL` / `GNM_LLM_KEY` | `url`, `model`, `key` | `local` downloads the default GGUF model. In local mode, `model` is an alias, not a way to download a different model. The OpenRouter base URL is `https://openrouter.ai/api/v1`. |
+| `GNM_PERSONA` | `persona` | Instructions for the avatar's tone, style, or personality. |
+| `GNM_HERMES` | `hermes` | `1` to enable Hermes or `0` to bypass it. Use `true` or `false` in JSON. |
+| `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | Defaults to `small` with automatic language detection. To specify a language, use `fr`, `en`, or `ru`. |
+| `GNM_WHISPER_DEVICE` | `whisper_device` | Defaults to `cpu` with int8 inference. `cuda` requires CUDA and cuDNN libraries compatible with CTranslate2. |
+| `GNM_ACCEL` | `accel` | `auto`, `cuda`, or `cpu` for the native engines. If `nvcc` or a visible NVIDIA GPU is missing, `auto` builds for CPU. ROCm is not detected automatically. |
+| `GNM_PORT` / `GNM_PROXY` | `port`, `proxy` | Studio port and proxy mode. Proxy mode listens on all interfaces and sets a Secure cookie. Use it only behind a proxy that terminates TLS. |
+| `GNM_DEMO` | `demo` | Set to `0` to skip the demo avatar. |
+
+Additional installer options:
+
+- `GNM_HOME`: absolute path to a new, private installation directory.
+- `GNM_JOBS`: number of parallel build jobs (default: `4`).
+- `GNM_SKIP_APT=1`: skip system package installation only if the prerequisites listed in `install.sh` are already installed.
+
+The internal `llm_port` and `tts_port` listen only on the loopback interface.
+
+## Manage and update Studio
+
+Run these commands from the installation directory, **not** from `app/`:
+
+```sh
+./gnm status
+./gnm stop
+# Edit config.json if needed, then install missing dependencies and restart:
+bash app/deploy/setup.sh
+```
+
+To start an existing installation after a Pod restart, run `./gnm start`. The installer does not create a system startup service.
+
+Running the original install command again resumes an interrupted setup without replacing your portraits, settings, or access token. It does not update an existing checkout. To update Studio, back up your volume first, then run:
+
+```sh
+./gnm stop
+git -C app pull --ff-only
+bash app/deploy/setup.sh
+```
+
+If startup fails, check `services.log`. If the CUDA build fails, set `accel` to `cpu` in `config.json` and rerun `bash app/deploy/setup.sh`.
+
+## Privacy and licenses
+
+Studio is designed for one user. A single token grants access to the entire library. Portraits and GLB files are stored in `app/avatars/`. The browser stores each avatar's appearance settings and personal backgrounds.
+
+Whisper and Qwen TTS process audio on your server. A remote LLM receives text, conversation history, and, when relevant, search excerpts. **Automatic web search can send search terms to external services even when the LLM is local.** To prevent this, select **Désactivée dans GNM** (disabled in GNM) in the web search settings. Initial downloads require internet access.
+
+See [NOTICE](NOTICE) and [LICENSE](LICENSE). Third-party models and dependencies are downloaded separately and remain subject to their own licenses: [GNM](https://github.com/google/GNM), [Hermes](https://github.com/NousResearch/hermes-agent), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), and [Qwen3 TTS GGUF](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).
