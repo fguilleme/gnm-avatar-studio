@@ -104,6 +104,6 @@ async def agent_reply(url, body):
                 await proc.wait()
         if proc.returncode:
             raise ValueError(
-                "Hermes : génération impossible. Vérifie le fournisseur et le modèle."
+                "Hermes could not generate a reply. Check the provider and model."
             )
         return json.loads(out)

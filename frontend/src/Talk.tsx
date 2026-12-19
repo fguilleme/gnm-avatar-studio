@@ -17,11 +17,11 @@ import type { View } from "./Stage";
 import "./voice.css";
 import previewURL from "./mic-worklet.js?url&no-inline";
 const labels = {
-  idle: "Disponible",
-  listening: "Écoute",
-  thinking: "Réflexion",
-  speaking: "Parole",
-  reacting: "Réaction",
+  idle: "Ready",
+  listening: "Listening",
+  thinking: "Thinking",
+  speaking: "Speaking",
+  reacting: "Reacting",
 };
 // Do not rely on the delayed compatibility click to close settings or
 // release a microphone. Never synthesize a gesture that starts capture.
@@ -29,7 +29,7 @@ function touchControl(e: React.TouchEvent<HTMLElement>) {
   if (!e.cancelable || e.touches.length || e.changedTouches.length !== 1)
     return;
   const { clientX, clientY } = e.changedTouches[0];
-  e.preventDefault(); // a second click on Arrêter would turn the mic back on
+  e.preventDefault(); // a second click on Stop would turn the mic back on
   if (e.currentTarget.contains(document.elementFromPoint(clientX, clientY)))
     e.currentTarget.click();
 }
@@ -71,7 +71,7 @@ export default function Talk({
     [active, R] = useState(false),
     [text, T] = useState(""),
     [caption, C] = useState(""),
-    [phase, P] = useState("Connexion…"),
+    [phase, P] = useState("Connecting…"),
     [missed, setMissed] = useState<string[]>([]),
     [fault, setFault] = useState(false),
     [voices, V] = useState<string[]>([]),
@@ -273,14 +273,14 @@ export default function Talk({
     const listen = () => {
       if (!current() || !stream) return;
       if (document.hidden || context?.state !== "running")
-        return fail("Écoute suspendue. Relance Mains libres.");
+        return fail("Listening paused. Restart hands-free mode.");
       gate.resume();
       listening = true;
       const track = stream.getAudioTracks()[0];
       track.enabled = true;
       R(true);
       state("listening");
-      P(track.muted ? "Micro muet" : "À toi de parler");
+      P(track.muted ? "Microphone muted" : "Your turn");
     };
     loop.current = {
       stop() {
@@ -303,11 +303,11 @@ export default function Talk({
       },
     };
     setAuto(true);
-    P("Ouverture du micro…");
+    P("Starting microphone…");
     try {
       context = new AudioContext();
       if (!context.audioWorklet || context.sampleRate < 16000)
-        return fail("Mains libres indisponible. Utilise la dictée manuelle.");
+        return fail("Hands-free mode is unavailable. Try manual dictation.");
       const ready = Promise.all([
         context.resume(),
         context.audioWorklet.addModule(previewURL),
@@ -328,19 +328,19 @@ export default function Talk({
       await Promise.all([ready, request]);
       if (!current() || !stream) return;
       const track = stream.getAudioTracks()[0];
-      track.onended = () => fail("Micro déconnecté. Réessaie.");
+      track.onended = () => fail("Microphone disconnected. Try again.");
       track.onmute = () => {
-        if (current() && listening) P("Micro muet");
+        if (current() && listening) P("Microphone muted");
       };
       track.onunmute = () => {
-        if (current() && listening) P("À toi de parler");
+        if (current() && listening) P("Your turn");
       };
       node = new AudioWorkletNode(context, "whisper-preview", {
         numberOfOutputs: 0,
         channelCount: 1,
         channelCountMode: "explicit",
       });
-      node.onprocessorerror = () => fail("Micro interrompu. Réessaie.");
+      node.onprocessorerror = () => fail("Microphone interrupted. Try again.");
       node.port.onmessage = ({ data }: { data: ArrayBuffer }) => {
         const ws = socket.current;
         if (!current() || !listening || track.muted || ws?.readyState !== 1)
@@ -355,7 +355,7 @@ export default function Talk({
           setSources([]);
           C("");
           state("listening", true);
-          P("Je t’écoute…");
+          P("Listening…");
           send("user.speech.started", { stream: canPreview.current });
         }
         if (result.kind === "end") {
@@ -363,7 +363,7 @@ export default function Talk({
           track.enabled = false;
           R(false);
           state("thinking");
-          P("Transcription…");
+          P("Transcribing…");
           awaitingReply = true;
           generating.current = true;
           send("user.speech.ended", {
@@ -384,7 +384,7 @@ export default function Talk({
       listen();
     } catch {
       fail(
-        "Micro indisponible. Vérifie l’autorisation ou utilise la dictée manuelle.",
+        "Microphone unavailable. Check permissions or try manual dictation.",
       );
     }
   }
@@ -431,7 +431,7 @@ export default function Talk({
         clear();
         O(false);
         state("idle");
-        P("Reconnexion…");
+        P("Reconnecting…");
         retry = window.setTimeout(connect, 1800);
       };
       ws.onmessage = (e) => {
@@ -465,7 +465,7 @@ export default function Talk({
             state("thinking");
             break;
           case "assistant.web.started":
-            P("Recherche Internet…");
+            P("Searching the web…");
             break;
           case "assistant.web.unavailable":
             setSources([]);
@@ -477,16 +477,16 @@ export default function Talk({
                 s.url.startsWith("https://"),
               ),
             );
-            P("Sources trouvées");
+            P("Sources found");
             break;
           case "assistant.response.started":
-            P("Réponse…");
+            P("Responding…");
             break;
           case "assistant.emotion": {
             mood.current = facialMood(m.performance);
             // Response metadata precedes the audio. Apply it on playback,
             // not while the listener is still waiting for synthesis.
-            if (m.text) P("Synthèse…");
+            if (m.text) P("Generating speech…");
             else state("reacting");
             break;
           }
@@ -498,11 +498,11 @@ export default function Talk({
               pcm.current.discard(m.utterance_id, m.segment, skip);
               seen.add(m.utterance_id);
               if (skip) setMissed((prev) => [...prev, m.text]);
-              else if (!playing.current) P("Nouvelle synthèse…");
+              else if (!playing.current) P("Retrying speech…");
             } catch {
               interrupt();
               setFault(true);
-              P("Flux audio incomplet");
+              P("Incomplete audio stream");
             }
             break;
           }
@@ -513,7 +513,7 @@ export default function Talk({
               pcm.current.push(m);
             } catch {
               interrupt();
-              P("Flux audio incomplet");
+              P("Incomplete audio stream");
             }
             break;
           }
@@ -539,7 +539,7 @@ export default function Talk({
                 next();
               } catch {
                 interrupt();
-                P("Synchronisation audio impossible");
+                P("Could not sync audio");
               }
               break;
             }
@@ -566,7 +566,7 @@ export default function Talk({
                 if (n === epoch.current) {
                   clear();
                   state("idle");
-                  P("Audio indisponible");
+                  P("Audio unavailable");
                 }
               });
             break;
@@ -576,21 +576,23 @@ export default function Talk({
             // committed audio before arming the same capture again.
             if (
               m.scope === "web_turn" ||
-              m.message?.startsWith("Recherche Web indisponible")
+              (m.message?.startsWith("Web search unavailable") ||
+                m.message?.startsWith("Recherche Web indisponible"))
             ) {
               pcm.current.reset();
               generating.current = false;
-              C("Je n’ai pas pu terminer cette recherche. Tu peux réessayer.");
+              C("I couldn’t finish the search. Please try again.");
               finishReply();
               break;
             }
             if (
               loop.current &&
               generating.current &&
-              m.message?.startsWith("Aucune parole reconnue")
+              (m.message?.startsWith("No speech detected") ||
+                m.message?.startsWith("Aucune parole reconnue"))
             ) {
               generating.current = false;
-              C("Je n’ai pas compris, répète.");
+              C("I didn’t catch that. Could you repeat it?");
               finishReply();
               break;
             }
@@ -599,8 +601,8 @@ export default function Talk({
             setFault(true);
             P(
               m.message?.startsWith("Transcript ")
-                ? "Synchronisation impossible"
-                : m.message || "Audio indisponible",
+                ? "Could not sync audio"
+                : m.message || "Audio unavailable",
             );
             break;
           case "assistant.interrupted":
@@ -640,13 +642,13 @@ export default function Talk({
       rec.current.stop();
       R(false);
       state("thinking");
-      P("Transcription…");
+      P("Transcribing…");
       return;
     }
     if (opening.current) return;
     interrupt();
     opening.current = true;
-    P("Ouverture du micro…");
+    P("Starting microphone…");
     const e = epoch.current;
     let context: AudioContext | undefined;
     let node: AudioWorkletNode | undefined;
@@ -687,8 +689,8 @@ export default function Talk({
         state("idle");
         P(reason);
       };
-      track.onended = () => fail("Micro déconnecté. Réessaie.");
-      r.onerror = () => fail("Erreur du micro. Réessaie.");
+      track.onended = () => fail("Microphone disconnected. Try again.");
+      r.onerror = () => fail("Microphone error. Try again.");
       r.onstart = () => {
         if (e !== epoch.current || rec.current !== r || r.state !== "recording")
           return;
@@ -701,12 +703,12 @@ export default function Talk({
         );
         send("user.speech.started", preview ? { stream: true } : {});
         state("listening");
-        P(track.muted ? "Micro muet" : "Parle");
+        P(track.muted ? "Microphone muted" : "Speak now");
         track.onmute = () => {
-          if (rec.current === r) P("Micro muet");
+          if (rec.current === r) P("Microphone muted");
         };
         track.onunmute = () => {
-          if (rec.current === r) P("Parle");
+          if (rec.current === r) P("Speak now");
         };
         if (!context) return;
         try {
@@ -792,13 +794,13 @@ export default function Talk({
         const mime = r.mimeType.split(";")[0];
         if (size > 6000000 || !size) {
           interrupt();
-          P("Enregistrement invalide");
+          P("Invalid recording");
           return;
         }
         send("user.speech.ended", { text: mime, voice, provider, model });
         socket.current?.send(new Blob(chunks, { type: mime }));
         state("thinking");
-        P("Transcription…");
+        P("Transcribing…");
       };
       r.start(500);
     } catch {
@@ -806,10 +808,10 @@ export default function Talk({
       if (e !== epoch.current) return;
       clear();
       state("idle");
-      P("Micro non disponible. Vérifie l’autorisation.");
+      P("Microphone unavailable. Check permissions.");
     }
   }
-  const previewing = active && (!auto || phase === "Je t’écoute…");
+  const previewing = active && (!auto || phase === "Listening…");
   return (
     <div className="talk">
       <div className="talktop">
@@ -823,9 +825,9 @@ export default function Talk({
         </small>
         <details ref={settings}>
           <summary onTouchEnd={touchControl}>
-            <span>Réglages</span>
+            <span>Settings</span>
             <span className="dismiss">
-              Fermer <span aria-hidden="true">×</span>
+              Close <span aria-hidden="true">×</span>
             </span>
           </summary>
           <div className="talk-options">
@@ -844,9 +846,9 @@ export default function Talk({
               ))}
             </select>
             <label className="talk-model">
-              Modèle de conversation
+              Conversation model
               <select
-                aria-label="Modèle de conversation"
+                aria-label="Conversation model"
                 disabled={!!models?.portable}
                 value={models?.portable ? "polystrata" : choice}
                 onChange={(e) => {
@@ -864,7 +866,7 @@ export default function Talk({
                 }}
               >
                 {!models?.portable && (
-                  <option value="ani">Ani · par défaut</option>
+                  <option value="ani">Ani · default</option>
                 )}
                 <option value="polystrata">
                   {models?.portable || "PolyStrata"}
@@ -881,15 +883,15 @@ export default function Talk({
               {provider === "polystrata" && (
                 <span>
                   {models
-                    ? models.polystrata || "PolyStrata indisponible"
-                    : "Vérification…"}
+                    ? models.polystrata || "PolyStrata unavailable"
+                    : "Checking…"}
                 </span>
               )}
             </label>
             <label className="talk-model">
-              Recherche Internet
+              Web search
               <select
-                aria-label="Recherche Internet"
+                aria-label="Web search"
                 value={web}
                 onChange={(e) => {
                   const next = e.target.value;
@@ -898,19 +900,19 @@ export default function Talk({
                   localStorage.setItem("web:" + id, next);
                 }}
               >
-                <option value="auto">Automatique</option>
-                <option value="manual">Sur demande</option>
-                <option value="off">Désactivée dans GNM</option>
+                <option value="auto">Automatic</option>
+                <option value="manual">On request</option>
+                <option value="off">Off in GNM</option>
               </select>
               <span>
                 {web === "auto"
-                  ? "Pose ta question directement. Les recherches utiles sont lancées automatiquement."
+                  ? "Just ask a question. The Player searches the web when needed."
                   : web === "manual"
-                    ? "Dis « Cherche sur Internet… » suivi du sujet."
-                    : "Recherche GNM coupée."}
+                    ? "Say “Search the web for” followed by a topic."
+                    : "Web search is off in GNM."}
                 {web !== "off" &&
-                  " Les termes recherchés sont transmis aux services Web."}
-                {provider === "ani" ? " Ani conserve ses propres outils." : ""}
+                  " Search terms are sent to external services."}
+                {provider === "ani" ? " Ani can still use its own tools." : ""}
               </span>
             </label>
             <select
@@ -926,10 +928,10 @@ export default function Talk({
               ))}
             </select>
             <label>
-              Mouvements de tête · {Math.round(headGain * 100)} %
+              Head movement · {Math.round(headGain * 100)} %
               <input
                 type="range"
-                aria-label="Mouvements de tête"
+                aria-label="Head movement"
                 min={0}
                 max={1.75}
                 step={0.05}
@@ -952,7 +954,7 @@ export default function Talk({
                 if (settings.current) settings.current.open = false;
               }}
             >
-              Décor du Player
+              Player background
             </button>
             <label>
               Angle
@@ -976,7 +978,7 @@ export default function Talk({
                 checked={subtitles}
                 onChange={(e) => U(e.target.checked)}
               />{" "}
-              Sous-titres
+              Captions
             </label>
           </div>
         </details>
@@ -993,7 +995,7 @@ export default function Talk({
           playback("error");
           interrupt();
           state("idle");
-          P("Lecture impossible");
+          P("Playback failed");
         }}
         onPause={() => playback("paused")}
         onEnded={() => {
@@ -1004,7 +1006,7 @@ export default function Talk({
           if (queue.current.length) next();
           else if (generating.current) {
             state("thinking");
-            P("Synthèse…");
+            P("Generating speech…");
           } else finishReply();
         }}
       />
@@ -1015,7 +1017,7 @@ export default function Talk({
       )}
       {sources.length > 0 && (
         <details className="web-sources">
-          <summary>Sources Web · {sources.length}</summary>
+          <summary>Web sources · {sources.length}</summary>
           {sources.map((s) => (
             <a
               key={s.url}
@@ -1033,8 +1035,8 @@ export default function Talk({
         <details className="missed">
           <summary>
             {missed.length === 1
-              ? "Une phrase non lue · Voir le texte"
-              : `${missed.length} phrases non lues · Voir le texte`}
+              ? "1 sentence skipped · Show text"
+              : `${missed.length} sentences skipped · Show text`}
           </summary>
           {missed.map((s, i) => (
             <div key={i}>{s}</div>
@@ -1043,7 +1045,7 @@ export default function Talk({
       )}
       {active && (
         <meter
-          aria-label="Niveau du micro"
+          aria-label="Microphone level"
           ref={meter}
           min="0"
           max="1"
@@ -1069,41 +1071,41 @@ export default function Talk({
         <button
           type="button"
           className={auto ? "hot" : ""}
-          aria-label="Mains libres"
+          aria-label="Hands-free"
           aria-pressed={auto}
           disabled={!online}
           onTouchEnd={auto ? touchControl : undefined}
           onClick={handsFree}
           title={
             auto
-              ? "Couper le micro et arrêter la conversation"
-              : "Écouter et envoyer automatiquement après une pause"
+              ? "Turn off the microphone and end the conversation"
+              : "Listen and send automatically after a pause"
           }
         >
-          {auto ? "Arrêter" : "Mains libres"}
+          {auto ? "Stop" : "Hands-free"}
         </button>
         {blocked ? (
           <button type="button" onClick={() => sound.current?.play()}>
-            Écouter
+            Listen
           </button>
         ) : (
           !auto && (
             <button
               type="button"
-              aria-label={active ? "Envoyer" : "Microphone"}
-              title={active ? "Envoyer" : "Dictée manuelle"}
+              aria-label={active ? "Send" : "Microphone"}
+              title={active ? "Send" : "Manual dictation"}
               className={active ? "hot" : ""}
               disabled={!online}
               onClick={mic}
             >
-              {active ? "Envoyer" : <Mic size={18} aria-hidden="true" />}
+              {active ? "Send" : <Mic size={18} aria-hidden="true" />}
             </button>
           )
         )}
         <input
           value={text}
           onChange={(e) => T(e.target.value)}
-          placeholder="Écrire…"
+          placeholder="Type a message…"
           aria-label="Message"
           autoComplete="off"
           enterKeyHint="send"
@@ -1113,7 +1115,7 @@ export default function Talk({
           type="button"
           onTouchEnd={touchControl}
           onClick={interrupt}
-          aria-label="Interrompre"
+          aria-label="Interrupt"
         >
           ■
         </button>

@@ -2,21 +2,21 @@
 // creases, skin texture and highlights survive the colour wash.
 export const shades = {
   rose: {
-    name: "Rosé",
+    name: "Rose",
     color: "#cc7085",
     lips: [17, -63, -23],
     cheeks: [17, -36, -13],
     eyes: [-52, -79, -54],
   },
   peach: {
-    name: "Pêche",
+    name: "Peach",
     color: "#e3926d",
     lips: [25, -39, -44],
     cheeks: [24, -22, -32],
     eyes: [-43, -67, -73],
   },
   berry: {
-    name: "Prune",
+    name: "Plum",
     color: "#974960",
     lips: [-16, -85, -27],
     cheeks: [7, -44, -10],

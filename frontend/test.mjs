@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { validateBytes } from "gltf-validator";
 import { strict as assert } from "node:assert";
 import { apply, presets, Motion, initial, target } from "./src/motion.ts";
@@ -48,7 +48,10 @@ assert.equal(
 );
 assert.equal(apply(p, { type: "gaze", eye: "left", x: 0.4, y: 0.3 }).rx, 0);
 assert.deepEqual(apply(p, { type: "state", state: "speaking" }).weights, {});
-for (const dir of readdirSync("../avatars")) {
+// Source-only checkouts have no library until the first avatar is created.
+const library = existsSync("../avatars") ? readdirSync("../avatars") : [];
+if (!library.length) console.log("No local avatars; skipping GLB validation");
+for (const dir of library) {
   if (!/^[a-f0-9]{32}$/.test(dir)) continue;
   const folder = "../avatars/" + dir + "/";
   const path =

@@ -407,7 +407,7 @@ export function Stage(props: {
       .catch((e) => {
         if (!dead)
           setError(
-            "Chargement du rig impossible : " +
+            "Could not load the rig: " +
               (e instanceof Error ? e.message : String(e)),
           );
       });
@@ -439,13 +439,13 @@ export function Stage(props: {
             <div role="status">
               {error}
               <button type="button" onClick={() => setRetry((n) => n + 1)}>
-                Réessayer
+                Retry
               </button>
             </div>
           ) : !props.id ? (
             "Import a portrait to begin"
           ) : (
-            "Chargement de l’avatar…"
+            "Loading avatar…"
           )}
         </div>
       )}

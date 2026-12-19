@@ -172,7 +172,7 @@ async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
     pcm = bytearray()
     payload = french_request(spoken, voice, emotion, "pcm", retry=bool(attempt))
     if not stream_slots.acquire(False):
-        raise HTTPException(429, "Qwen occupé")
+        raise HTTPException(429, "Qwen is busy")
     start = time.perf_counter()
     try:
         async with (
@@ -183,10 +183,10 @@ async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
         ):
             r.raise_for_status()
             if r.headers.get("content-type", "").split(";")[0] != "audio/pcm":
-                raise ValueError("Flux Qwen PCM indisponible")
+                raise ValueError("Qwen PCM stream unavailable")
             async for buf in r.aiter_bytes():
                 if len(pcm) + len(buf) > 48_000 * 48:
-                    raise ValueError("Flux Qwen trop long")
+                    raise ValueError("Qwen stream too long")
                 await send(
                     "assistant.audio.chunk",
                     utterance_id=key,
@@ -199,7 +199,7 @@ async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
     finally:
         stream_slots.release()
     if not pcm or len(pcm) % 2:
-        raise ValueError("Flux Qwen incomplet")
+        raise ValueError("Incomplete Qwen stream")
     elapsed = (time.perf_counter() - start) * 1000
     return await create(
         text, "fr", voice, emotion, as_wav(bytes(pcm), 24000), streamed=(key, elapsed)

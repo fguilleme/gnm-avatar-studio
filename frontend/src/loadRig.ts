@@ -37,7 +37,7 @@ export async function loadRig(id: string, base: string, signal: AbortSignal) {
         header.getUint32(0, true) !== 0x46546c67 ||
         header.getUint32(8, true) !== data.byteLength
       )
-        throw Error("Fichier GLB incomplet ou invalide");
+        throw Error("Incomplete or invalid GLB file");
       const g = await new GLTFLoader().parseAsync(data, base);
       let rigged = false;
       g.scene.traverse((m) => {
@@ -49,7 +49,7 @@ export async function loadRig(id: string, base: string, signal: AbortSignal) {
           g.scene.getObjectByName(n),
         )
       )
-        throw Error("Squelette GNM manquant");
+        throw Error("Missing GNM skeleton");
       if (!signal.aborted && !cached && pinned() && "caches" in window) {
         // Never pin another avatar or replace an offline copy on a failed parse.
         void caches

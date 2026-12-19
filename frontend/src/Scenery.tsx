@@ -15,6 +15,15 @@ const plates = {
   Photo: "",
 };
 type Choice = keyof typeof plates;
+// Keep the stored keys stable for existing and offline Players.
+const labels: Record<Choice, string> = {
+  Couleur: "Color",
+  Salon: "Lounge",
+  Forêt: "Forest",
+  Ville: "City",
+  Mer: "Sea",
+  Photo: "Photo",
+};
 type Decor = { name: Choice; color: string; blur: number; photo?: string };
 const initial: Decor = { name: "Couleur", color: "#343843", blur: 3 };
 function read(key: string): Decor {
@@ -111,7 +120,7 @@ export function Scenery({ id }: { id: string }) {
     } catch {
       if (pending.current === task)
         fail(
-          "Photo illisible. Choisis une image JPEG, PNG ou WebP de 20 Mo maximum.",
+          "Could not read the photo. Choose a JPEG, PNG or WebP image up to 20 MB.",
         );
     }
   }
@@ -123,7 +132,7 @@ export function Scenery({ id }: { id: string }) {
       set(value);
       fail("");
     } catch {
-      fail("Stockage du navigateur indisponible ou plein.");
+      fail("Browser storage is full or unavailable.");
     }
   }
   return (
@@ -151,15 +160,15 @@ export function Scenery({ id }: { id: string }) {
         id="decors"
         popover="auto"
         role="group"
-        aria-label="Décors du Player"
+        aria-label="Player backgrounds"
       >
         <div className="scene-head">
-          <strong>Décor</strong>
-          <span>Par avatar · ce navigateur</span>
+          <strong>Background</strong>
+          <span>Per avatar · this browser</span>
           <button
             popoverTarget="decors"
             popoverTargetAction="hide"
-            aria-label="Fermer les décors"
+            aria-label="Close backgrounds"
           >
             <X size={18} />
           </button>
@@ -174,7 +183,7 @@ export function Scenery({ id }: { id: string }) {
                 onClick={() => picker.current?.click()}
               >
                 <ImagePlus size={19} />
-                Ma photo
+                My photo
               </button>
             ) : (
               <button
@@ -190,7 +199,7 @@ export function Scenery({ id }: { id: string }) {
                 }}
               >
                 {name === n && <Check size={17} aria-hidden="true" />}
-                <span>{n}</span>
+                <span>{labels[n]}</span>
               </button>
             ),
           )}
@@ -199,7 +208,7 @@ export function Scenery({ id }: { id: string }) {
           hidden
           ref={picker}
           type="file"
-          aria-label="Importer un décor"
+          aria-label="Upload a background"
           accept="image/jpeg,image/png,image/webp"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -209,7 +218,7 @@ export function Scenery({ id }: { id: string }) {
         />
         {image ? (
           <label>
-            Flou du décor
+            Background blur
             <input
               type="range"
               min={0}
@@ -220,7 +229,7 @@ export function Scenery({ id }: { id: string }) {
           </label>
         ) : (
           <label>
-            Couleur du fond
+            Background color
             <input
               type="color"
               value={color}
@@ -231,7 +240,7 @@ export function Scenery({ id }: { id: string }) {
         {decor.photo && (
           <div className="photo-tools">
             <button type="button" onClick={() => picker.current?.click()}>
-              Remplacer
+              Replace
             </button>
             <button
               type="button"
@@ -242,7 +251,7 @@ export function Scenery({ id }: { id: string }) {
                 })
               }
             >
-              Supprimer la photo
+              Remove photo
             </button>
           </div>
         )}

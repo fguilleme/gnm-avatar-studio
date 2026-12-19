@@ -40,7 +40,7 @@ async def loaded(client):
     for item in r.json()["data"]:
         if item.get("status", {}).get("value") == "loaded":
             return item["id"]
-    raise ValueError("PolyStrata : aucun modèle chargé")
+    raise ValueError("PolyStrata: no model loaded")
 
 
 async def catalog():
@@ -76,7 +76,7 @@ def split_spoken(text, *, final=False):
         text, pending = text[: tail.start()], tail.group()
     text = re.sub(r"\[\d{1,3}(?: *[,-] *\d{1,3}){0,5}\]", "", text)
     if re.search(r"[<>{}\[\]\x00]|```|https?://", text, re.I):
-        raise NonVocal("PolyStrata : réponse non vocale")
+        raise NonVocal("PolyStrata: no speakable text")
     parts = re.split(r"(?<=[.!?…])\s+|\n+", text)
     return [s.strip() for s in parts[:-1] if s.strip()], parts[-1] + pending
 
@@ -91,7 +91,7 @@ async def events(
         model, base = os.environ["GNM_LLM_MODEL"], url
     elif ani_model is not None:
         if not sources or ani_model not in (await catalog())["ani"]:
-            raise ValueError("Ani : modèle Web indisponible")
+            raise ValueError("Ani: web search model unavailable")
         model, base = ani_model, "http://127.0.0.1:11434"
     else:
         model, base = await loaded(client), BASE
@@ -157,7 +157,7 @@ async def events(
                     phrases.append(part)
                     yield {"type": "speech", "text": part}
             if not phrases:
-                raise NonVocal("PolyStrata : réponse vide")
+                raise NonVocal("PolyStrata: empty response")
             break
         except NonVocal:
             # Never repeat a sentence already committed to the audio queue.
@@ -225,20 +225,20 @@ async def _stream(client, base, body):
                 break
             packet = json.loads(raw)
             if "error" in packet or (not url and packet.get("model", model) != model):
-                raise ValueError("PolyStrata : réponse invalide ou modèle modifié")
+                raise ValueError("PolyStrata: invalid response or model changed")
             if not packet.get("choices"):
                 continue
             choice = packet["choices"][0]
             delta = choice.get("delta", {})
             if delta.get("tool_calls") or delta.get("function_call"):
-                raise ValueError("PolyStrata : appel externe non pris en charge")
+                raise ValueError("PolyStrata: external calls are not supported")
             piece = delta.get("content") or ""
             if piece:
                 if not size:
                     yield None
                 size += len(piece)
                 if size > 4000:
-                    raise ValueError("Réponse trop longue")
+                    raise ValueError("Reply too long")
                 complete, buffer = split_spoken(buffer + piece)
                 for part in complete:
                     yield part
@@ -246,7 +246,7 @@ async def _stream(client, base, body):
                 finished = choice["finish_reason"] == "stop"
                 break
     if not finished:
-        raise ValueError("PolyStrata : réponse interrompue")
+        raise ValueError("PolyStrata: response interrupted")
     if buffer.strip():
         _, tail = split_spoken(buffer, final=True)
         if tail.strip():

@@ -307,7 +307,7 @@ async def weather(c, q, lang):
 
 async def lookup(kind, q, lang):
     if lang not in ("fr", "en", "ru"):
-        raise ValueError("Langue inconnue")
+        raise ValueError("Unknown language")
     providers = {"weather": [weather], "news": [news], "search": [wiki, search]}[kind]
     async with httpx.AsyncClient(
         trust_env=False,
@@ -369,6 +369,6 @@ async def lookup(kind, q, lang):
                 break
     if not results:
         raise ValueError(
-            "Recherche Web indisponible ou sans résultat. Précise ta question."
+            "Web search unavailable or no results found. Try a more specific question."
         )
     return list(results.values())

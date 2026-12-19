@@ -230,7 +230,7 @@ function App() {
   return (
     <>
       {err && <div role="alert">{err}
-        {player && !id && <button onClick={() => { error(""); refresh(); }}>Réessayer</button>}
+        {player && !id && <button onClick={() => { error(""); refresh(); }}>Retry</button>}
       </div>}
       {player ? (
         <main className="player">
@@ -238,7 +238,7 @@ function App() {
           {talking&&id&&<Suspense><Talk key={id} {...{id,list,choose,setPose,view}} update={setView}/></Suspense>}
           <nav className={talking?'inTalk':''}>
             {!talking&&<a href={'/player?talk=1&id='+id}>Conversation</a>}
-            {id && <button aria-label="Décor" title="Décor" popoverTarget="decors"><Picture /></button>}
+            {id && <button aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}
             <a href="/" title="Studio">
               <SlidersHorizontal />
             </a>

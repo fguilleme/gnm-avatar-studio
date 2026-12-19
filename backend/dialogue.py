@@ -164,7 +164,7 @@ def recover_quiet(audio: bytes, mime: str) -> bytes | None:
     x -= x.mean()
     peak = float(np.abs(x).max())
     if peak <= 2:
-        raise ValueError("Aucun signal micro. Vérifie le micro actif puis réessaie.")
+        raise ValueError("No microphone signal. Check your input device and try again.")
     if peak < 8 or peak > 2200:
         return None
     # Require variation between 20 ms frames, not a steady noise floor or a click.
@@ -200,7 +200,7 @@ async def transcribe(client, audio, mime):
             text = await attempt(boosted, "audio/wav")
     if not text:
         raise ValueError(
-            "Aucune parole reconnue. Attends « Parle » puis rapproche-toi du micro."
+            "No speech detected. Wait for the microphone to start, then speak closer to it."
         )
     return text
 
@@ -464,7 +464,7 @@ async def conversation(ws):
                         if isinstance(exc, HTTPException)
                         else str(exc)[:155]
                         if type(exc) is ValueError
-                        else stage + " indisponible",
+                        else stage + " unavailable",
                     )
 
         try:

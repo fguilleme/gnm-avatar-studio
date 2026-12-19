@@ -37,18 +37,18 @@ export default function Library({
   async function change(entry: Entry, action: "remove" | "restore" | "purge") {
     if (locked) return;
     const key = entry.id;
-    const label = `« ${entry.name} » (${key.slice(-8)})`;
+    const label = `“${entry.name}” (${key.slice(-8)})`;
     if (
       action === "remove" &&
       !window.confirm(
-        `Déplacer ${label} dans la corbeille ?\nL’avatar sera retiré de la bibliothèque partagée et sa copie hors ligne sera retirée de ce navigateur. Vous pourrez le restaurer.`,
+        `Move ${label} to the trash?\nThis removes the avatar from the shared library and its offline copy from this browser. You can restore the avatar later.`,
       )
     )
       return;
     if (
       action === "purge" &&
       !window.confirm(
-        `Effacer définitivement ${label} ?\nLe modèle, ses photos et ses textures seront supprimés du serveur. Cette action est irréversible.`,
+        `Permanently delete ${label}?\nThis will delete the model, photos and textures from the server. You cannot undo this action.`,
       )
     )
       return;
@@ -85,7 +85,7 @@ export default function Library({
           ).delete(url(key) + "avatar.glb");
       } catch {
         setError(
-          "Copie hors ligne non effacée : vérifiez le cache de ce navigateur.",
+          "Could not remove the offline copy. Check this browser’s cache.",
         );
       }
       if (action === "remove") removed(key);
@@ -119,8 +119,8 @@ export default function Library({
             <button
               className="discard"
               disabled={locked}
-              title="Déplacer dans la corbeille"
-              aria-label={`Supprimer ${a.name}`}
+              title="Move to trash"
+              aria-label={`Remove ${a.name}`}
               onClick={() => change(a, "remove")}
             >
               <Trash2 />
@@ -129,8 +129,8 @@ export default function Library({
         ))}
         {error && <p role="alert">{error}</p>}
         <details className="trash">
-          <summary>Corbeille ({trash.length})</summary>
-          {!trash.length && <p>La corbeille est vide.</p>}
+          <summary>Trash ({trash.length})</summary>
+          {!trash.length && <p>The trash is empty.</p>}
           {trash.map((a) => (
             <div key={a.id} className="trash-row">
               <div>
@@ -138,20 +138,20 @@ export default function Library({
               </div>
               <button
                 disabled={locked}
-                aria-label={`Restaurer ${a.name}`}
+                aria-label={`Restore ${a.name}`}
                 onClick={() => change(a, "restore")}
               >
                 <RotateCcw />
-                Restaurer
+                Restore
               </button>
               <button
                 disabled={locked}
                 className="discard"
-                title="Effacer définitivement"
-                aria-label={`Effacer définitivement ${a.name}`}
+                title="Permanently delete"
+                aria-label={`Permanently delete ${a.name}`}
                 onClick={() => change(a, "purge")}
               >
-                <Trash /> Effacer
+                <Trash /> Delete
               </button>
             </div>
           ))}

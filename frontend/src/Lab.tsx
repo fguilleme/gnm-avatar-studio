@@ -40,8 +40,8 @@ export function Lab({ id, setPose }: Actor) {
     request = useRef<AbortController | null>(null),
     out = useRef<HTMLOutputElement>(null),
     cursor = useRef<HTMLDivElement>(null);
-  const [text, T] = useState("Bonjour, comment vas-tu aujourd'hui ?"),
-    [lang, L] = useState("fr"),
+  const [text, T] = useState("Hello, how are you today?"),
+    [lang, L] = useState("en"),
     [voice, V] = useState(localStorage.getItem("speaker:" + id) || "serena"),
     [mood, M] = useState("neutral"),
     [sheet, S] = useState<Track>(),

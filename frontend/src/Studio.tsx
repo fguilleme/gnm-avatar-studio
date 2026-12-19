@@ -381,7 +381,7 @@ export default function Studio({
             />
             <button onClick={() => setLighting()}>Reset lighting</button>
             <p>
-              Enregistré par avatar et appliqué au Player dans ce navigateur.
+              Saved per avatar and applied to the Player in this browser.
             </p>
           </details>
         </section>
@@ -396,8 +396,8 @@ export default function Studio({
         {current && (
           <section className="makeup">
             <details>
-              <summary>Maquillage</summary>
-              <div role="group" aria-label="Teintes de maquillage">
+              <summary>Makeup</summary>
+              <div role="group" aria-label="Makeup shades">
                 {(Object.keys(shades) as Makeup["shade"][]).map((shade) => (
                   <button
                     key={shade}
@@ -418,9 +418,9 @@ export default function Studio({
               </div>
               {(
                 [
-                  ["lips", "Lèvres"],
-                  ["cheeks", "Pommettes"],
-                  ["eyes", "Paupières"],
+                  ["lips", "Lips"],
+                  ["cheeks", "Cheeks"],
+                  ["eyes", "Eyelids"],
                 ] as const
               ).map(([field, name]) => (
                 <Slider
@@ -436,9 +436,9 @@ export default function Studio({
                 onClick={() => makeup(bare)}
               >
                 <RotateCcw />
-                Sans maquillage
+                No makeup
               </button>
-              <p>Enregistré pour cet avatar dans ce navigateur.</p>
+              <p>Saved for this avatar in this browser.</p>
             </details>
           </section>
         )}
@@ -475,7 +475,7 @@ export default function Studio({
                 Estimate from photo
               </button>
               <p>
-                Coiffure enregistrée par avatar dans ce navigateur uniquement.
+                Hairstyles are saved per avatar in this browser only.
               </p>
               <select
                 aria-label="Hairstyle"
@@ -495,7 +495,7 @@ export default function Studio({
                 on={(color) => hair({ color })}
               />
               <Slider
-                name="Mouvement des mèches"
+                name="Hair movement"
                 value={v.hair.sway}
                 on={(sway) => hair({ sway })}
               />

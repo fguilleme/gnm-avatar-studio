@@ -160,7 +160,7 @@ def directory(key):
 def trash_folder():
     folder = store / ".trash"
     if folder.is_symlink():
-        raise HTTPException(409, "Corbeille inaccessible")
+        raise HTTPException(409, "Trash is unavailable")
     return folder
 
 
@@ -172,12 +172,12 @@ def trash():
 
 def move_avatar(src, dest):
     if not finished(src):
-        raise HTTPException(404, "Avatar introuvable")
+        raise HTTPException(404, "Avatar not found")
     if dest.exists() or dest.is_symlink():
-        raise HTTPException(409, "Identifiant déjà utilisé")
+        raise HTTPException(409, "ID already in use")
     status_file = src / "status.json"
     if status_file.exists() and json.loads(status_file.read_text())["progress"] != 100:
-        raise HTTPException(409, "Reconstruction en cours")
+        raise HTTPException(409, "Reconstruction in progress")
     dest.parent.mkdir(mode=0o700, exist_ok=True)
     src.rename(dest)
     return {"id": dest.name}
@@ -201,7 +201,7 @@ def purge_avatar(key: str):
     with library_lock:
         d = trash_folder() / directory(key).name
         if not finished(d):
-            raise HTTPException(404, "Avatar introuvable")
+            raise HTTPException(404, "Avatar not found")
         shutil.rmtree(d)
         return {"id": key}
 
