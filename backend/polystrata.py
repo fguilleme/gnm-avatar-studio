@@ -154,6 +154,10 @@ async def events(
                             started = True
                             yield {"type": "delta", "model": model}
                         continue
+                    # A trailing emoji or isolated punctuation is not a TTS turn.
+                    # Keep digits: the speech normalizer expands them into words.
+                    if not any(ch.isalpha() or ch.isdecimal() for ch in part):
+                        continue
                     phrases.append(part)
                     yield {"type": "speech", "text": part}
             if not phrases:

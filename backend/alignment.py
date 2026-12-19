@@ -21,7 +21,8 @@ MODEL = ROOT / "models/speech"
 LANG = {"fr": "fr", "en": "en-us", "ru": "ru"}
 
 
-def normalize(text, lang):
+def spoken_form(text, lang):
+    """Expand before conversational splitting; no per-clip validation yet."""
     if lang not in LANG:
         raise ValueError("Unsupported language")
     text = unicodedata.normalize("NFC", text).replace("’", "'")
@@ -50,7 +51,11 @@ def normalize(text, lang):
         val = m[0].replace(",", ".")
         return num2words(float(val) if "." in val else int(val), lang=lang)
 
-    text = " ".join(re.sub(r"\d+(?:[.,]\d+)?", number, text).split())
+    return " ".join(re.sub(r"\d+(?:[.,]\d+)?", number, text).split())
+
+
+def normalize(text, lang):
+    text = spoken_form(text, lang)
     if not 1 <= len(text) <= 650 or not any(i.isalpha() for i in text):
         raise ValueError("Speech must be 1–650 characters after normalization")
     return text

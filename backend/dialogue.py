@@ -16,6 +16,7 @@ from typing import Literal
 from fastapi import WebSocketDisconnect, HTTPException
 from pydantic import Field, ValidationError
 import httpx
+from .alignment import spoken_form
 from .control import Strict
 from .live_audio import Preview
 from .speech_api import create, VOICES, stream_fr
@@ -70,10 +71,13 @@ class Command(Strict):
     utterance_id: str = Field(default="", max_length=40)
 
 
-def segments(text):
+def segments(text, lang="fr"):
     # Respect complete utterances; only exceed one clip on long answers.
     if len(text) > 4000:
         raise ValueError("Answer too long for speech")
+    text = spoken_form(text, lang)
+    if not any(ch.isalpha() for ch in text):
+        return []
     parts = []
     # Limit opportunities for autoregressive drift. Prefer a clause break
     # and keep enough text on both sides for pronunciation and prosody.
@@ -94,6 +98,7 @@ def segments(text):
         text = text[i:].strip()
     if text:
         parts.append(text)
+    parts = [part for part in parts if any(ch.isalpha() for ch in part)]
     if len(parts) > 64:
         raise ValueError("Too many clips")
     return parts
@@ -329,8 +334,11 @@ async def conversation(ws):
                 count = chars = 0
 
                 async def enqueue(text, meta):
-                    nonlocal count, chars
-                    for chunk in segments(text.strip()):
+                    nonlocal count, chars, legacy_total
+                    chunks = segments(text.strip(), c.language)
+                    if not live:
+                        legacy_total = len(chunks)
+                    for chunk in chunks:
                         chars += len(chunk)
                         if chars > 4000 or count >= 64:
                             raise ValueError("Answer too long for speech")
@@ -441,7 +449,6 @@ async def conversation(ws):
                             )
                         stage = "Qwen"
                         if count == 0:
-                            legacy_total = len(segments(answer["speech"].strip()))
                             await enqueue(answer["speech"], performance(answer))
                         if not count:
                             raise ValueError("No spoken content")
