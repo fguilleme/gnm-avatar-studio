@@ -34,13 +34,23 @@ https://github.com/user-attachments/assets/02d2cfcd-5dec-40bf-9e12-8b9aff50fa74
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
-Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, génère un avatar synthétique de démonstration puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go libres pour la compilation et les caches et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
+Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go libres pour la compilation et les caches et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
 
 **Sans clé**, la conversation utilise Hermes, Qwen3 4B Instruct 2507 quantifié via llama.cpp, faster-whisper `small` et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
 
 - **RunPod** : choisissez une image Ubuntu **CUDA devel** avec `nvcc` et pilotes fonctionnels pour accélérer llama.cpp et Qwen TTS. Ajoutez **17821 aux ports HTTP** du Pod, pas aux ports TCP publics. Le script détecte `RUNPOD_POD_ID`, installe dans `/workspace/gnm-avatar-studio` et affiche l’URL `https://<POD_ID>-17821.proxy.runpod.net/`. Utilisez un volume privé persistant. Le proxy doit transmettre WebSocket et conserver le Host. [Documentation RunPod](https://docs.runpod.io/pods/configuration/expose-ports).
 - **Autre serveur** : installation dans `$HOME/gnm-avatar-studio`, écoute sur la boucle locale. Depuis le poste client : `ssh -N -L 17821:127.0.0.1:17821 utilisateur@serveur`. Ouvrez ensuite `http://127.0.0.1:17821/`. Pour un téléphone, utilisez un reverse proxy HTTPS avec WebSocket et `GNM_PROXY=1`, et bloquez les accès directs au port en clair.
 - **Accès** : le jeton privé s’affiche en terminal interactif. Sinon, lancez `./gnm token` dans le dossier d’installation. Saisissez-le dans **Studio access token**. `/player?talk=1` ouvre la conversation ; activez **Hands-free** (mains libres) et autorisez le micro. HTTPS ou une origine locale sûre est nécessaire pour le micro.
+
+Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Pour tester la conversation directe en flux continu, remplacez `| sh` par `| GNM_ACCEL=cuda GNM_HERMES=0 sh`. Cette option demande une compilation CUDA pour llama.cpp et Qwen TTS et contourne Hermes. Whisper reste sur CPU par défaut.
+
+## Hazel · Avatar de démonstration
+
+Sur une bibliothèque vide, Hazel est prête à parler dès la première ouverture. Sa coupe courte rousse et son maquillage restent modifiables dans **Hair Studio** et **Makeup**. Les avatars existants ne sont pas remplacés. Pour l’ajouter après une mise à jour, depuis le dossier d’installation : `python3 app/deploy/sample.py --add`. Si Hazel est dans la corbeille, restaurez-la depuis Studio.
+
+[Avatar éditable et portrait](examples/hazel/) · [GLB avec coiffure et maquillage](examples/Hazel.glb)
+
+![Hazel : portrait source et deux vues de l’avatar 3D](docs/hazel.jpg)
 
 ## Choisir un autre modèle au premier lancement
 
@@ -75,7 +85,7 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 | `GNM_WHISPER_DEVICE` | `whisper_device` | `cpu` int8 par défaut ; `cuda` nécessite les bibliothèques CUDA/cuDNN compatibles avec CTranslate2 |
 | `GNM_ACCEL` | `accel` | `auto`, `cuda` ou `cpu` pour les moteurs natifs. Sans `nvcc` ou GPU NVIDIA visible, `auto` compile en CPU. Pas de ROCm automatique. |
 | `GNM_PORT` / `GNM_PROXY` | `port`, `proxy` | Port Studio et écoute toutes interfaces derrière terminaison TLS (cookie Secure) |
-| `GNM_DEMO` | `demo` | `0` pour ne pas générer le portrait de démonstration |
+| `GNM_DEMO` | `demo` | `0` pour ne pas installer Hazel |
 
 `GNM_HOME` : chemin absolu d’installation neuf et privé. `GNM_JOBS` : parallélisme de compilation (4 par défaut). `GNM_SKIP_APT=1` : uniquement si les prérequis listés dans `install.sh` sont déjà installés. Les ports internes `llm_port` et `tts_port` restent sur la boucle locale.
 

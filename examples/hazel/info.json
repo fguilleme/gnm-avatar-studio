@@ -1,0 +1,88 @@
+{
+  "id": "c0ffee00000040008000000000000001",
+  "name": "Hazel",
+  "refined": true,
+  "fit_seconds": 74.96615973499138,
+  "build_seconds": 81.31697639304912,
+  "reused_fit": false,
+  "hair_fit": {
+    "style": "crop",
+    "color": "#82381a",
+    "line": 5,
+    "settings": {
+      "style": "crop",
+      "color": "#aa5029",
+      "ear": 75,
+      "fringe": 68,
+      "part": 49,
+      "direction": 40,
+      "volume": 87,
+      "spread": 3,
+      "wave": 6,
+      "highlights": 18,
+      "sweep": -20,
+      "density": 115,
+      "bangs": 42,
+      "fringeDirection": -33
+    },
+    "estimate": {
+      "length_class": "short",
+      "settings": {
+        "ear": 6,
+        "fringe": 0,
+        "part": 58,
+        "direction": 34,
+        "volume": 90
+      },
+      "color": "#833f21",
+      "texture": "straight",
+      "turn_score": 0.083,
+      "evidence": "visible mask + gradient directions; inferred geometry",
+      "cropped": false,
+      "style": "crop"
+    }
+  },
+  "diagnostics": 2,
+  "coverage": 0.0983333204671952,
+  "tone": [
+    217.0,
+    161.5,
+    133.0
+  ],
+  "observed_hair": 35038,
+  "observed_iris": true,
+  "color_gains": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "iris": [
+    0.16525216289202638,
+    0.14347195435286594,
+    0.10114516420959989
+  ],
+  "fit_metrics": {
+    "mode": "refined",
+    "views": 1,
+    "fast": {
+      "median_px": 3.3513400554656982,
+      "p90_px": 13.489013671875,
+      "fx": 1536.0,
+      "fy": 1536.0,
+      "seconds": 34.766991177981254
+    },
+    "refined": {
+      "median_px": 0.8513637185096741,
+      "p90_px": 2.3293297290802,
+      "fx": 1537.357421875,
+      "fy": 1536.3968505859375,
+      "seconds": 74.96615973499138
+    }
+  },
+  "makeup": {
+    "shade": "rose",
+    "lips": 25,
+    "cheeks": 10,
+    "eyes": 16
+  }
+}

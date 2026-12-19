@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/in
 
 Use a dedicated **Linux x86-64** server with `curl`, internet access, and root or sudo privileges. We recommend Ubuntu 24.04, at least 16 GB of RAM, and about 30 GB of free disk space for builds and caches. Review [install.sh](install.sh) and the [deployment scripts](deploy/) before running remote code with elevated privileges.
 
-The installer installs system packages with `apt`, downloads the source code and model weights, builds the inference engines, creates a synthetic demo avatar, and starts Studio. This can take several minutes. You don't need Docker, systemd, a hosted LLM account, or a subscription.
+The installer installs system packages with `apt`, downloads the source code and model weights, builds the inference engines, installs Hazel in an empty library, and starts Studio. This can take several minutes. You don't need Docker, systemd, a hosted LLM account, or a subscription.
 
 **By default, no API key is required.** The local setup uses Hermes with quantized Qwen3 4B Instruct 2507 through llama.cpp, faster-whisper `small` for speech recognition, and Qwen3-TTS 0.6B for speech synthesis.
 
@@ -63,6 +63,16 @@ Keep the tunnel open and visit `http://127.0.0.1:17821/`. For phone access, use 
 ### Sign in and start talking
 
 The installer prints a private access token in an interactive terminal. To retrieve it later, run `./gnm token` from the installation directory. Enter it in **Studio access token**. Open `/player?talk=1` on your Studio server, select **Hands-free**, and grant microphone access. The microphone requires HTTPS or a trusted local origin.
+
+On a fresh Pod, run the installer in the root terminal without `sudo` to preserve the Pod environment. For a direct streaming test, replace `| sh` with `| GNM_ACCEL=cuda GNM_HERMES=0 sh`. This requests a CUDA build for llama.cpp and Qwen TTS and bypasses Hermes. Whisper still runs on CPU by default.
+
+## Hazel · Demo avatar
+
+With an empty library, Hazel is ready to talk on first launch. Edit her short copper hair and makeup in **Hair Studio** and **Makeup**. Existing avatars are never replaced. To add her after updating, run `python3 app/deploy/sample.py --add` from the installation directory. If Hazel is in the trash, restore her in Studio.
+
+[Editable avatar and portrait](examples/hazel/) · [Styled GLB with hair and makeup](examples/Hazel.glb)
+
+![Hazel: source portrait and two views of the 3D avatar](docs/hazel.jpg)
 
 ## Choose a different LLM on first install
 

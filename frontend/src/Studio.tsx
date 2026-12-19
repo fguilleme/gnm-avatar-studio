@@ -221,6 +221,11 @@ export default function Studio({
       await c.add(key);
       for (const r of await c.keys())
         if (new URL(r.url).pathname !== key) await c.delete(r);
+      // The offline Player has the GLB but no library metadata.
+      if (current?.hair_fit?.settings && !localStorage.getItem("groom:" + id))
+        localStorage.setItem("groom:" + id, JSON.stringify(v.hair));
+      if (current?.makeup && !localStorage.getItem("makeup:" + id))
+        localStorage.setItem("makeup:" + id, JSON.stringify(v.makeup));
       localStorage.pin = id;
       pin(id);
       message("Saved to this device");
@@ -260,7 +265,9 @@ export default function Studio({
   }
   function makeup(m: Makeup) {
     setView((prev) => ({ ...prev, makeup: m }));
-    if (worn(m)) localStorage.setItem("makeup:" + id, JSON.stringify(m));
+    // An explicit reset must take precedence over a bundled preset.
+    if (worn(m) || current?.makeup)
+      localStorage.setItem("makeup:" + id, JSON.stringify(m));
     else localStorage.removeItem("makeup:" + id);
   }
   function blink() {

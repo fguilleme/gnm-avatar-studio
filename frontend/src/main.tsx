@@ -31,6 +31,7 @@ export type Avatar = {
   coverage: number;
   fit_seconds: number;
   hair_fit?: { style: string; color: string; settings?: Partial<View["hair"]> };
+  makeup?: View["makeup"];
   morphology?: Record<string, number>;
   fit_metrics?: { mode: string; views: number };
   diagnostics?: number;
@@ -60,15 +61,18 @@ function App() {
     [online, setOnline] = useState(false);
   function choose(i: string, source = list) {
     select(i);
+    const avatar = source.find((item) => item.id === i);
     let hair = defaults.hair;
     try {
       hair = {
         ...hair,
-        ...source.find((item) => item.id === i)?.hair_fit?.settings,
+        ...avatar?.hair_fit?.settings,
         ...JSON.parse(localStorage.getItem("groom:" + i) || "{}"),
       };
     } catch {}
-    const makeup = readMakeup(localStorage.getItem("makeup:" + i));
+    const makeup = readMakeup(
+      localStorage.getItem("makeup:" + i) ?? JSON.stringify(avatar?.makeup ?? null),
+    );
     const light = readLighting(localStorage.getItem("lighting:" + i));
     setView((v) => ({ ...v, hair, makeup, light, preview: undefined }));
     if (i) localStorage.setItem("current", i);
