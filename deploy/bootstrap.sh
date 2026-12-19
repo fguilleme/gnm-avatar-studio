@@ -18,7 +18,8 @@ fi
 if [[ ! -x node/bin/npm ]]; then
   fetch https://nodejs.org/dist/v22.20.0/node-v22.20.0-linux-x64.tar.xz node.tar.xz 00bbd05e306ea68b6e13e17360d0e2f680b493ef95f2fea1c4296ff7437530bc
   mkdir -p node
-  tar -xJf node.tar.xz --strip-components=1 -C node
+  # Container root may not be allowed to restore the archive’s UID/GID.
+  tar --no-same-owner -xJf node.tar.xz --strip-components=1 -C node
 fi
 export PATH="$PWD/node/bin:$PATH" UV_PYTHON_INSTALL_DIR="$PWD/python" UV_CACHE_DIR="$PWD/cache/uv" HF_HOME="$PWD/cache/hf" HF_HUB_DISABLE_XET=1
 checkout() {
