@@ -5,10 +5,28 @@
 Création d’avatars 3D à partir d’un portrait, édition de la coiffure et du maquillage, export GLB et Player conversationnel avec synchronisation labiale. Application indépendante, non affiliée à Google.
 
 <p align="center">
-  <img src="docs/synthetic-demo.jpg" width="390" alt="Avatar 3D aux boucles foncées et au maquillage prune sur fond de forêt floutée">
+  <img src="docs/avatar-demo.jpg" width="390" alt="Avatar 3D aux boucles foncées et au maquillage prune sur fond de forêt floutée">
 </p>
 
-Rendu du Player à partir d’un [exemple synthétique de Google GNM](NOTICE) · **Hair Studio → Long curly** · **Makeup → Plum** · **Background → Forest**
+Rendu du Player · **Hair Studio → Long curly** · **Makeup → Plum** · **Background → Forest**
+
+## Démonstrations vidéo
+
+Deux conversations mains libres enregistrées sur iPhone. Ouvrez une vidéo et activez le son pour entendre la voix de l’avatar.
+
+<details>
+<summary>▶ Français · L’avatar raconte une histoire · 0:51</summary>
+
+https://github.com/user-attachments/assets/8b72425e-ec3d-4ccf-80f4-21bcaa36d61b
+
+</details>
+
+<details>
+<summary>▶ Anglais · Conversation en direct · 0:49</summary>
+
+https://github.com/user-attachments/assets/02d2cfcd-5dec-40bf-9e12-8b9aff50fa74
+
+</details>
 
 ## Installation en une commande
 
