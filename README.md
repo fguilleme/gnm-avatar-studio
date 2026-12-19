@@ -5,10 +5,10 @@
 Création d’avatars 3D à partir d’un portrait, édition de la coiffure et du maquillage, export GLB et Player conversationnel avec synchronisation labiale. Application indépendante, non affiliée à Google.
 
 <p align="center">
-  <img src="docs/avatar-demo.jpg" width="390" alt="Avatar 3D aux boucles foncées et au maquillage prune sur fond de forêt floutée">
+  <img src="docs/player-iphone.jpg" width="280" alt="Le Player sur iPhone affiche un avatar aux cheveux roux bouclés et indique « Your turn ».">
+  <br>
+  <em>Conversation mains libres sur iPhone</em>
 </p>
-
-Rendu du Player · **Hair Studio → Long curly** · **Makeup → Plum** · **Background → Forest**
 
 ## Démonstrations vidéo
 

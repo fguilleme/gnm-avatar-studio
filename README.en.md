@@ -5,10 +5,10 @@
 Create a 3D avatar from a portrait, style its hair and makeup, and export it as a GLB file. In the Player, you can talk to your avatar hands-free and watch its lips move in sync with its voice. GNM Avatar Studio is an independent project and is not affiliated with Google.
 
 <p align="center">
-  <img src="docs/avatar-demo.jpg" width="390" alt="3D avatar with dark curls and plum makeup against a blurred forest">
+  <img src="docs/player-iphone.jpg" width="280" alt="The iPhone Player shows an avatar with curly red hair and the “Your turn” prompt.">
+  <br>
+  <em>Hands-free conversation on iPhone</em>
 </p>
-
-Player render · **Hair Studio → Long curly** · **Makeup → Plum** · **Background → Forest**
 
 ## Video demos
 
