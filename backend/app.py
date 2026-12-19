@@ -1,0 +1,326 @@
+import asyncio
+import json
+import os
+import re
+import secrets
+import sys
+import uuid
+from typing import Literal
+import io
+import shutil
+from threading import Lock
+from urllib.parse import urlsplit
+from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from .control import control
+from .speech_api import router as speech_routes
+from .editor import register
+from .fit import ROOT, normalize
+from .worker import write
+
+app = FastAPI(title="GNM Avatar Studio", version="1.0")
+store = ROOT / "avatars"
+dist = ROOT / "frontend/dist"
+token = os.getenv("GNM_TOKEN", "")
+active = set()
+
+
+def same_site(r):
+    origin = r.headers.get("origin")
+    host = r.headers.get("host", "").lower()
+    if origin and urlsplit(origin).netloc.lower() != host:
+        return False
+    if token or r.url.hostname in ("localhost", "127.0.0.1", "::1"):
+        return True
+    # Tailscale Serve terminates TLS and forwards to our loopback listener.
+    # Match the entire configured authority, never a suffix or a forwarded header.
+    authority = os.getenv("GNM_SERVE_HOST", "").lower()
+    return bool(
+        authority
+        and host == authority
+        and (not origin or origin.lower() == f"https://{authority}")
+    )
+
+
+def valid(r):
+    return not token or secrets.compare_digest(
+        (
+            r.headers.get("authorization", "").removeprefix("Bearer ")
+            or r.cookies.get("studio", "")
+        ).encode(),
+        token.encode(),
+    )
+
+
+@app.middleware("http")
+async def access(r: Request, call_next):
+    if not same_site(r):
+        return JSONResponse({"detail": "Origin rejected"}, 403)
+    if r.url.path.startswith("/api/") and not valid(r):
+        return JSONResponse({"detail": "Sign in required"}, 401)
+    if (
+        r.method == "POST"
+        and r.url.path.endswith(("/jobs", "/speech"))
+        and not r.headers.get("content-length", "").isdigit()
+    ):
+        return JSONResponse({"detail": "Content-Length required"}, 411)
+    if int(r.headers.get("content-length", 0)) > (
+        49000000 if r.url.path.endswith("/jobs") else 13000000
+    ):
+        return JSONResponse({"detail": "Max 12 MB"}, 413)
+    result = await call_next(r)
+    if r.url.path == "/player":
+        parent = os.getenv("GNM_COMPANION_PARENT", "")
+        if not re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]+)?", parent):
+            parent = ""
+        result.headers["Content-Security-Policy"] = (
+            "frame-ancestors 'self' http://127.0.0.1:8787 " + parent
+        ).rstrip()
+    if r.url.path.startswith("/api/"):
+        result.headers["Cache-Control"] = "private,no-store"
+    result.headers["X-Content-Type-Options"] = "nosniff"
+    return result
+
+
+@app.post("/api/v1/session")
+def session(r: Request):
+    res = JSONResponse({"ok": True})
+    if token:
+        res.set_cookie(
+            "studio",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=r.url.scheme == "https" or os.getenv("GNM_SECURE_COOKIE") == "1",
+        )
+    return res
+
+
+@app.get("/api/v1/conversation/models")
+async def conversation_models(r: Request):
+    if os.getenv("GNM_ENABLE_ANI") != "1" and r.url.hostname != "127.0.0.1":
+        raise HTTPException(403)
+    from .polystrata import catalog
+
+    return await catalog()
+
+
+@app.websocket("/api/v1/conversation")
+async def talk(ws: WebSocket):
+    from .dialogue import conversation
+    if not same_site(ws) or not valid(ws):
+        return await ws.close(code=1008)
+    await conversation(ws)
+
+
+@app.websocket("/api/v1/control")
+async def socket(ws: WebSocket):
+    if not same_site(ws) or not valid(ws):
+        return await ws.close(code=1008)
+    await control(ws)
+
+
+@app.get("/api/v1/channels")
+def channel_names():
+    return json.loads((ROOT / "backend/channels.json").read_text())
+
+
+def appearance(d):
+    cached = d / "appearance-v2"
+    return cached if (cached / "info.json").is_file() else d
+
+
+library_lock = Lock()
+
+
+def finished(d):
+    info = d / "info.json"
+    return not d.is_symlink() and info.is_file() and not info.is_symlink()
+
+
+def entries(folder):
+    for d in sorted(folder.glob("*")):
+        if re.fullmatch("[a-f0-9]{32}", d.name) and finished(d):
+            yield json.loads((appearance(d) / "info.json").read_text())
+
+
+@app.get("/api/v1/avatars")
+def library():
+    with library_lock:
+        return list(entries(store))
+
+
+def directory(key):
+    if not re.fullmatch("[a-f0-9]{32}", key):
+        raise HTTPException(404)
+    return store / key
+
+
+def trash_folder():
+    folder = store / ".trash"
+    if folder.is_symlink():
+        raise HTTPException(409, "Corbeille inaccessible")
+    return folder
+
+
+@app.get("/api/v1/trash")
+def trash():
+    with library_lock:
+        return [{"id": a["id"], "name": a["name"]} for a in entries(trash_folder())]
+
+
+def move_avatar(src, dest):
+    if not finished(src):
+        raise HTTPException(404, "Avatar introuvable")
+    if dest.exists() or dest.is_symlink():
+        raise HTTPException(409, "Identifiant déjà utilisé")
+    status_file = src / "status.json"
+    if status_file.exists() and json.loads(status_file.read_text())["progress"] != 100:
+        raise HTTPException(409, "Reconstruction en cours")
+    dest.parent.mkdir(mode=0o700, exist_ok=True)
+    src.rename(dest)
+    return {"id": dest.name}
+
+
+@app.delete("/api/v1/avatars/{key}")
+def remove_avatar(key: str):
+    with library_lock:
+        return move_avatar(directory(key), trash_folder() / key)
+
+
+@app.post("/api/v1/trash/{key}/restore")
+def restore_avatar(key: str):
+    with library_lock:
+        dest = directory(key)
+        return move_avatar(trash_folder() / key, dest)
+
+
+@app.delete("/api/v1/trash/{key}")
+def purge_avatar(key: str):
+    with library_lock:
+        d = trash_folder() / directory(key).name
+        if not finished(d):
+            raise HTTPException(404, "Avatar introuvable")
+        shutil.rmtree(d)
+        return {"id": key}
+
+
+@app.get("/api/v1/avatars/{key}/{asset}")
+def asset(key: str, asset: str):
+    d = directory(key)
+    if asset != "portrait.png":
+        d = appearance(d)
+    if (
+        asset
+        not in {
+            "avatar.glb",
+            "portrait.png",
+            "skin.png",
+            "coverage.png",
+            "hair.png",
+            "segmentation.png",
+            "confidence.png",
+            "seams.png",
+            "eye.1002.png",
+            "eye.1004.png",
+        }
+        or not (d / "info.json").exists()
+        or not (d / asset).is_file()
+    ):
+        raise HTTPException(404)
+    return FileResponse(d / asset)
+
+
+async def launch(d, name, mode):
+    try:
+        with (d / "worker.log").open("wb") as log:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "backend.worker",
+                d.name,
+                name,
+                "--mode",
+                mode,
+                cwd=ROOT,
+                stdout=log,
+                stderr=log,
+            )
+            await proc.wait()
+    finally:
+        if json.loads((d / "status.json").read_text())["progress"] not in (-1, 100):
+            write(
+                d / "status.json",
+                dict(progress=-1, stage="Worker stopped; check worker.log"),
+            )
+
+
+@app.post("/api/v1/jobs", status_code=202)
+async def create(
+    photo: UploadFile,
+    refine: bool = True,
+    mode: Literal["fast", "refined", "high"] | None = None,
+    views: list[UploadFile] | None = None,
+):
+    views = views or []
+    mode = mode or ("refined" if refine else "fast")
+    if len(views) > 3 or (views and mode == "fast"):
+        raise HTTPException(422, "Choose up to four views in Refined or High Fidelity")
+    extras = [await f.read(12000001) for f in views]
+    data = await photo.read(12000001)
+    if active:
+        raise HTTPException(409, "One reconstruction is already running")
+    if max(map(len, [data, *extras])) > 12000000:
+        raise HTTPException(413, "Max 12 MB")
+    d = store / uuid.uuid4().hex
+    d.mkdir(mode=0o700, parents=True)
+    try:
+        normalize(io.BytesIO(data), d / "portrait.png")
+        if extras:
+            from PIL import Image, ImageOps
+
+            dirs = [d]
+            for i, raw in enumerate(extras, 1):
+                dest = d / f"view-{i}"
+                dest.mkdir()
+                normalize(io.BytesIO(raw), dest / "portrait.png")
+                dirs.append(dest)
+            sizes = [Image.open(path / "portrait.png").size for path in dirs]
+            size = tuple(map(max, zip(*sizes)))
+            for path in dirs:
+                im = Image.open(path / "portrait.png")
+                ImageOps.pad(
+                    im, size, color=(114, 114, 114), method=Image.Resampling.LANCZOS
+                ).save(path / "portrait.png")
+    except ValueError as e:
+        shutil.rmtree(d)
+        raise HTTPException(422, str(e)) from e
+    write(d / "status.json", dict(progress=1, stage="Starting CPU worker"))
+    name = (photo.filename or "Portrait").rsplit(".", 1)[0][:50].strip() or "Portrait"
+    task = asyncio.create_task(
+        launch(d, "Portrait " + name if name.startswith("-") else name, mode)
+    )
+    active.add(task)
+    task.add_done_callback(active.discard)
+    return dict(id=d.name)
+
+
+@app.get("/api/v1/jobs/{key}")
+def status(key: str):
+    p = directory(key) / "status.json"
+    if not p.exists():
+        raise HTTPException(404)
+    return json.loads(p.read_text())
+
+
+@app.get("/")
+@app.get("/player")
+def index():
+    return FileResponse(dist / "index.html")
+
+
+app.include_router(speech_routes)
+register(app, directory)
+
+app.mount("/", StaticFiles(directory=dist, check_dir=False))

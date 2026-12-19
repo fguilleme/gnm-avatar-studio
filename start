@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+host=${HOST:-127.0.0.1}
+GNM_TOKEN=${GNM_TOKEN:-}
+if [[ "$host" != 127.0.0.1 && "$host" != localhost && "$host" != ::1 && ${#GNM_TOKEN} -lt 24 ]]; then
+  printf 'LAN requires GNM_TOKEN (at least 24 characters) and trusted HTTPS for PWA.\n' >&2
+  exit 2
+fi
+tls=()
+if [[ "$host" != 127.0.0.1 && "$host" != localhost && "$host" != ::1 ]] || [[ -n ${TLS_CERT:-} || -n ${TLS_KEY:-} ]]; then
+  if [[ ! -f ${TLS_CERT:-} || ! -f ${TLS_KEY:-} ]]; then
+    printf 'Set TLS_CERT and TLS_KEY to trusted certificate and private key paths for HTTPS.\n' >&2
+    exit 2
+  fi
+  tls=(--ssl-certfile "$TLS_CERT" --ssl-keyfile "$TLS_KEY")
+fi
+[[ -x .venv/bin/uvicorn && -f frontend/dist/sw.js ]] || ./scripts/setup.sh
+# Optional local search: resolve the container at startup, not per request.
+# Never accept a search endpoint from the browser.
+if [[ -z ${GNM_SEARXNG:-} && ${GNM_LOCAL_SEARCH:-} == 1 ]]; then
+  ip=$(timeout 3 docker inspect -f '{{(index .NetworkSettings.Networks "localai_default").IPAddress}}' searxng 2>/dev/null || true)
+  if [[ $ip =~ ^172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+$ ]]; then
+    export GNM_SEARXNG="http://$ip:8080"
+  fi
+fi
+export OPENBLAS_NUM_THREADS=2 JAX_PLATFORMS=cpu GNM_CACHE_DIR="$PWD/models"
+mkdir -p avatars
+exec .venv/bin/python -m uvicorn backend.app:app --host "$host" --port "${PORT:-17821}" --workers 1 --ws-max-size 6000000 "${tls[@]}"

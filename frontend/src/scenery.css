@@ -1,0 +1,166 @@
+.scene,
+.scene img {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.scene img {
+  object-fit: cover;
+  opacity: 0.82;
+  background: #111318;
+}
+.scene img[data-scene="Salon"] {
+  object-position: 21% center;
+}
+.scene img[data-scene="Forêt"] {
+  object-position: 16% center;
+}
+.scene img[data-scene="Mer"] {
+  object-position: 22% center;
+}
+.scene img[data-scene="Ville"] {
+  object-position: 30% center;
+}
+.player .fps {
+  text-shadow:
+    0 1px 3px #000,
+    0 1px 8px #000;
+}
+main.player nav:not(:hover) {
+  opacity: 0.86;
+}
+.player nav button {
+  touch-action: manipulation;
+  min-height: 42px;
+}
+#decors {
+  position: fixed;
+  inset: auto max(14px, env(safe-area-inset-right))
+    calc(84px + env(safe-area-inset-bottom)) auto;
+  margin: 0;
+  width: min(340px, calc(100vw - 28px));
+  max-height: calc(
+    100dvh - 105px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+  );
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: #f3f6f7;
+  background: #14191ef7;
+  border: 1px solid #525e60;
+  border-radius: 18px;
+  padding: 0 12px 6px;
+  box-shadow: 0 10px 36px #0007;
+}
+@media (max-width: 720px) {
+  #decors {
+    inset-inline: 0;
+    margin-inline: auto;
+  }
+}
+#decors button {
+  touch-action: manipulation;
+}
+.scene-head,
+#decors label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+}
+.scene-head strong {
+  font-size: 15px;
+}
+.scene-head span {
+  font-size: 11px;
+  color: #b4c1c6;
+  flex: 1;
+}
+.scene-head button {
+  padding: 0;
+  width: 40px;
+  height: 42px;
+  border: 0;
+  background: transparent;
+}
+.scene-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.scene-grid button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 0 0 6px;
+  align-items: flex-end;
+  background-size: cover;
+  background-position: center;
+  height: 62px;
+  border: 2px solid #ffffff24;
+  border-radius: 10px;
+  font-size: 12px;
+  color: white;
+}
+.scene-grid button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 25%, #000c);
+  z-index: -1;
+}
+.scene-grid button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.scene-grid button[aria-pressed] svg {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  background: var(--accent);
+  border-radius: 50%;
+  color: #142a21;
+  padding: 2px;
+  stroke-width: 3;
+}
+#decors label input {
+  margin-left: auto;
+  max-width: 58%;
+  height: 36px;
+}
+#decors input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+#decors input[type="color"] {
+  padding: 2px;
+  width: 62px;
+}
+#decors [role="status"] {
+  color: #ffb199;
+  padding-bottom: 6px;
+}
+
+.scene-grid .add-photo {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 1px dashed #6d807d;
+  color: var(--accent);
+}
+.scene-grid .add-photo::before {
+  display: none;
+}
+.photo-tools {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.photo-tools button {
+  font-size: 12px;
+  min-height: 38px;
+}

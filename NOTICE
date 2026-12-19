@@ -1,0 +1,22 @@
+GNM Avatar Studio — independent application, not an official Google product.
+
+Google LLC, 2026: GNM Shape, Prediction, model data and synthetic example
+portraits (GNM Team), Apache License 2.0. See LICENSE and the upstream
+repository https://github.com/google/GNM . backend/fit.py adapts the upstream
+fit_gnm_to_image.py example to save parameters instead of a render.
+backend/channels.json contains names extracted from GNM OPENXR_HEAD V4.
+Keep this attribution and license with redistributed Google example assets.
+
+Reference implementation inspected, not bundled:
+https://github.com/google/xrblocks/tree/main/samples/avatar_lab/gnm
+
+The setup script downloads Google MediaPipe SelfieMulticlass 256x256 v1
+for hair/skin segmentation. Source: https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter
+Weights are not distributed in this source tree. Consult the supplied model
+terms before redistributing any checkpoints. Do not assume the license of
+this source grants rights in third-party portraits or their derivatives.
+
+React, Three.js, Lucide, Inter and other dependencies retain their respective
+licenses. See frontend/node_modules and .venv after installation. No third-party
+portrait photographs are distributed in Git. Synthetic samples are read from
+vendor/GNM/gnm/prediction/fitter/sample_data/ (see its README.md).

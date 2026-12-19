@@ -1,0 +1,206 @@
+"""Bounded local speech worker. No implicit broadcasts or history listing."""
+
+import asyncio
+import base64
+import logging
+from .alignment import AlignmentRejected, normalize
+from .live_audio import as_wav
+import time
+import uuid
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
+from threading import Lock, BoundedSemaphore
+from typing import Annotated, Literal
+from fastapi import APIRouter, Form, HTTPException, UploadFile, Response, Request
+import httpx
+from .voice import SPEECH_URL, french_request, make, VOICES, STYLE, ROOT
+from .articulation import timeline
+
+router = APIRouter(prefix="/api/v1/speech")
+worker = ThreadPoolExecutor(1, thread_name_prefix="voice")
+slots = BoundedSemaphore(3)
+clips = OrderedDict()
+lock = Lock()
+cache = ROOT / "evidence/alignments"
+
+
+def trim():
+    while clips and (
+        len(clips) > 16 or clips[next(iter(clips))][0] < time.monotonic() - 1800
+    ):
+        clips.popitem(last=False)
+
+
+def produce(text, language, voice, emotion, blob, original, streamed=None):
+    if voice not in VOICES or emotion not in STYLE:
+        raise ValueError("Unknown voice or style")
+    data, wav = make(text, language, voice, emotion, cache, blob)
+    if streamed:
+        # A good opening can mask a long stretch unrelated to the requested
+        # text. Use existing CTC peaks before publishing audio, even on cache hits.
+        # This is a mismatch heuristic, not language detection.
+        scores = [p["confidence"] for p in data["phonemes"]]
+        window = 20
+        if language == "fr" and any(
+            sum(scores[i : i + window]) < window * 0.12
+            for i in range(len(scores) - window + 1)
+        ):
+            raise AlignmentRejected("Transcript mismatch within synthesized phrase")
+        key, tts_ms = streamed
+        data.update(voice=voice, source="qwen", tts_ms=tts_ms)
+    else:
+        key = str(uuid.uuid4())
+    url = "/api/v1/speech/" + key
+    data.update(
+        utterance_id=key,
+        visemes=timeline(data),
+        audio_url=url + ".wav",
+        timeline_url=url + ".json",
+        emotion=emotion,
+        text=original or text,
+    )
+    with lock:
+        clips[key] = (time.monotonic(), data, wav)
+        trim()
+    for f in sorted(cache.glob("*.ctc"), key=lambda f: f.stat().st_mtime, reverse=True)[
+        128:
+    ]:
+        f.unlink(missing_ok=True)
+    return data
+
+
+async def create(
+    text,
+    language="fr",
+    voice="serena",
+    emotion="neutral",
+    blob=None,
+    original=None,
+    *,
+    streamed=None,
+):
+    if not slots.acquire(False):
+        raise HTTPException(429, "Speech worker busy")
+    task = worker.submit(
+        produce, text, language, voice, emotion, blob, original, streamed
+    )
+    task.add_done_callback(lambda _: slots.release())
+    try:
+        return await asyncio.wrap_future(task)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (httpx.HTTPError, OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(
+            503, "Qwen or alignment unavailable. Check services and model files."
+        ) from exc
+
+
+@router.get("")
+def options():
+    return dict(voices=VOICES, styles=list(STYLE), languages=["fr", "en", "ru"])
+
+
+@router.post("")
+async def submit(
+    text: Annotated[str, Form(min_length=1, max_length=950)],
+    language: Annotated[Literal["fr", "en", "ru"], Form()] = "fr",
+    voice: Annotated[str, Form()] = "serena",
+    emotion: Annotated[str, Form()] = "neutral",
+    audio: UploadFile | None = None,
+):
+    return await create(
+        text, language, voice, emotion, await audio.read(12000001) if audio else None
+    )
+
+
+@router.get("/{key}.wav")
+@router.get("/{key}.json")
+def asset(key: uuid.UUID, request: Request):
+    with lock:
+        trim()
+        entry = clips.get(str(key))
+    if not entry:
+        raise HTTPException(404, "Utterance expired")
+    return (
+        Response(entry[2], media_type="audio/wav")
+        if request.url.path.endswith(".wav")
+        else entry[1]
+    )
+
+
+# Limit simultaneous requests to the shared, serial French model. Cancellation
+# closes the upstream HTTP stream instead of leaving a whole reply in its queue.
+stream_slots = BoundedSemaphore(2)
+
+
+async def stream_fr(text, voice, emotion, send, segment, *, recover=False):
+    # Never commit unaligned PCM. The client must explicitly support clearing
+    # one attempt without flushing previously validated or playing phrases.
+    for attempt in range(2):
+        key = str(uuid.uuid4())
+        try:
+            return await _stream_attempt(
+                text, voice, emotion, send, segment, key, attempt
+            )
+        except HTTPException as exc:
+            if not recover or not isinstance(exc.__cause__, AlignmentRejected):
+                raise
+            logging.getLogger(__name__).warning(
+                "Alignment rejected: segment=%d attempt=%d chars=%d reason=%s",
+                segment,
+                attempt + 1,
+                len(text),
+                exc.__cause__,
+            )
+            if attempt == 0:
+                await send("assistant.audio.retry", segment=segment, utterance_id=key)
+            else:
+                await send(
+                    "assistant.audio.skipped",
+                    segment=segment,
+                    utterance_id=key,
+                    text=text,
+                )
+    return None
+
+
+async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
+    if voice not in VOICES or emotion not in STYLE:
+        raise ValueError("Unknown voice or style")
+    spoken = normalize(text, "fr")
+    pcm = bytearray()
+    payload = french_request(spoken, voice, emotion, "pcm", retry=bool(attempt))
+    if not stream_slots.acquire(False):
+        raise HTTPException(429, "Qwen occupé")
+    start = time.perf_counter()
+    try:
+        async with (
+            httpx.AsyncClient(trust_env=False, timeout=35) as client,
+            client.stream(
+                "POST", SPEECH_URL, json=payload
+            ) as r,
+        ):
+            r.raise_for_status()
+            if r.headers.get("content-type", "").split(";")[0] != "audio/pcm":
+                raise ValueError("Flux Qwen PCM indisponible")
+            async for buf in r.aiter_bytes():
+                if len(pcm) + len(buf) > 48_000 * 48:
+                    raise ValueError("Flux Qwen trop long")
+                await send(
+                    "assistant.audio.chunk",
+                    utterance_id=key,
+                    segment=segment,
+                    offset=len(pcm),
+                    sample_rate=24000,
+                    pcm=base64.b64encode(buf).decode("ascii"),
+                )
+                pcm.extend(buf)
+    finally:
+        stream_slots.release()
+    if not pcm or len(pcm) % 2:
+        raise ValueError("Flux Qwen incomplet")
+    elapsed = (time.perf_counter() - start) * 1000
+    return await create(
+        text, "fr", voice, emotion, as_wav(bytes(pcm), 24000), streamed=(key, elapsed)
+    )

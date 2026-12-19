@@ -1,0 +1,1123 @@
+import { useEffect, useRef, useState } from "react";
+import { conversation, type State } from "./motion";
+import { configure, type Actor, type Track } from "./Lab";
+import { speech } from "./speech";
+import { Mic } from "lucide-react";
+import { VoiceGate } from "./handsfree";
+import { PcmStream } from "./pcm";
+type Mood = { emotion: string; intensity: number };
+function facialMood({ emotion: k, intensity }: Mood) {
+  return {
+    emotion: k === "concerned" ? "sad" : k === "thoughtful" ? "thinking" : k,
+    intensity,
+  };
+}
+import type { Avatar } from "./main";
+import type { View } from "./Stage";
+import "./voice.css";
+import previewURL from "./mic-worklet.js?url&no-inline";
+const labels = {
+  idle: "Disponible",
+  listening: "Écoute",
+  thinking: "Réflexion",
+  speaking: "Parole",
+  reacting: "Réaction",
+};
+// Do not rely on the delayed compatibility click to close settings or
+// release a microphone. Never synthesize a gesture that starts capture.
+function touchControl(e: React.TouchEvent<HTMLElement>) {
+  if (!e.cancelable || e.touches.length || e.changedTouches.length !== 1)
+    return;
+  const { clientX, clientY } = e.changedTouches[0];
+  e.preventDefault(); // a second click on Arrêter would turn the mic back on
+  if (e.currentTarget.contains(document.elementFromPoint(clientX, clientY)))
+    e.currentTarget.click();
+}
+const params = new URLSearchParams(location.search);
+export default function Talk({
+  id,
+  setPose,
+  list,
+  choose,
+  view,
+  update,
+}: Actor & {
+  list: Avatar[];
+  choose: (id: string) => void;
+  view: View;
+  update: (v: View) => void;
+}) {
+  const settings = useRef<HTMLDetailsElement>(null),
+    sound = useRef<HTMLAudioElement>(null),
+    socket = useRef<WebSocket | null>(null),
+    floor = useRef(0),
+    seq = useRef(0),
+    epoch = useRef(0),
+    meter = useRef<HTMLMeterElement>(null),
+    releaseMeter = useRef<(() => void) | null>(null),
+    canPreview = useRef(false),
+    loop = useRef<{ stop: () => void; resume: () => void } | null>(null),
+    opening = useRef(false),
+    rec = useRef<MediaRecorder | null>(null),
+    uid = useRef(""),
+    url = useRef(""),
+    playing = useRef(false),
+    pcm = useRef(new PcmStream()),
+    generating = useRef(false),
+    queue = useRef<{ d: Track; b: Blob; meta?: Mood }[]>([]),
+    mood = useRef({ emotion: "neutral", intensity: 0.38 });
+  const [online, O] = useState(false),
+    [auto, setAuto] = useState(false),
+    [active, R] = useState(false),
+    [text, T] = useState(""),
+    [caption, C] = useState(""),
+    [phase, P] = useState("Connexion…"),
+    [missed, setMissed] = useState<string[]>([]),
+    [fault, setFault] = useState(false),
+    [voices, V] = useState<string[]>([]),
+    [subtitles, U] = useState(true),
+    [headGain, setHeadGain] = useState(1),
+    [blocked, B] = useState(false),
+    [voice, W] = useState(localStorage.getItem("speaker:" + id) || "serena");
+  useEffect(() => {
+    const panel = settings.current!;
+    const player = panel.closest("main.player")!;
+    const canvas = player.querySelector("canvas")!;
+    let tap: { id: number; x: number; y: number } | undefined;
+    const down = (e: PointerEvent) => {
+      tap = undefined;
+      if (panel.contains(e.target as Node)) return;
+      panel.open = false;
+      if (e.target === canvas && e.isPrimary && e.button === 0)
+        tap = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    };
+    // OrbitControls captures the pointer for drags and two-finger zoom.
+    // Do not steal it or treat a drag returning to its origin as a tap.
+    const move = (e: PointerEvent) => {
+      if (
+        tap &&
+        (tap.id !== e.pointerId ||
+          Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8)
+      )
+        tap = undefined;
+    };
+    const cancel = () => {
+      tap = undefined;
+    };
+    const up = (e: PointerEvent) => {
+      move(e);
+      if (tap && e.target === canvas) player.toggleAttribute("data-hide-tools");
+      cancel();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (panel.open) {
+        panel.open = false;
+        panel.querySelector("summary")?.focus({ preventScroll: true });
+        e.preventDefault();
+      } else player.removeAttribute("data-hide-tools");
+    };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointermove", move, true);
+    document.addEventListener("pointercancel", cancel, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("pointercancel", cancel, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("keydown", escape);
+      player.removeAttribute("data-hide-tools");
+    };
+  }, []);
+  const selectedVoice = useRef(voice);
+  selectedVoice.current = voice;
+  const [choice, setChoice] = useState(() => {
+    const override = params.get("model");
+    return override
+      ? "ani:" + override
+      : localStorage.getItem("llm:" + id) || "ani";
+  });
+  const [sources, setSources] = useState<{ title: string; url: string }[]>([]);
+  const [web, setWeb] = useState(
+    () => localStorage.getItem("web:" + id) || "auto",
+  );
+  const [models, setModels] = useState<{
+    ani: string[];
+    polystrata: string | null;
+    portable?: string;
+  }>();
+  const provider =
+    models?.portable || choice === "polystrata" ? "polystrata" : "ani";
+  const model = choice.startsWith("ani:") ? choice.slice(4) : undefined;
+  useEffect(() => {
+    const panel = settings.current!;
+    let controller: AbortController | undefined;
+    const refresh = async () => {
+      if (!panel.open && controller) return;
+      controller?.abort();
+      const current = (controller = new AbortController());
+      try {
+        const r = await fetch("/api/v1/conversation/models", {
+          signal: current.signal,
+          cache: "no-store",
+        });
+        if (!r.ok) throw Error();
+        const data = await r.json();
+        if (!current.signal.aborted) setModels(data);
+      } catch {
+        if (!current.signal.aborted) setModels({ ani: [], polystrata: null });
+      }
+    };
+    void refresh();
+    panel.addEventListener("toggle", refresh);
+    return () => {
+      controller?.abort();
+      panel.removeEventListener("toggle", refresh);
+    };
+  }, []);
+  function send(type: string, data: object = {}) {
+    if (socket.current?.readyState !== 1) return;
+    if (
+      [
+        "interrupt",
+        "avatar.select",
+        "user.message",
+        "user.speech.started",
+      ].includes(type)
+    )
+      floor.current++;
+    const lookup = type === "user.message" || type === "user.speech.ended";
+    socket.current.send(
+      JSON.stringify({
+        seq: ++seq.current,
+        type,
+        ...(lookup ? { web } : {}),
+        ...data,
+      }),
+    );
+  }
+  function state(s: State, hearing = false) {
+    P(labels[s]);
+    setPose((p) => ({
+      ...conversation(p, s, hearing),
+      transition: 260,
+      ...(s === "speaking" ? mood.current : {}),
+    }));
+  }
+  function playback(status: string) {
+    if (uid.current) send("playback", { utterance_id: uid.current, status });
+  }
+  function clear() {
+    epoch.current++;
+    loop.current?.stop();
+    loop.current = null;
+    setAuto(false);
+    setMissed([]);
+    setSources([]);
+    setFault(false);
+    opening.current = false;
+    releaseMeter.current?.();
+    releaseMeter.current = null;
+    const r = rec.current;
+    rec.current = null;
+    if (r) {
+      if (r.state === "recording") r.stop();
+      r.stream.getTracks().forEach((x) => x.stop());
+    }
+    R(false);
+    B(false);
+    uid.current = "";
+    const a = sound.current;
+    a?.pause();
+    a?.removeAttribute("src");
+    a?.load();
+    speech.stop();
+    URL.revokeObjectURL(url.current);
+    queue.current = [];
+    pcm.current.reset();
+    generating.current = false;
+    playing.current = false;
+  }
+  function interrupt() {
+    clear();
+    send("interrupt");
+    C("");
+    state("idle");
+  }
+  function finishReply() {
+    if (generating.current || playing.current || queue.current.length) return;
+    if (loop.current) loop.current.resume();
+    else state("idle");
+  }
+  async function handsFree() {
+    if (loop.current) return interrupt();
+    interrupt();
+    const e = epoch.current,
+      gate = new VoiceGate();
+    let context: AudioContext | undefined,
+      stream: MediaStream | undefined,
+      node: AudioWorkletNode | undefined;
+    let timer = 0,
+      listening = false,
+      awaitingReply = false;
+    const current = () => epoch.current === e;
+    const fail = (message: string) => {
+      if (!current()) return;
+      interrupt();
+      state("idle");
+      setFault(true);
+      P(message);
+    };
+    const listen = () => {
+      if (!current() || !stream) return;
+      if (document.hidden || context?.state !== "running")
+        return fail("Écoute suspendue. Relance Mains libres.");
+      gate.resume();
+      listening = true;
+      const track = stream.getAudioTracks()[0];
+      track.enabled = true;
+      R(true);
+      state("listening");
+      P(track.muted ? "Micro muet" : "À toi de parler");
+    };
+    loop.current = {
+      stop() {
+        window.clearTimeout(timer);
+        listening = false;
+        if (node) {
+          node.port.onmessage = null;
+          node.port.close();
+          node.disconnect();
+        }
+        stream?.getTracks().forEach((t) => t.stop());
+        if (context && context.state !== "closed")
+          void context.close().catch(() => {});
+      },
+      resume() {
+        if (!awaitingReply || !current()) return;
+        awaitingReply = false;
+        // Allow the speaker tail to decay before accepting the next turn.
+        timer = window.setTimeout(listen, 280);
+      },
+    };
+    setAuto(true);
+    P("Ouverture du micro…");
+    try {
+      context = new AudioContext();
+      if (!context.audioWorklet || context.sampleRate < 16000)
+        return fail("Mains libres indisponible. Utilise la dictée manuelle.");
+      const ready = Promise.all([
+        context.resume(),
+        context.audioWorklet.addModule(previewURL),
+      ]);
+      const request = navigator.mediaDevices
+        .getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        })
+        .then((s) => {
+          if (!current()) s.getTracks().forEach((t) => t.stop());
+          else stream = s;
+        });
+      await Promise.all([ready, request]);
+      if (!current() || !stream) return;
+      const track = stream.getAudioTracks()[0];
+      track.onended = () => fail("Micro déconnecté. Réessaie.");
+      track.onmute = () => {
+        if (current() && listening) P("Micro muet");
+      };
+      track.onunmute = () => {
+        if (current() && listening) P("À toi de parler");
+      };
+      node = new AudioWorkletNode(context, "whisper-preview", {
+        numberOfOutputs: 0,
+        channelCount: 1,
+        channelCountMode: "explicit",
+      });
+      node.onprocessorerror = () => fail("Micro interrompu. Réessaie.");
+      node.port.onmessage = ({ data }: { data: ArrayBuffer }) => {
+        const ws = socket.current;
+        if (!current() || !listening || track.muted || ws?.readyState !== 1)
+          return;
+        const result = gate.feed(data);
+        if (meter.current)
+          meter.current.value = Math.min(1, Math.sqrt(gate.level * 4));
+        if (result.kind === "wait") return;
+        if (result.kind === "start") {
+          pcm.current.reset();
+          setMissed([]);
+          setSources([]);
+          C("");
+          state("listening", true);
+          P("Je t’écoute…");
+          send("user.speech.started", { stream: canPreview.current });
+        }
+        if (result.kind === "end") {
+          listening = false;
+          track.enabled = false;
+          R(false);
+          state("thinking");
+          P("Transcription…");
+          awaitingReply = true;
+          generating.current = true;
+          send("user.speech.ended", {
+            text: "audio/wav",
+            voice: selectedVoice.current,
+            provider,
+            model,
+          });
+          ws.send(result.wav);
+          return;
+        }
+        if (canPreview.current && ws.bufferedAmount < 64000) {
+          for (const frame of result.kind === "start" ? result.frames : [data])
+            ws.send(frame);
+        }
+      };
+      context.createMediaStreamSource(stream).connect(node);
+      listen();
+    } catch {
+      fail(
+        "Micro indisponible. Vérifie l’autorisation ou utilise la dictée manuelle.",
+      );
+    }
+  }
+  function next() {
+    if (playing.current || !queue.current.length) return;
+    const { d, b, meta } = queue.current.shift()!,
+      a = sound.current!;
+    if (meta) mood.current = facialMood(meta);
+    playing.current = true;
+    uid.current = d.utterance_id;
+    URL.revokeObjectURL(url.current);
+    a.src = url.current = URL.createObjectURL(b);
+    speech.attach(d);
+    speech.bind(d.utterance_id, a);
+    C(d.spoken_text);
+    const e = epoch.current;
+    a.play().catch(() => {
+      if (e === epoch.current) B(true);
+    });
+  }
+  useEffect(() => {
+    let done = false,
+      retry = 0;
+    configure(id);
+    setHeadGain(speech.settings.head);
+    function connect() {
+      const ws = (socket.current = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/api/v1/conversation",
+      ));
+      let last = 0,
+        turn = 0;
+      const seen = new Set<string>();
+      let chain = Promise.resolve();
+      ws.onopen = () => {
+        if (done || ws !== socket.current) return;
+        floor.current = seq.current = 0;
+        send("client.ready", { stream: true, recover: true });
+        send("avatar.select", { avatar: id });
+      };
+      ws.onclose = () => {
+        if (done || ws !== socket.current) return;
+        clear();
+        O(false);
+        state("idle");
+        P("Reconnexion…");
+        retry = window.setTimeout(connect, 1800);
+      };
+      ws.onmessage = (e) => {
+        if (done || ws !== socket.current) return;
+        const m = JSON.parse(e.data);
+        if (m.seq <= last || m.turn < turn) return;
+        if (m.turn < floor.current && m.type !== "conversation.started") return;
+        last = m.seq;
+        turn = m.turn;
+        switch (m.type) {
+          case "conversation.started":
+            canPreview.current = m.preview_hz === 16000;
+            V(m.voices);
+            O(true);
+            state("idle");
+            break;
+          case "user.speech.started":
+            // Capture readiness comes from the recorder, not the WebSocket ack.
+            break;
+          case "transcription.partial":
+            if (
+              rec.current?.state === "recording" ||
+              (loop.current && !generating.current)
+            )
+              C(m.text);
+            break;
+          case "transcription.completed":
+            C(m.text);
+            break;
+          case "assistant.thinking":
+            state("thinking");
+            break;
+          case "assistant.web.started":
+            P("Recherche Internet…");
+            break;
+          case "assistant.web.unavailable":
+            setSources([]);
+            C(m.message);
+            break;
+          case "assistant.web.sources":
+            setSources(
+              m.sources.filter((s: { url: string }) =>
+                s.url.startsWith("https://"),
+              ),
+            );
+            P("Sources trouvées");
+            break;
+          case "assistant.response.started":
+            P("Réponse…");
+            break;
+          case "assistant.emotion": {
+            mood.current = facialMood(m.performance);
+            // Response metadata precedes the audio. Apply it on playback,
+            // not while the listener is still waiting for synthesis.
+            if (m.text) P("Synthèse…");
+            else state("reacting");
+            break;
+          }
+          case "assistant.audio.retry":
+          case "assistant.audio.skipped": {
+            if (seen.has(m.utterance_id)) break;
+            const skip = m.type === "assistant.audio.skipped";
+            try {
+              pcm.current.discard(m.utterance_id, m.segment, skip);
+              seen.add(m.utterance_id);
+              if (skip) setMissed((prev) => [...prev, m.text]);
+              else if (!playing.current) P("Nouvelle synthèse…");
+            } catch {
+              interrupt();
+              setFault(true);
+              P("Flux audio incomplet");
+            }
+            break;
+          }
+          case "assistant.audio.chunk": {
+            if (seen.has(m.utterance_id)) break;
+            generating.current = true;
+            try {
+              pcm.current.push(m);
+            } catch {
+              interrupt();
+              P("Flux audio incomplet");
+            }
+            break;
+          }
+          case "assistant.audio.completed":
+            generating.current = false;
+            finishReply();
+            break;
+          case "assistant.audio.ready": {
+            if (seen.has(m.utterance_id)) break;
+            seen.add(m.utterance_id);
+            if (seen.size > 96) seen.delete(seen.values().next().value!);
+            if (m.timeline) {
+              try {
+                const d: Track = m.timeline;
+                if (d.utterance_id !== m.utterance_id)
+                  throw Error("Timeline mismatch");
+                const b = pcm.current.wav(
+                  m.utterance_id,
+                  m.segment,
+                  d.duration,
+                );
+                queue.current.push({ d, b, meta: m.performance });
+                next();
+              } catch {
+                interrupt();
+                P("Synchronisation audio impossible");
+              }
+              break;
+            }
+            const n = epoch.current;
+            chain = chain
+              .then(async () => {
+                const [tr, ar] = await Promise.all([
+                  fetch(m.timeline_url),
+                  fetch(m.audio_url),
+                ]);
+                if (!tr.ok || !ar.ok) throw Error("Clip expired");
+                const d = await tr.json(),
+                  b = await ar.blob();
+                if (
+                  n !== epoch.current ||
+                  done ||
+                  d.utterance_id !== m.utterance_id
+                )
+                  return;
+                queue.current.push({ d, b });
+                next();
+              })
+              .catch(() => {
+                if (n === epoch.current) {
+                  clear();
+                  state("idle");
+                  P("Audio indisponible");
+                }
+              });
+            break;
+          }
+          case "conversation.error":
+            // A failed web turn is not a failed microphone. Finish any
+            // committed audio before arming the same capture again.
+            if (
+              m.scope === "web_turn" ||
+              m.message?.startsWith("Recherche Web indisponible")
+            ) {
+              pcm.current.reset();
+              generating.current = false;
+              C("Je n’ai pas pu terminer cette recherche. Tu peux réessayer.");
+              finishReply();
+              break;
+            }
+            if (
+              loop.current &&
+              generating.current &&
+              m.message?.startsWith("Aucune parole reconnue")
+            ) {
+              generating.current = false;
+              C("Je n’ai pas compris, répète.");
+              finishReply();
+              break;
+            }
+            clear();
+            state("idle");
+            setFault(true);
+            P(
+              m.message?.startsWith("Transcript ")
+                ? "Synchronisation impossible"
+                : m.message || "Audio indisponible",
+            );
+            break;
+          case "assistant.interrupted":
+            // Local interrupt already set the pose. A late ack must not mask microphone errors.
+            break;
+          case "conversation.state":
+            if (m.state === "interrupted") interrupt();
+            else state(m.state);
+            break;
+        }
+      };
+    }
+    connect();
+    const off = () => {
+      clear();
+      socket.current?.close();
+    };
+    const hidden = () => {
+      if (document.hidden && loop.current) {
+        interrupt();
+        state("idle");
+      }
+    };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", off);
+    return () => {
+      done = true;
+      clearTimeout(retry);
+      off();
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", off);
+    };
+  }, [id]);
+  async function mic() {
+    if (rec.current) {
+      if (rec.current.state !== "recording") return;
+      rec.current.stop();
+      R(false);
+      state("thinking");
+      P("Transcription…");
+      return;
+    }
+    if (opening.current) return;
+    interrupt();
+    opening.current = true;
+    P("Ouverture du micro…");
+    const e = epoch.current;
+    let context: AudioContext | undefined;
+    let node: AudioWorkletNode | undefined;
+    let animation = 0;
+    const dispose = () => {
+      node?.port.close();
+      node?.disconnect();
+      cancelAnimationFrame(animation);
+      if (context && context.state !== "closed")
+        void context.close().catch(() => {});
+    };
+    releaseMeter.current = dispose;
+    try {
+      context = new AudioContext();
+      void context.resume().catch(() => {});
+    } catch {
+      /* Metering is optional; do not prevent capture. */
+    }
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+      if (e !== epoch.current) {
+        stream.getTracks().forEach((x) => x.stop());
+        return;
+      }
+      const r = (rec.current = new MediaRecorder(stream));
+      const track = stream.getAudioTracks()[0];
+      const fail = (reason: string) => {
+        if (e !== epoch.current || rec.current !== r) return;
+        interrupt();
+        state("idle");
+        P(reason);
+      };
+      track.onended = () => fail("Micro déconnecté. Réessaie.");
+      r.onerror = () => fail("Erreur du micro. Réessaie.");
+      r.onstart = () => {
+        if (e !== epoch.current || rec.current !== r || r.state !== "recording")
+          return;
+        opening.current = false;
+        R(true);
+        const preview = !!(
+          canPreview.current &&
+          context?.audioWorklet &&
+          context.sampleRate >= 16000
+        );
+        send("user.speech.started", preview ? { stream: true } : {});
+        state("listening");
+        P(track.muted ? "Micro muet" : "Parle");
+        track.onmute = () => {
+          if (rec.current === r) P("Micro muet");
+        };
+        track.onunmute = () => {
+          if (rec.current === r) P("Parle");
+        };
+        if (!context) return;
+        try {
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 1024;
+          const src = context.createMediaStreamSource(r.stream);
+          src.connect(analyser);
+          const ctx = context;
+          if (preview)
+            void ctx.audioWorklet
+              .addModule(previewURL)
+              .then(() => {
+                if (
+                  epoch.current !== e ||
+                  rec.current !== r ||
+                  r.state !== "recording"
+                )
+                  return;
+                node = new AudioWorkletNode(ctx, "whisper-preview", {
+                  numberOfOutputs: 0,
+                  channelCount: 1,
+                  channelCountMode: "explicit",
+                });
+                node.port.onmessage = ({ data }) => {
+                  const ws = socket.current;
+                  if (
+                    epoch.current === e &&
+                    rec.current === r &&
+                    r.state === "recording" &&
+                    ws?.readyState === 1 &&
+                    ws.bufferedAmount < 64000
+                  )
+                    ws.send(data);
+                };
+                src.connect(node);
+              })
+              .catch(() => {
+                /* MediaRecorder remains available. */
+              });
+          const samples = new Float32Array(analyser.fftSize);
+          const update = () => {
+            if (
+              e !== epoch.current ||
+              rec.current !== r ||
+              r.state !== "recording"
+            )
+              return;
+            analyser.getFloatTimeDomainData(samples);
+            let energy = 0;
+            for (const x of samples) energy += x * x;
+            if (meter.current)
+              meter.current.value = Math.min(
+                1,
+                Math.sqrt(Math.sqrt(energy / samples.length) * 4),
+              );
+            animation = requestAnimationFrame(update);
+          };
+          update();
+        } catch {
+          /* Capture still works without a meter. */
+        }
+      };
+      const chunks: Blob[] = [];
+      let size = 0;
+      const began = performance.now();
+      r.ondataavailable = (event) => {
+        size += event.data.size;
+        chunks.push(event.data);
+        if (
+          (size > 5500000 || performance.now() - began > 60000) &&
+          r.state === "recording"
+        )
+          r.stop();
+      };
+      r.onstop = () => {
+        r.stream.getTracks().forEach((x) => x.stop());
+        if (epoch.current !== e || rec.current !== r) return;
+        releaseMeter.current?.();
+        releaseMeter.current = null;
+        opening.current = false;
+        R(false);
+        rec.current = null;
+        const mime = r.mimeType.split(";")[0];
+        if (size > 6000000 || !size) {
+          interrupt();
+          P("Enregistrement invalide");
+          return;
+        }
+        send("user.speech.ended", { text: mime, voice, provider, model });
+        socket.current?.send(new Blob(chunks, { type: mime }));
+        state("thinking");
+        P("Transcription…");
+      };
+      r.start(500);
+    } catch {
+      stream?.getTracks().forEach((x) => x.stop());
+      if (e !== epoch.current) return;
+      clear();
+      state("idle");
+      P("Micro non disponible. Vérifie l’autorisation.");
+    }
+  }
+  const previewing = active && (!auto || phase === "Je t’écoute…");
+  return (
+    <div className="talk">
+      <div className="talktop">
+        <small
+          data-connected={online}
+          data-error={fault}
+          role={fault ? "alert" : "status"}
+        >
+          {online ? "● " : ""}
+          {phase}
+        </small>
+        <details ref={settings}>
+          <summary onTouchEnd={touchControl}>
+            <span>Réglages</span>
+            <span className="dismiss">
+              Fermer <span aria-hidden="true">×</span>
+            </span>
+          </summary>
+          <div className="talk-options">
+            <select
+              aria-label="Avatar"
+              value={id}
+              onChange={(e) => {
+                interrupt();
+                choose(e.target.value);
+              }}
+            >
+              {list.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <label className="talk-model">
+              Modèle de conversation
+              <select
+                aria-label="Modèle de conversation"
+                disabled={!!models?.portable}
+                value={models?.portable ? "polystrata" : choice}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  interrupt();
+                  state("idle");
+                  setChoice(next);
+                  localStorage.setItem("llm:" + id, next);
+                  if (params.has("model")) {
+                    params.delete("model");
+                    const link = new URL(location.href);
+                    link.searchParams.delete("model");
+                    history.replaceState(history.state, "", link);
+                  }
+                }}
+              >
+                {!models?.portable && (
+                  <option value="ani">Ani · par défaut</option>
+                )}
+                <option value="polystrata">
+                  {models?.portable || "PolyStrata"}
+                </option>
+                {!models?.portable && model && !models?.ani.includes(model) && (
+                  <option value={choice}>{model}</option>
+                )}
+                {models?.ani.map((name) => (
+                  <option key={name} value={"ani:" + name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              {provider === "polystrata" && (
+                <span>
+                  {models
+                    ? models.polystrata || "PolyStrata indisponible"
+                    : "Vérification…"}
+                </span>
+              )}
+            </label>
+            <label className="talk-model">
+              Recherche Internet
+              <select
+                aria-label="Recherche Internet"
+                value={web}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  interrupt();
+                  setWeb(next);
+                  localStorage.setItem("web:" + id, next);
+                }}
+              >
+                <option value="auto">Automatique</option>
+                <option value="manual">Sur demande</option>
+                <option value="off">Désactivée dans GNM</option>
+              </select>
+              <span>
+                {web === "auto"
+                  ? "Pose ta question directement. Les recherches utiles sont lancées automatiquement."
+                  : web === "manual"
+                    ? "Dis « Cherche sur Internet… » suivi du sujet."
+                    : "Recherche GNM coupée."}
+                {web !== "off" &&
+                  " Les termes recherchés sont transmis aux services Web."}
+                {provider === "ani" ? " Ani conserve ses propres outils." : ""}
+              </span>
+            </label>
+            <select
+              aria-label="Voice"
+              value={voice}
+              onChange={(e) => {
+                W(e.target.value);
+                localStorage.setItem("speaker:" + id, e.target.value);
+              }}
+            >
+              {voices.map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+            <label>
+              Mouvements de tête · {Math.round(headGain * 100)} %
+              <input
+                type="range"
+                aria-label="Mouvements de tête"
+                min={0}
+                max={1.75}
+                step={0.05}
+                value={headGain}
+                onChange={(e) => {
+                  const head = Number(e.target.value);
+                  setHeadGain(head);
+                  speech.settings = { ...speech.settings, head };
+                  localStorage.setItem(
+                    "speech:" + id,
+                    JSON.stringify(speech.settings),
+                  );
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              popoverTarget="decors"
+              onClick={() => {
+                if (settings.current) settings.current.open = false;
+              }}
+            >
+              Décor du Player
+            </button>
+            <label>
+              Angle
+              <input
+                type="range"
+                min={-60}
+                max={60}
+                value={view.angle}
+                onChange={(e) =>
+                  update({
+                    ...view,
+                    angle: +e.target.value,
+                    reset: view.reset + 1,
+                  })
+                }
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={subtitles}
+                onChange={(e) => U(e.target.checked)}
+              />{" "}
+              Sous-titres
+            </label>
+          </div>
+        </details>
+      </div>
+      <audio
+        ref={sound}
+        onPlaying={() => {
+          B(false);
+          state("speaking");
+          playback("playing");
+        }}
+        onError={() => {
+          if (!uid.current) return;
+          playback("error");
+          interrupt();
+          state("idle");
+          P("Lecture impossible");
+        }}
+        onPause={() => playback("paused")}
+        onEnded={() => {
+          playback("ended");
+          uid.current = "";
+          playing.current = false;
+          speech.stop();
+          if (queue.current.length) next();
+          else if (generating.current) {
+            state("thinking");
+            P("Synthèse…");
+          } else finishReply();
+        }}
+      />
+      {caption && subtitles && (
+        <p data-preview={previewing}>
+          {previewing ? "… " + caption.slice(-110) : caption}
+        </p>
+      )}
+      {sources.length > 0 && (
+        <details className="web-sources">
+          <summary>Sources Web · {sources.length}</summary>
+          {sources.map((s) => (
+            <a
+              key={s.url}
+              href={s.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              referrerPolicy="no-referrer"
+            >
+              {s.title} ↗
+            </a>
+          ))}
+        </details>
+      )}
+      {missed.length > 0 && (
+        <details className="missed">
+          <summary>
+            {missed.length === 1
+              ? "Une phrase non lue · Voir le texte"
+              : `${missed.length} phrases non lues · Voir le texte`}
+          </summary>
+          {missed.map((s, i) => (
+            <div key={i}>{s}</div>
+          ))}
+        </details>
+      )}
+      {active && (
+        <meter
+          aria-label="Niveau du micro"
+          ref={meter}
+          min="0"
+          max="1"
+          style={{
+            display: "block",
+            width: "100%",
+            height: 14,
+            marginBottom: 6,
+          }}
+        />
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!text.trim() || !online) return;
+          interrupt();
+          send("user.message", { voice, text, provider, model });
+          C(text);
+          T("");
+          state("thinking");
+        }}
+      >
+        <button
+          type="button"
+          className={auto ? "hot" : ""}
+          aria-label="Mains libres"
+          aria-pressed={auto}
+          disabled={!online}
+          onTouchEnd={auto ? touchControl : undefined}
+          onClick={handsFree}
+          title={
+            auto
+              ? "Couper le micro et arrêter la conversation"
+              : "Écouter et envoyer automatiquement après une pause"
+          }
+        >
+          {auto ? "Arrêter" : "Mains libres"}
+        </button>
+        {blocked ? (
+          <button type="button" onClick={() => sound.current?.play()}>
+            Écouter
+          </button>
+        ) : (
+          !auto && (
+            <button
+              type="button"
+              aria-label={active ? "Envoyer" : "Microphone"}
+              title={active ? "Envoyer" : "Dictée manuelle"}
+              className={active ? "hot" : ""}
+              disabled={!online}
+              onClick={mic}
+            >
+              {active ? "Envoyer" : <Mic size={18} aria-hidden="true" />}
+            </button>
+          )
+        )}
+        <input
+          value={text}
+          onChange={(e) => T(e.target.value)}
+          placeholder="Écrire…"
+          aria-label="Message"
+          autoComplete="off"
+          enterKeyHint="send"
+        />
+        <button disabled={!online || !text.trim()}>↑</button>
+        <button
+          type="button"
+          onTouchEnd={touchControl}
+          onClick={interrupt}
+          aria-label="Interrompre"
+        >
+          ■
+        </button>
+      </form>
+    </div>
+  );
+}

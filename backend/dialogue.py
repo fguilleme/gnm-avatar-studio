@@ -1,0 +1,572 @@
+"""Private, per-socket bridge to Ani Classic. No global command broadcasts."""
+
+import asyncio
+import subprocess
+import wave
+import io
+import numpy as np
+from concurrent.futures import ThreadPoolExecutor
+import json
+import re
+import time
+import os
+from contextlib import suppress, aclosing
+from . import polystrata, web_lookup
+from typing import Literal
+from fastapi import WebSocketDisconnect, HTTPException
+from pydantic import Field, ValidationError
+import httpx
+from .control import Strict
+from .live_audio import Preview
+from .speech_api import create, VOICES, stream_fr
+
+
+class Performance(Strict):
+    emotion: Literal[
+        "neutral",
+        "happy",
+        "amused",
+        "sad",
+        "concerned",
+        "curious",
+        "surprised",
+        "thoughtful",
+        "attentive",
+        "angry",
+    ] = "neutral"
+    intensity: float = Field(default=0.39, ge=0, le=0.7)
+    gaze: Literal["camera", "away"] = "camera"
+    head_motion: Literal["natural", "small_nod"] = "natural"
+    speaking_style: Literal["neutral", "warm", "soft"] = "neutral"
+
+
+class Command(Strict):
+    seq: int = Field(gt=0)
+    stream: bool = False
+    recover: bool = False
+    type: Literal[
+        "client.ready",
+        "avatar.select",
+        "user.speech.started",
+        "user.speech.ended",
+        "user.message",
+        "interrupt",
+        "playback",
+        "state",
+        "expression",
+    ]
+    text: str = Field(default="", max_length=4000)
+    language: Literal["fr", "en", "ru"] = "fr"
+    voice: str = Field(default="serena", max_length=30)
+    provider: Literal["ani", "polystrata"] = "ani"
+    web: Literal["auto", "manual", "off"] = "auto"
+    model: str | None = Field(default=None, max_length=150)
+    avatar: str = Field(default="", max_length=32)
+    status: Literal["playing", "paused", "ended", "error"] = "ended"
+    state: Literal[
+        "idle", "thinking", "listening", "reacting", "speaking", "interrupted"
+    ] = "idle"
+    performance: Performance | None = None
+    utterance_id: str = Field(default="", max_length=40)
+
+
+def segments(text):
+    # Respect complete utterances; only exceed one clip on long answers.
+    if len(text) > 4000:
+        raise ValueError("Answer too long for speech")
+    parts = []
+    # Limit opportunities for autoregressive drift. Prefer a clause break
+    # and keep enough text on both sides for pronunciation and prosody.
+    while len(text) > 150:
+        end = min(150, len(text) - 36)
+        cuts = [
+            m.end() for m in re.finditer(r"[.!?…;:,]\s+", text[:end]) if m.end() >= 65
+        ]
+        i = cuts[-1] if cuts else text.rfind(" ", 0, end)
+        if i < 1:
+            # Keep long indivisible words intact within the original bound.
+            i = text.find(" ", end, 261)
+            if i < 0 and len(text) <= 260:
+                break
+        if i < 1:
+            raise ValueError("Cannot segment text")
+        parts.append(text[:i].strip())
+        text = text[i:].strip()
+    if text:
+        parts.append(text)
+    if len(parts) > 64:
+        raise ValueError("Too many clips")
+    return parts
+
+
+def performance(d):
+    emotion = {"annoyed": "angry", "shy": "amused"}.get(
+        d.get("emotion"), d.get("emotion", "neutral")
+    )
+    try:
+        return Performance(
+            emotion=emotion, speaking_style="warm" if emotion == "happy" else "neutral"
+        )
+    except ValidationError:
+        return Performance()
+
+
+# Only on Ani's empty 422. Keep VAD on: never force Whisper to invent text on silence.
+mic_worker = ThreadPoolExecutor(1, thread_name_prefix="mic-recovery")
+
+
+def recover_quiet(audio: bytes, mime: str) -> bytes | None:
+    fmt = {
+        "audio/mp4": "mov",
+        "audio/webm": "matroska",
+        "audio/ogg": "ogg",
+        "audio/wav": "wav",
+    }.get(mime)
+    if not fmt:
+        return None
+    try:
+        pcm = subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-protocol_whitelist",
+                "pipe",
+                "-f",
+                fmt,
+                "-threads",
+                "1",
+                "-i",
+                "pipe:0",
+                "-t",
+                "62",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ],
+            input=audio,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    if len(x) < 4000 or len(x) >= 62 * 16000:
+        return None
+    x -= x.mean()
+    peak = float(np.abs(x).max())
+    if peak <= 2:
+        raise ValueError("Aucun signal micro. Vérifie le micro actif puis réessaie.")
+    if peak < 8 or peak > 2200:
+        return None
+    # Require variation between 20 ms frames, not a steady noise floor or a click.
+    frames = x[: len(x) // 320 * 320].reshape(-1, 320)
+    energy = np.sqrt(np.mean(frames**2, axis=1))
+    quiet, loud = np.percentile(energy, [15, 95])
+    if loud < 2 or loud < quiet * 2.5 or np.count_nonzero(energy >= loud * 0.45) < 5:
+        return None
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setparams((1, 2, 16000, 0, "NONE", ""))
+        f.writeframes((x * min(64, 10000 / peak)).astype("<i2").tobytes())
+    return out.getvalue()
+
+
+async def transcribe(client, audio, mime):
+    async def attempt(blob, kind):
+        if os.getenv('GNM_WHISPER_MODEL'):
+            from .portable import recognize
+            return await recognize(blob)
+        r = await client.post("/api/stt", content=blob, headers={"content-type": kind})
+        if r.status_code == 422:
+            return ""
+        r.raise_for_status()
+        return r.json()["text"].strip()
+
+    text = await attempt(audio, mime)
+    if not text:
+        boosted = await asyncio.get_running_loop().run_in_executor(
+            mic_worker, recover_quiet, audio, mime
+        )
+        if boosted:
+            text = await attempt(boosted, "audio/wav")
+    if not text:
+        raise ValueError(
+            "Aucune parole reconnue. Attends « Parle » puis rapproche-toi du micro."
+        )
+    return text
+
+
+async def ani_events(client, payload):
+    async with client.stream("POST", "/api/chat/stream", json=payload) as r:
+        r.raise_for_status()
+        async for line in r.aiter_lines():
+            if line:
+                yield json.loads(line)
+
+
+async def web_notice(message):
+    # Use the normal voice/viseme queue without handing a failed search to
+    # another agent or asking a model to guess the missing facts.
+    yield dict(type="complete", reply=message, speech=message, model=None)
+
+
+async def conversation(ws):
+    if os.getenv("GNM_ENABLE_ANI") != "1" and ws.url.hostname != "127.0.0.1":
+        return await ws.close(code=1008)
+    await ws.accept()
+    seq = last = turn = 0
+    job = None
+    session = None
+    history = []
+    key = None
+    pending = set()
+    stream_enabled = False
+    recovery_enabled = False
+    tx = asyncio.Lock()
+    preview = None
+    audio_config = None
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1:8787", trust_env=False, timeout=140
+    ) as client:
+
+        async def send(kind, **data):
+            nonlocal seq
+            async with tx:
+                seq += 1
+                await ws.send_json(dict(type=kind, seq=seq, turn=turn, **data))
+
+        async def cancel():
+            nonlocal job, key, audio_config, preview
+            if preview:
+                await preview.close()
+                preview = None
+            pending.clear()
+            audio_config = None
+            if job:
+                job.cancel()
+                with suppress(
+                    asyncio.CancelledError, RuntimeError, WebSocketDisconnect
+                ):
+                    await job
+                job = None
+            if key:
+                with suppress(httpx.HTTPError):
+                    await client.post("/api/cancel", json={"turn_key": key}, timeout=2)
+                key = None
+
+        async def run(c, audio):
+            nonlocal session, key
+            start = time.perf_counter()
+            stage = "Whisper" if audio else "Ani"
+            query = None
+
+            def elapsed():
+                return round(1000 * (time.perf_counter() - start))
+
+            try:
+                text = c.text.strip()
+                if c.voice not in VOICES:
+                    raise ValueError("Invalid Qwen voice")
+                if audio:
+                    text = await transcribe(client, audio, c.text)
+                    await send(
+                        "transcription.completed", text=text, elapsed_ms=elapsed()
+                    )
+                if not text:
+                    raise ValueError("No speech")
+                poly = bool(polystrata.endpoint()) or c.provider == "polystrata"
+                stage = "PolyStrata" if poly else "Ani"
+                await send("assistant.thinking", provider=c.provider)
+                query = web_lookup.intent(text, c.web)
+                hits = []
+                notice = None
+                if query:
+                    kind, terms = query
+                    await send("assistant.web.started", kind_of_search=kind)
+                    try:
+                        async with asyncio.timeout(8):
+                            hits = await web_lookup.lookup(kind, terms, c.language)
+                    except Exception:
+                        # Isolate third-party failures. CancelledError propagates.
+                        hits = []
+                    if hits:
+                        await send(
+                            "assistant.web.sources",
+                            sources=[
+                                {"title": hit["title"], "url": hit["url"]}
+                                for hit in hits
+                            ],
+                        )
+                    else:
+                        notice = {
+                            "fr": "Je n’ai pas pu vérifier cette information. Tu peux préciser ta question ?",
+                            "en": "I couldn’t verify that. Could you clarify your question?",
+                            "ru": "Не удалось проверить информацию. Уточни вопрос, пожалуйста.",
+                        }[c.language]
+                        await send("assistant.web.unavailable", message=notice)
+                answer = None
+                started = False
+                payload = dict(
+                    message=text,
+                    profile="default",
+                    session_id=session,
+                    turn_id=turn,
+                    model=c.model,
+                )
+                live = stream_enabled and c.language == "fr"
+                recover = recovery_enabled and live
+                skipped = 0
+                phrases = asyncio.Queue(maxsize=4)
+                count = chars = 0
+
+                async def enqueue(text, meta):
+                    nonlocal count, chars
+                    for chunk in segments(text.strip()):
+                        chars += len(chunk)
+                        if chars > 4000 or count >= 64:
+                            raise ValueError("Answer too long for speech")
+                        await phrases.put((count, chunk, meta))
+                        count += 1
+
+                async def synthesize():
+                    nonlocal skipped
+                    while (item := await phrases.get()) is not None:
+                        i, chunk, meta = item
+                        if i == 0:
+                            await send(
+                                "assistant.emotion",
+                                performance=meta.model_dump(),
+                                text=answer["reply"] if answer else chunk,
+                            )
+                        if live:
+                            clip = await stream_fr(
+                                chunk, c.voice, meta.emotion, send, i, recover=recover
+                            )
+                            if clip is None:
+                                skipped += 1
+                                continue
+                        else:
+                            assert answer is not None
+                            clip = await create(
+                                chunk,
+                                c.language,
+                                c.voice,
+                                meta.emotion,
+                                original=answer["reply"],
+                            )
+                        uid = clip["utterance_id"]
+                        pending.add(uid)
+                        await send(
+                            "assistant.audio.ready",
+                            utterance_id=uid,
+                            timeline_url=clip["timeline_url"],
+                            audio_url=clip["audio_url"],
+                            segment=i,
+                            elapsed_ms=elapsed(),
+                            tts_ms=clip["tts_ms"],
+                            align_ms=clip["align_ms"],
+                            **(
+                                dict(timeline=clip, performance=meta.model_dump())
+                                if live
+                                else dict(total=legacy_total)
+                            ),
+                        )
+
+                # Both adapters stream filtered phrases to Qwen, never raw deltas.
+                legacy_total = 0
+                try:
+                    async with asyncio.TaskGroup() as group:
+                        group.create_task(synthesize())
+                        source = (
+                            web_notice(notice)
+                            if notice
+                            else polystrata.events(
+                                client,
+                                text,
+                                c.language,
+                                history if poly else [],
+                                sources=hits,
+                                web=c.web,
+                                ani_model=None
+                                if poly
+                                else c.model or "ani-gemma4:latest",
+                            )
+                            if poly or hits
+                            else ani_events(client, payload)
+                        )
+                        async with aclosing(source):
+                            async for event in source:
+                                kind = event["type"]
+                                if kind == "start":
+                                    key = event["turn_key"]
+                                if (
+                                    kind in ("delta", "speech", "complete")
+                                    and not started
+                                ):
+                                    await send(
+                                        "assistant.response.started",
+                                        elapsed_ms=elapsed(),
+                                    )
+                                    started = True
+                                if kind == "error":
+                                    raise ValueError(
+                                        "Ani: check local gateway and model"
+                                    )
+                                if live and kind == "speech" and event["text"].strip():
+                                    await enqueue(event["text"], performance(event))
+                                if kind == "complete":
+                                    answer = event
+                                    if not poly and not query:
+                                        session = event["session_id"]
+                                    key = None
+                                    break
+                        if not answer:
+                            raise ValueError("No final reply")
+                        if live:
+                            await send(
+                                "assistant.response.completed",
+                                provider=c.provider,
+                                model=answer.get("model", c.model),
+                                text=answer["reply"],
+                                elapsed_ms=elapsed(),
+                            )
+                        stage = "Qwen"
+                        if count == 0:
+                            legacy_total = len(segments(answer["speech"].strip()))
+                            await enqueue(answer["speech"], performance(answer))
+                        if not count:
+                            raise ValueError("No spoken content")
+                        await phrases.put(None)
+                except ExceptionGroup as errors:
+                    raise errors.exceptions[0]
+                if live:
+                    await send(
+                        "assistant.audio.completed",
+                        total=count,
+                        skipped=skipped,
+                        elapsed_ms=elapsed(),
+                    )
+            except Exception as exc:
+                with suppress(RuntimeError, WebSocketDisconnect):
+                    await send(
+                        "conversation.error",
+                        **({"scope": "web_turn"} if query else {}),
+                        message=str(exc.detail)
+                        if isinstance(exc, HTTPException)
+                        else str(exc)[:155]
+                        if type(exc) is ValueError
+                        else stage + " indisponible",
+                    )
+
+        try:
+            while True:
+                packet = await ws.receive()
+                if packet["type"] == "websocket.disconnect":
+                    break
+                if packet.get("bytes") is not None:
+                    blob = packet["bytes"]
+                    if preview:
+                        try:
+                            preview.feed(blob)
+                        except ValueError:
+                            await cancel()
+                            await send("conversation.error", message="Invalid preview")
+                        continue
+                    cfg = audio_config
+                    audio_config = None
+                    if not cfg or not 40 < len(blob) <= 6000000:
+                        await send("conversation.error", message="Invalid capture")
+                        continue
+                    job = asyncio.create_task(run(cfg, blob))
+                    continue
+                raw = packet.get("text", "")
+                try:
+                    if len(raw) > 10000:
+                        raise ValueError()
+                    c = Command.model_validate_json(raw)
+                except ValueError:
+                    await send("conversation.error", message="Invalid command")
+                    continue
+                if c.seq <= last:
+                    await send("obsolete")
+                    continue
+                last = c.seq
+                if c.type == "client.ready":
+                    stream_enabled = c.stream
+                    recovery_enabled = c.recover
+                    await send(
+                        "conversation.started",
+                        voices=VOICES,
+                        preview_hz=16000,
+                        pcm_hz=24000,
+                    )
+                elif c.type == "interrupt":
+                    await cancel()
+                    turn += 1
+                    await send("assistant.interrupted")
+                elif c.type == "avatar.select":
+                    if not re.fullmatch("[a-f0-9]{32}", c.avatar):
+                        await send("conversation.error", message="Invalid avatar")
+                        continue
+                    await cancel()
+                    turn += 1
+                    history.clear()
+                    session = None
+                    await send("avatar.selected", avatar=c.avatar)
+                elif c.type in ("user.message", "user.speech.started"):
+                    await cancel()
+                    turn += 1
+                    if c.type == "user.message":
+                        job = asyncio.create_task(run(c, None))
+                    else:
+                        if c.stream:
+                            preview = Preview(client, send)
+                        await send(c.type)
+                elif c.type == "user.speech.ended":
+                    if preview:
+                        await preview.close()
+                        preview = None
+                    if c.text not in (
+                        "audio/webm",
+                        "audio/ogg",
+                        "audio/mp4",
+                        "audio/wav",
+                    ) or (job and not job.done()):
+                        await send(
+                            "conversation.error",
+                            message="Invalid capture type or order",
+                        )
+                        continue
+                    audio_config = c
+                    await send(c.type)
+                elif c.type == "state":
+                    await send("conversation.state", state=c.state)
+                elif c.type == "expression" and c.performance:
+                    await send(
+                        "assistant.emotion", performance=c.performance.model_dump()
+                    )
+                elif c.type == "playback" and c.utterance_id in pending:
+                    if c.status in ("ended", "error"):
+                        pending.remove(c.utterance_id)
+                    kind = {
+                        "playing": "assistant.speech.started",
+                        "paused": "assistant.speech.paused",
+                        "ended": "assistant.speech.ended",
+                        "error": "conversation.error",
+                    }[c.status]
+                    await send(kind, utterance_id=c.utterance_id)
+                else:
+                    await send("obsolete")
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+        finally:
+            await cancel()

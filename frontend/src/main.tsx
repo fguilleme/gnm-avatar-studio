@@ -1,0 +1,273 @@
+import { useEffect, useState, lazy, Suspense, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { Scenery } from "./Scenery";
+import { Image as Picture, Maximize, SlidersHorizontal } from "lucide-react";
+import { Stage, defaults, url, type View } from "./Stage";
+import { initial, apply, Command } from "./motion";
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-600.css";
+import "./studio.css";
+import { readLighting } from "./light";
+import { readMakeup } from "./makeup";
+import { speech } from "./speech";
+const Studio = lazy(() => import("./Studio"));
+// Legacy workers cache /player regardless of its query string. A top-level
+// /index.html?player=1 entry starts this release without activating Studio.
+// Canonicalize in place: navigating again could re-enter the old worker.
+if (window.top === window && location.pathname === "/index.html") {
+  const entry = new URL(location.href);
+  if (entry.searchParams.get("player") === "1") {
+    entry.searchParams.delete("player");
+    entry.pathname = "/player";
+    history.replaceState(history.state, "", entry);
+  }
+}
+const player = location.pathname === "/player";
+const Talk=lazy(()=>import('./Talk'));
+const talking=player&&new URLSearchParams(location.search).get('talk')==='1';
+export type Avatar = {
+  id: string;
+  name: string;
+  coverage: number;
+  fit_seconds: number;
+  hair_fit?: { style: string; color: string; settings?: Partial<View["hair"]> };
+  morphology?: Record<string, number>;
+  fit_metrics?: { mode: string; views: number };
+  diagnostics?: number;
+  observed_hair?: number;
+  observed_iris?: boolean;
+};
+export function fullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.querySelector("main")?.requestFullscreen)
+    document.querySelector("main")!.requestFullscreen();
+  else document.body.classList.toggle("expand");
+}
+export async function api(path: string, options?: RequestInit) {
+  const r = await fetch("/api/v1/" + path, options);
+  const data = await r.json();
+  if (!r.ok) throw Error(data.detail || "Request failed");
+  return data;
+}
+function App() {
+  const [id, select] = useState(""),
+    [list, setList] = useState<Avatar[]>([]),
+    [auth, setAuth] = useState(false),
+    [err, error] = useState(""),
+    [pose, setPose] = useState({ ...initial, idle: player }),
+    [view, setView] = useState(defaults),
+    [names, onNames] = useState<string[]>([]),
+    [online, setOnline] = useState(false);
+  function choose(i: string, source = list) {
+    select(i);
+    let hair = defaults.hair;
+    try {
+      hair = {
+        ...hair,
+        ...source.find((item) => item.id === i)?.hair_fit?.settings,
+        ...JSON.parse(localStorage.getItem("groom:" + i) || "{}"),
+      };
+    } catch {}
+    const makeup = readMakeup(localStorage.getItem("makeup:" + i));
+    const light = readLighting(localStorage.getItem("lighting:" + i));
+    setView((v) => ({ ...v, hair, makeup, light, preview: undefined }));
+    if (i) localStorage.setItem("current", i);
+    else localStorage.removeItem("current");
+  }
+  useEffect(() => {
+    if (!id) return;
+    const key = "lighting:" + id;
+    const sync = (e: StorageEvent) => {
+      if (e.storageArea !== localStorage || (e.key !== key && e.key !== null)) return;
+      const light = readLighting(localStorage.getItem(key));
+      setView((v) => ({ ...v, light }));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [id]);
+  function removed(key: string) {
+    const remaining = list.filter((a) => a.id !== key);
+    setList(remaining);
+    if (id === key) choose(remaining[0]?.id || "", remaining);
+    const link = new URL(location.href);
+    if (link.searchParams.get("id") === key) {
+      link.searchParams.delete("id");
+      history.replaceState(history.state, "", link);
+    }
+  }
+  async function refresh(next?: string) {
+    if (player && !navigator.onLine && localStorage.pin) {
+      choose(localStorage.pin);
+      return;
+    }
+    try {
+      const a: Avatar[] = player
+        ? await api("avatars", { signal: AbortSignal.timeout(12000) }).catch(async (e) => {
+            if (String(e).includes("Sign in")) throw e;
+            await new Promise((resolve) => setTimeout(resolve, 650));
+            return api("avatars", { signal: AbortSignal.timeout(12000) });
+          })
+        : await api("avatars");
+      setList(a);
+      const desired =
+        next ||
+        new URLSearchParams(location.search).get("id") ||
+        localStorage.getItem("current");
+      choose(a.find((x) => x.id === desired)?.id || a[0]?.id || "", a);
+      setAuth(false);
+      error("");
+    } catch (e) {
+      if (String(e).includes("Sign in")) setAuth(true);
+      else if (player && localStorage.pin) choose(localStorage.pin);
+      else error(String(e));
+    }
+  }
+  useEffect(() => {
+    const bind = (e: Event) => {
+      const { clip, audio } = (e as CustomEvent).detail;
+      speech.bind(clip, audio);
+    };
+    window.addEventListener("gnm-audio", bind);
+    refresh();
+    if ("serviceWorker" in navigator)
+      navigator.serviceWorker.register("/sw.js").catch((e) => error(String(e)));
+    return () => window.removeEventListener("gnm-audio", bind);
+  }, []);
+  useEffect(() => {
+    if (auth) return;
+    let stopped = false,
+      s: WebSocket,
+      retry = 0,
+      timers: number[] = [];
+    function connect() {
+      if (stopped) return;
+      if (!navigator.onLine) {
+        retry = window.setTimeout(connect, 2500);
+        return;
+      }
+      s = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/api/v1/control",
+      );
+      s.onopen = () => setOnline(true);
+      s.onclose = () => {
+        setOnline(false);
+        if (!stopped) retry = window.setTimeout(connect, 2500);
+      };
+      s.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "visemes") {
+          speech.load(msg);
+          return;
+        }
+        const c: Command = msg;
+        if (["ack", "error"].includes(c.type)) return;
+        timers.forEach(clearTimeout);
+        timers = [];
+        window.dispatchEvent(new Event("remote-control"));
+        const steps = c.type === "sequence" ? c.steps : [c];
+        let delay = 0;
+        for (const step of steps) {
+          timers.push(
+            window.setTimeout(() => setPose((p) => apply(p, step)), delay),
+          );
+          delay += step.transition_ms + (step.duration_ms || 0);
+        }
+        const last = steps[steps.length - 1];
+        if (last.duration_ms)
+          timers.push(
+            window.setTimeout(
+              () =>
+                setPose({
+                  ...initial,
+                  transition: last.transition_ms,
+                  idle: player,
+                }),
+              delay,
+            ),
+          );
+      };
+    }
+    connect();
+    return () => {
+      stopped = true;
+      s?.close();
+      clearTimeout(retry);
+      timers.forEach(clearTimeout);
+    };
+  }, [auth]);
+  if (auth)
+    return (
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await api("session", {
+              method: "POST",
+              headers: {
+                Authorization:
+                  "Bearer " + new FormData(e.currentTarget).get("token"),
+              },
+            });
+            refresh();
+          } catch {
+            error("Access denied");
+          }
+        }}
+      >
+        <h2>GNM Studio</h2>
+        <input name="token" type="password" placeholder="Studio access token" />
+        <button>Unlock</button>
+        {err}
+      </form>
+    );
+  const stage = (
+    <Stage {...{ id, pose, view, onNames }}>
+      {player && id && <Scenery key={id} id={id} />}
+    </Stage>
+  );
+  return (
+    <>
+      {err && <div role="alert">{err}
+        {player && !id && <button onClick={() => { error(""); refresh(); }}>Réessayer</button>}
+      </div>}
+      {player ? (
+        <main className="player">
+          {stage}
+          {talking&&id&&<Suspense><Talk key={id} {...{id,list,choose,setPose,view}} update={setView}/></Suspense>}
+          <nav className={talking?'inTalk':''}>
+            {!talking&&<a href={'/player?talk=1&id='+id}>Conversation</a>}
+            {id && <button aria-label="Décor" title="Décor" popoverTarget="decors"><Picture /></button>}
+            <a href="/" title="Studio">
+              <SlidersHorizontal />
+            </a>
+            <button onClick={fullscreen}>
+              <Maximize />
+            </button>
+          </nav>
+        </main>
+      ) : (
+        <Suspense>
+          <Studio
+            {...{
+              stage,
+              id,
+              choose,
+              list,
+              pose,
+              setPose,
+              view,
+              setView,
+              names,
+              online,
+              removed,
+              refresh,
+            }}
+          />
+        </Suspense>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
