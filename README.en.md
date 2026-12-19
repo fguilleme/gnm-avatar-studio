@@ -4,6 +4,12 @@
 
 Create a 3D avatar from a portrait, style its hair and makeup, and export it as a GLB file. In the Player, you can talk to your avatar hands-free and watch its lips move in sync with its voice. GNM Avatar Studio is an independent project and is not affiliated with Google.
 
+<p align="center">
+  <img src="docs/synthetic-demo.jpg" width="390" alt="3D avatar with dark curls and plum makeup against a blurred forest">
+</p>
+
+Player render of a synthetic [Google GNM example](NOTICE) · **Hair Studio → Long curly** · **Makeup → Plum** · **Background → Forest**
+
 ## Install with one command
 
 ```sh
@@ -38,7 +44,7 @@ Keep the tunnel open and visit `http://127.0.0.1:17821/`. For phone access, use 
 
 ### Sign in and start talking
 
-The installer prints a private access token in an interactive terminal. To retrieve it later, run `./gnm token` from the installation directory. Enter it in **Studio access token**. Open `/player?talk=1` on your Studio server, select **Mains libres** (hands-free), and grant microphone access. The microphone requires HTTPS or a trusted local origin.
+The installer prints a private access token in an interactive terminal. To retrieve it later, run `./gnm token` from the installation directory. Enter it in **Studio access token**. Open `/player?talk=1` on your Studio server, select **Hands-free**, and grant microphone access. The microphone requires HTTPS or a trusted local origin.
 
 ## Choose a different LLM on first install
 
@@ -114,6 +120,6 @@ If startup fails, check `services.log`. If the CUDA build fails, set `accel` to 
 
 Studio is designed for one user. A single token grants access to the entire library. Portraits and GLB files are stored in `app/avatars/`. The browser stores each avatar's appearance settings and personal backgrounds.
 
-Whisper and Qwen TTS process audio on your server. A remote LLM receives text, conversation history, and, when relevant, search excerpts. **Automatic web search can send search terms to external services even when the LLM is local.** To prevent this, select **Désactivée dans GNM** (disabled in GNM) in the web search settings. Initial downloads require internet access.
+Whisper and Qwen TTS process audio on your server. A remote LLM receives text, conversation history, and, when relevant, search excerpts. **Automatic web search can send search terms to external services even when the LLM is local.** To prevent this, select **Settings → Web search → Off in GNM**. Initial downloads require internet access.
 
 See [NOTICE](NOTICE) and [LICENSE](LICENSE). Third-party models and dependencies are downloaded separately and remain subject to their own licenses: [GNM](https://github.com/google/GNM), [Hermes](https://github.com/NousResearch/hermes-agent), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), and [Qwen3 TTS GGUF](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).
