@@ -53,6 +53,38 @@ def french_request(text, voice, emotion, response_format, *, retry=False):
     )
 
 
+def _finish_streamed_wave(wav):
+    """Set unknown pipe lengths only after a complete HTTP response."""
+    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise ValueError("TTS must return WAV audio")
+    unknown = 0xFFFFFFFF
+    size = int.from_bytes(wav[4:8], "little")
+    if size == unknown:
+        wav[4:8] = (len(wav) - 8).to_bytes(4, "little")
+    elif size > len(wav) - 8:
+        raise ValueError("Truncated WAV container")
+    pos = 12
+    frame_size = 0
+    while pos + 8 <= len(wav):
+        tag = wav[pos : pos + 4]
+        size = int.from_bytes(wav[pos + 4 : pos + 8], "little")
+        pos += 8
+        if tag == b"data" and size == unknown:
+            count = len(wav) - pos
+            if not frame_size or count % frame_size:
+                raise ValueError("Incomplete WAV frame")
+            wav[pos - 4 : pos] = count.to_bytes(4, "little")
+            return
+        if size > len(wav) - pos:
+            raise ValueError("Truncated WAV chunk")
+        if tag == b"fmt " and size >= 16:
+            frame_size = int.from_bytes(wav[pos + 12 : pos + 14], "little")
+        if tag == b"data":
+            return
+        pos += size + (size & 1)
+    raise ValueError("Missing WAV data")
+
+
 def remote_wav(text, voice):
     url = urlsplit(REMOTE_TTS)
     if (
@@ -71,12 +103,14 @@ def remote_wav(text, voice):
         )
     ):
         raise ValueError("Invalid TTS base URL")
+    # Request native 24 kHz mono s16le only from the known PCM endpoint.
+    raw_pcm = url.hostname == "api.openai.com" and url.path == "/v1"
     key = os.environ.get("GNM_TTS_KEY")
     payload = dict(
         model=os.environ["GNM_TTS_MODEL"],
         voice=voice,
         input=text,
-        response_format="wav",
+        response_format="pcm" if raw_pcm else "wav",
     )
     # Some qwentts.cpp builds reject requests without an explicit frame budget.
     if payload["model"] == "qwen-tts":
@@ -96,8 +130,11 @@ def remote_wav(text, voice):
                 wav.extend(block)
                 if len(wav) > 12 * 1024 * 1024 or time.monotonic() > deadline:
                     raise ValueError("Remote speech exceeds limits")
-    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
-        raise ValueError("TTS must return WAV audio")
+    if raw_pcm:
+        if len(wav) % 2 or not 7200 <= len(wav) <= 45 * 48000:
+            raise ValueError("Invalid TTS PCM length")
+        return as_wav(bytes(wav), 24000)
+    _finish_streamed_wave(wav)
     # Align and play the exact same bounded mono samples, even at other input rates.
     pcm = subprocess.run(
         [
