@@ -122,7 +122,7 @@ def speech_runs(text, language):
     runs = []
 
     def append(lang, part):
-        part = part.lstrip(' "«“—–:、').rstrip(" »”—–")
+        part = part.lstrip(' "«»“”—–:、').rstrip(" «»“”—–")
         part = re.sub(r"[\U0001F300-\U0001FAFF\uFE0F\u200D]+", " ", part).strip()
         if lang in ("ja", "zh", "ko"):
             # A script without spaces still needs bounded synthesis requests.
@@ -493,7 +493,7 @@ async def conversation(ws):
                                     break
                         if not answer:
                             raise ValueError("No final reply")
-                        if live:
+                        if stream_enabled:
                             await send(
                                 "assistant.response.completed",
                                 provider=c.provider,

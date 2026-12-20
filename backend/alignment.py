@@ -237,10 +237,22 @@ def trellis(log, seq):
     return path
 
 
+def acoustic_symbol(phone, language, vocabulary):
+    # The multilingual CTC model often emits the plain vowel/consonant where
+    # eSpeak marks tone or palatalization. Keep original IPA for the rig.
+    if language == "zh":
+        base = "h" if phone == "χ" else phone.rstrip("12345")
+    elif language == "ru":
+        base = phone.removesuffix("ʲ")
+    else:
+        return phone
+    return base if base in vocabulary else phone
+
+
 def align(blob, text, lang, cache):
     start = time.perf_counter()
     key = hashlib.sha256(
-        b"ipa-ctc-v1\0" + lang.encode() + b"\0" + text.encode() + b"\0" + blob
+        b"ipa-ctc-v2\0" + lang.encode() + b"\0" + text.encode() + b"\0" + blob
     ).hexdigest()
     file = cache / (key + ".ctc")
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -268,11 +280,12 @@ def align(blob, text, lang, cache):
         a = (i - left) // 320
         logits.append(y[a : a + 500])
     log = log_softmax(np.vstack(logits), axis=-1)
-    path = trellis(log, seq)
+    acoustic = [acoustic_symbol(s, lang, vocab()) for s in seq]
+    path = trellis(log, acoustic)
     # CTC emissions are sparse peaks, not durations. Bound them by measured quiet regions.
     centers = []
     conf = []
-    for k, s in enumerate(seq):
+    for k, s in enumerate(acoustic):
         frames = np.flatnonzero(path == 2 * k + 1)
         prob = log[frames, vocab()[s]]
         best = prob.argmax()

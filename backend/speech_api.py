@@ -42,6 +42,10 @@ def produce(text, language, voice, emotion, blob, original, streamed=None):
         # A good opening can mask a long stretch unrelated to the requested
         # text. Use existing CTC peaks before publishing audio, even on cache hits.
         # This is a mismatch heuristic, not language detection.
+        # A tiny CLI quote running to the full 96-frame limit can contain
+        # unrelated speech even when its opening aligned. Retry before playback.
+        if language != "fr" and len(text) <= 8 and data["duration"] >= 96 * 0.08:
+            raise AlignmentRejected("Short quote reached decoder limit")
         scores = [p["confidence"] for p in data["phonemes"]]
         window = 20
         if language == "fr" and any(
@@ -173,6 +177,16 @@ async def stream_fr(
     return None
 
 
+def quote_input(spoken, language):
+    # Each quote is a standalone CLI request. A trailing comma asks Qwen to
+    # continue; short Japanese exclamations can also run to the token limit.
+    if spoken.endswith((",", "，", "、")) or (
+        language == "ja" and len(spoken) <= 8 and spoken.endswith(("！", "!"))
+    ):
+        return spoken.rstrip(",，、！!") + ("。" if language in ("zh", "ja") else ".")
+    return spoken
+
+
 async def _quote_attempt(text, language, voice, emotion, send, segment, key, attempt):
     # The long-lived PCM server is French-only. Keep its configuration intact
     # and render embedded quotes using the same local CLI as legacy playback.
@@ -181,7 +195,11 @@ async def _quote_attempt(text, language, voice, emotion, send, segment, key, att
         raise HTTPException(429, "Speech worker busy")
     start = time.perf_counter()
     task = worker.submit(
-        render, spoken, language, voice, "neutral" if attempt else emotion
+        render,
+        quote_input(spoken, language),
+        language,
+        voice,
+        "neutral" if attempt else emotion,
     )
     task.add_done_callback(lambda _: slots.release())
     blob = await asyncio.wrap_future(task)

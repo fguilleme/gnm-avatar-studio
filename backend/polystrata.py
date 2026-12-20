@@ -68,10 +68,28 @@ class NonVocal(ValueError):
     """The selected model did not produce safe spoken prose."""
 
 
+# Only remove a bracketed reading next to a native quote. Parentheses can
+# contain a translation, so require a phonetic label for that form.
+_NATIVE = r"[ぁ-ヺ㐀-鿿가-힣А-Яа-яЁё]"
+_PRON = r"[a-zA-ZÀ-ʯ\u02b0-\u036f '’.-]{1,80}"
+_READING = re.compile(
+    rf'({_NATIVE}[。！？!?.]?[»”」』"]?)[ \t]*'
+    rf"(?:\[{_PRON}\]|\((?:r[oō]maji|pinyin|ipa|phonétique|prononciation) *[:：] *{_PRON}\))",
+    re.I,
+)
+# Wait for lookahead before committing a quote ending in ASCII !?. to audio.
+_PENDING = re.compile(
+    rf'(?<={_NATIVE})(?:[!?.][ \t]+|[。！？!?.]?[»”」』"]?[ \t]*[\[(][^\[\]()<>\x00{{}}\n`]{{0,110}})\Z'
+)
+
+
 def split_spoken(text, *, final=False):
-    # Hold a possible citation across SSE tokens. Only numeric references can
-    # be removed; never strip tags and accidentally read their contents aloud.
+    # Hold a possible annotation/citation across SSE tokens. Never speak its
+    # contents or feed incomplete brackets to the speech normalizer.
     pending = ""
+    text = _READING.sub(r"\1", text)
+    if not final and (tail := _PENDING.search(text)):
+        text, pending = text[: tail.start()], tail.group()
     if not final and (tail := re.search(r"\[[0-9, \-]{0,32}\Z", text)):
         text, pending = text[: tail.start()], tail.group()
     text = re.sub(r"\[\d{1,3}(?: *[,-] *\d{1,3}){0,5}\]", "", text)
@@ -100,6 +118,13 @@ async def events(
         "role": "system",
         "content": f"Tu es un avatar conversationnel. Réponds en {lang}, dans un style oral, naturel et chaleureux. Tutoie ton interlocuteur. Sois précis et bref, une à trois phrases. Texte à prononcer uniquement, sans balises, code, didascalies, emoji ni Markdown.",
     }
+    system["content"] += (
+        " Quand tu cites ou traduis dans une autre langue, écris les mots dans leur écriture d’origine."
+        " Ne remplace jamais les caractères par leur prononciation. Pas de translittération,"
+        " de transcription phonétique ni de lecture entre parenthèses sauf demande explicite."
+        " Par exemple, pour bonjour : こんにちは en japonais, 你好 en chinois, 안녕하세요 en coréen, Привет en russe."
+        " Utilise des phrases complètes plutôt que des étiquettes isolées."
+    )
     if url and os.getenv("GNM_PERSONA"):
         system["content"] += " " + os.environ["GNM_PERSONA"]
     user = {"role": "user", "content": text}

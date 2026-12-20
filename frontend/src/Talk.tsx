@@ -64,6 +64,7 @@ export default function Talk({
     playing = useRef(false),
     pcm = useRef(new PcmStream()),
     generating = useRef(false),
+    hasFullReply = useRef(false),
     queue = useRef<{ d: Track; b: Blob; meta?: Mood }[]>([]),
     mood = useRef({ emotion: "neutral", intensity: 0.38 });
   const [online, O] = useState(false),
@@ -211,6 +212,7 @@ export default function Talk({
   }
   function clear() {
     epoch.current++;
+    hasFullReply.current = false;
     loop.current?.stop();
     loop.current = null;
     setAuto(false);
@@ -399,7 +401,8 @@ export default function Talk({
     a.src = url.current = URL.createObjectURL(b);
     speech.attach(d);
     speech.bind(d.utterance_id, a);
-    C(d.spoken_text);
+    // A timeline describes only one normalized audio clip, not the reply.
+    if (!hasFullReply.current) C(d.spoken_text);
     const e = epoch.current;
     a.play().catch(() => {
       if (e === epoch.current) B(true);
@@ -479,7 +482,14 @@ export default function Talk({
             );
             P("Sources found");
             break;
+          case "assistant.response.completed":
+            if (typeof m.text === "string" && m.text.trim()) {
+              hasFullReply.current = true;
+              C(m.text);
+            }
+            break;
           case "assistant.response.started":
+            hasFullReply.current = false;
             P("Responding…");
             break;
           case "assistant.emotion": {
@@ -1035,8 +1045,8 @@ export default function Talk({
         <details className="missed">
           <summary>
             {missed.length === 1
-              ? "1 sentence skipped · Show text"
-              : `${missed.length} sentences skipped · Show text`}
+              ? "Audio unavailable for 1 passage · Show text"
+              : `Audio unavailable for ${missed.length} passages · Show text`}
           </summary>
           {missed.map((s, i) => (
             <div key={i}>{s}</div>
