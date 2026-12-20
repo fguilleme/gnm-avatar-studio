@@ -68,7 +68,7 @@ If switching back to Qwen without a local installation, replace `./gnm start` wi
 
 For **3, 4 and 5**, enter the provider key without a prefix. At **Voice ID**, type `?` to fetch the first page of voices with that key, then `fr` (default), `en` or `*` (all languages). You can also enter an authorized ID directly. Choose `default` (model settings), `calm` or `expressive`: Studio adjusts ElevenLabs stability, Mistral expressiveness or Fish temperature. Results depend on the voice. Stored keys are never carried over to a different URL.
 
-For unattended installs the native base URLs are `https://api.elevenlabs.io/v1`, `https://api.mistral.ai/v1` and `https://api.fish.audio/v1`. OpenAI (`https://api.openai.com/v1`) and ElevenLabs use 24 kHz mono PCM. A custom API must accept `POST /audio/speech` with `model`, `voice`, `input`, `response_format: wav` and return a WAV file.
+For unattended installs the native base URLs are `https://api.elevenlabs.io/v1`, `https://api.mistral.ai/v1` and `https://api.fish.audio/v1`. OpenAI (`https://api.openai.com/v1`), ElevenLabs and Fish Audio use 24 kHz mono PCM. A custom API must accept `POST /audio/speech` with `model`, `voice`, `input`, `response_format: wav` and return a WAV file.
 
 **Speech prefetch.** During conversation, Studio runs up to two concurrent remote TTS requests per server process as passages become available. Each passage is received in full, then aligned and played in text order. Studio does not automatically retry remote requests. Interrupting a turn cancels requests on the Studio side, but your provider may still charge for passages already submitted. If your plan only allows one request at a time (HTTP 429), set `"tts_parallel": 1` in `config.json` and restart Studio. Local Qwen stays sequential.
 

@@ -64,9 +64,13 @@ def test_provider(monkeypatch, url, model, parallel):
             )
         assert str(req.url) == url + "/tts" and req.headers["model"] == model
         assert body == dict(
-            text="Merci !", reference_id="voice_42", format="wav", temperature=0.85
+            text="Merci !",
+            reference_id="voice_42",
+            format="pcm",
+            sample_rate=24000,
+            temperature=0.85,
         )
-        return httpx.Response(200, content=blob)
+        return httpx.Response(200, content=pcm)
 
     client = httpx.Client
     monkeypatch.setattr(

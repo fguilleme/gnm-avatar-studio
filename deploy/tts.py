@@ -50,10 +50,10 @@ def speech_request(url, model, voice, key, style, text):
         )
     if url == FISH:
         headers["model"] = model
-        payload = dict(text=text, reference_id=voice, format="wav")
+        payload = dict(text=text, reference_id=voice, format="pcm", sample_rate=24000)
         if style != "default":
             payload["temperature"] = 0.85 if expressive else 0.5
-        return url + "/tts", headers, payload, "wav"
+        return url + "/tts", headers, payload, "pcm"
     if url == MISTRAL:
         payload = dict(
             model=model, voice_id=voice, input=text, response_format="wav", stream=False
