@@ -104,6 +104,53 @@ def segments(text, lang="fr"):
     return parts
 
 
+# Keep contiguous Han and kana together: Japanese words may mix both scripts.
+_QUOTE = re.compile(
+    r"(?P<cjk>[\u3041-\u30ff\u3400-\u9fff々]+(?:[ 、。，！？・]+[\u3041-\u30ff\u3400-\u9fff々]+)*)"
+    r"|(?P<ko>[가-힣]+(?:[ ]+[가-힣]+)*)"
+    r"|(?P<ru>[А-Яа-яЁё]+(?:[ ,'-]+[А-Яа-яЁё]+)*)"
+)
+_KANA = re.compile(r"[ぁ-ゖァ-ヺ]")
+
+
+def speech_runs(text, language):
+    """Route non-Latin quotes independently, preserving the original reply for display."""
+    if len(text) > 4000:
+        raise ValueError("Answer too long for speech")
+    # Sanitize the entire phrase before splitting; never resurrect a URL or fenced text.
+    text = spoken_form(text, language)
+    runs = []
+
+    def append(lang, part):
+        part = part.lstrip(' "«“—–:、').rstrip(" »”—–")
+        part = re.sub(r"[\U0001F300-\U0001FAFF\uFE0F\u200D]+", " ", part).strip()
+        if lang in ("ja", "zh", "ko"):
+            # A script without spaces still needs bounded synthesis requests.
+            while len(part) > 60:
+                cut = max(
+                    (i + 1 for i, c in enumerate(part[:60]) if c in "、。，！？ "),
+                    default=60,
+                )
+                append(lang, part[:cut])
+                part = part[cut:].lstrip()
+        runs.extend((lang, piece) for piece in segments(part, lang))
+
+    start = 0
+    for match in _QUOTE.finditer(text):
+        lang = match.lastgroup
+        if lang == "cjk":
+            lang = "ja" if _KANA.search(match.group()) else "zh"
+        if lang == language:
+            continue
+        append(language, text[start : match.start()])
+        start = match.end()
+        while start < len(text) and text[start] in "。！？、，!?.,…":
+            start += 1
+        append(lang, text[match.start() : start])
+    append(language, text[start:])
+    return runs
+
+
 def performance(d):
     emotion = {"annoyed": "angry", "shy": "amused"}.get(
         d.get("emotion"), d.get("emotion", "neutral")
@@ -187,8 +234,9 @@ def recover_quiet(audio: bytes, mime: str) -> bytes | None:
 
 async def transcribe(client, audio, mime):
     async def attempt(blob, kind):
-        if os.getenv('GNM_WHISPER_MODEL'):
+        if os.getenv("GNM_WHISPER_MODEL"):
             from .portable import recognize
+
             return await recognize(blob)
         r = await client.post("/api/stt", content=blob, headers={"content-type": kind})
         if r.status_code == 422:
@@ -335,20 +383,20 @@ async def conversation(ws):
 
                 async def enqueue(text, meta):
                     nonlocal count, chars, legacy_total
-                    chunks = segments(text.strip(), c.language)
+                    chunks = speech_runs(text.strip(), c.language)
                     if not live:
                         legacy_total = len(chunks)
-                    for chunk in chunks:
+                    for language, chunk in chunks:
                         chars += len(chunk)
                         if chars > 4000 or count >= 64:
                             raise ValueError("Answer too long for speech")
-                        await phrases.put((count, chunk, meta))
+                        await phrases.put((count, chunk, language, meta))
                         count += 1
 
                 async def synthesize():
                     nonlocal skipped
                     while (item := await phrases.get()) is not None:
-                        i, chunk, meta = item
+                        i, chunk, language, meta = item
                         if i == 0:
                             await send(
                                 "assistant.emotion",
@@ -357,7 +405,13 @@ async def conversation(ws):
                             )
                         if live:
                             clip = await stream_fr(
-                                chunk, c.voice, meta.emotion, send, i, recover=recover
+                                chunk,
+                                c.voice,
+                                meta.emotion,
+                                send,
+                                i,
+                                recover=recover,
+                                language=language,
                             )
                             if clip is None:
                                 skipped += 1
@@ -366,7 +420,7 @@ async def conversation(ws):
                             assert answer is not None
                             clip = await create(
                                 chunk,
-                                c.language,
+                                language,
                                 c.voice,
                                 meta.emotion,
                                 original=answer["reply"],

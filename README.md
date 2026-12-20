@@ -74,6 +74,8 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 
 ## Personnalisation et exploitation
 
+**Citations multilingues.** Le Player peut lire un passage japonais, chinois, coréen ou russe au milieu d’une réponse, puis revenir à la langue choisie. Le texte original reste affiché. La détection repose sur l’écriture : un passage en idéogrammes seuls est traité comme du chinois, même si le contexte est japonais. Les citations utilisent la voix sélectionnée et le moteur local `qwen-tts` ; une courte pause est possible. La lecture des kanjis utilise Fugashi et UniDic Lite. Cela ne change pas les langues proposées dans les réglages.
+
 `config.json` et `token` sont privés (0600), hors du dépôt, dans le dossier d’installation. Les variables de configuration initialisent ce fichier **une seule fois**. Ensuite, modifiez le JSON, pas les scripts. Les clés y sont stockées en clair : protégez le volume, les sauvegardes et `services.log`. Ne partagez pas le jeton. Lors d’un changement de fournisseur, effacez l’ancienne `key` avant de définir la nouvelle URL.
 
 | Variable initiale | Champ JSON | Fonction |

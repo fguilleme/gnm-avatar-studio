@@ -98,6 +98,8 @@ Hermes runs in isolation without tools, a gateway, or shared memory. It receives
 
 ## Customize your installation
 
+**Multilingual quotes.** The Player can speak Japanese, Chinese, Korean or Russian passages within a reply and return to the selected language. The original text stays visible. Detection is based on script: Han-only passages are treated as Chinese even in a Japanese context. Quotes use the selected voice and the local `qwen-tts` executable, which can add a short pause. Japanese kanji readings use Fugashi and UniDic Lite. This does not change the language selector.
+
 Studio keeps `config.json` and `token` in the installation directory, outside the Git checkout. Both files have permissions `0600`. The installer reads the settings below **only when it creates `config.json`**. After that, edit the JSON file instead of the scripts.
 
 API keys are stored in plain text. Protect the volume, backups, and `services.log`. Never share the Studio token. When switching providers, clear the old `key` before changing the URL.

@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+import io
+import wave
 import logging
 from .alignment import AlignmentRejected, normalize
 from .live_audio import as_wav
@@ -14,7 +16,7 @@ from threading import Lock, BoundedSemaphore
 from typing import Annotated, Literal
 from fastapi import APIRouter, Form, HTTPException, UploadFile, Response, Request
 import httpx
-from .voice import SPEECH_URL, french_request, make, VOICES, STYLE, ROOT
+from .voice import SPEECH_URL, french_request, make, render, VOICES, STYLE, ROOT
 from .articulation import timeline
 
 router = APIRouter(prefix="/api/v1/speech")
@@ -134,12 +136,18 @@ def asset(key: uuid.UUID, request: Request):
 stream_slots = BoundedSemaphore(2)
 
 
-async def stream_fr(text, voice, emotion, send, segment, *, recover=False):
+async def stream_fr(
+    text, voice, emotion, send, segment, *, recover=False, language="fr"
+):
     # Never commit unaligned PCM. The client must explicitly support clearing
     # one attempt without flushing previously validated or playing phrases.
     for attempt in range(2):
         key = str(uuid.uuid4())
         try:
+            if language != "fr":
+                return await _quote_attempt(
+                    text, language, voice, emotion, send, segment, key, attempt
+                )
             return await _stream_attempt(
                 text, voice, emotion, send, segment, key, attempt
             )
@@ -165,6 +173,45 @@ async def stream_fr(text, voice, emotion, send, segment, *, recover=False):
     return None
 
 
+async def _quote_attempt(text, language, voice, emotion, send, segment, key, attempt):
+    # The long-lived PCM server is French-only. Keep its configuration intact
+    # and render embedded quotes using the same local CLI as legacy playback.
+    spoken = normalize(text, language)
+    if not slots.acquire(False):
+        raise HTTPException(429, "Speech worker busy")
+    start = time.perf_counter()
+    task = worker.submit(
+        render, spoken, language, voice, "neutral" if attempt else emotion
+    )
+    task.add_done_callback(lambda _: slots.release())
+    blob = await asyncio.wrap_future(task)
+    elapsed = (time.perf_counter() - start) * 1000
+    with wave.open(io.BytesIO(blob)) as wav:
+        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (
+            24000,
+            1,
+            2,
+        ):
+            raise ValueError("Expected mono 24 kHz Qwen PCM")
+        if not 3600 <= wav.getnframes() <= 45 * 24000:
+            raise ValueError("Invalid Qwen duration")
+        pcm = wav.readframes(wav.getnframes())
+        if len(pcm) != 2 * wav.getnframes():
+            raise ValueError("Incomplete Qwen recording")
+    # The Player discards a rejected attempt by its current PCM id. Send those
+    # exact samples before alignment, but only allow playback on audio.ready.
+    for offset in range(0, len(pcm), 48000):
+        await send(
+            "assistant.audio.chunk",
+            utterance_id=key,
+            segment=segment,
+            offset=offset,
+            sample_rate=24000,
+            pcm=base64.b64encode(pcm[offset : offset + 48000]).decode("ascii"),
+        )
+    return await create(text, language, voice, emotion, blob, streamed=(key, elapsed))
+
+
 async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
     if voice not in VOICES or emotion not in STYLE:
         raise ValueError("Unknown voice or style")
@@ -177,9 +224,7 @@ async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
     try:
         async with (
             httpx.AsyncClient(trust_env=False, timeout=35) as client,
-            client.stream(
-                "POST", SPEECH_URL, json=payload
-            ) as r,
+            client.stream("POST", SPEECH_URL, json=payload) as r,
         ):
             r.raise_for_status()
             if r.headers.get("content-type", "").split(";")[0] != "audio/pcm":

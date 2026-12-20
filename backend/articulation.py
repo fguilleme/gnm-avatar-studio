@@ -3,6 +3,21 @@
 
 def target(symbol, lang):
     p = symbol.replace("ː", "").replace("ʲ", "")
+    if lang in ("ja", "zh", "ko"):
+        # Tone digits and vowel diacritics change the sound, not the broad pose.
+        p = p.rstrip("12345").replace("̞", "").replace("ᵝ", "")
+        p = {
+            "ä": "a",
+            "ɯ": "u",
+            "tɕ": "tʃ",
+            "tɕh": "tʃ",
+            "dʑ": "dʒ",
+            "ɴ": "ŋ",
+            "ɑu": "aʊ",
+            "ai": "aɪ",
+            "ou": "oʊ",
+            "ɻ": "ɹ",
+        }.get(p, p)
     nasal = "̃" in p
     p = p.replace("̃", "")
 

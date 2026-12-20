@@ -18,7 +18,22 @@ from num2words import num2words
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / "models/speech"
-LANG = {"fr": "fr", "en": "en-us", "ru": "ru"}
+LANG = {"fr": "fr", "en": "en-us", "ru": "ru", "ja": "ja", "zh": "cmn", "ko": "ko"}
+
+
+@lru_cache(1)
+def japanese_tagger():
+    # The speech worker serializes MeCab and eSpeak. Load the dictionary only for Japanese.
+    from fugashi import Tagger
+
+    return Tagger()
+
+
+def japanese_reading(text):
+    # eSpeak can pronounce kana, but spells out unconverted kanji as “Chinese letter”.
+    return "".join(
+        token.feature.pron or token.surface for token in japanese_tagger()(text)
+    )
 
 
 def spoken_form(text, lang):
@@ -29,6 +44,8 @@ def spoken_form(text, lang):
     text = re.sub(r"```.*?```|https?://\S+|[*_`#]", " ", text, flags=re.S)
     if any(x in text for x in "{}[]\x00"):
         raise ValueError("Provide only speech, not JSON or markup")
+    if lang in ("ja", "zh", "ko"):
+        return " ".join(text.split())
     words = {
         "fr": {
             "M.": "Monsieur",
@@ -126,9 +143,10 @@ def phones(text, language):
         if not units:
             continue
         # Phrase context preserves liaison. Retry individually for merged clitics.
-        groups = pronounce(" ".join(units))
+        readings = [japanese_reading(x) for x in units] if language == "ja" else units
+        groups = pronounce(" ".join(readings))
         if len(units) != len(groups):
-            groups = [sum(pronounce(x), []) for x in units]
+            groups = [sum(pronounce(x), []) for x in readings]
         for word, group in zip(units, groups):
             if not group:
                 raise ValueError("Cannot phonemize " + word[:20])

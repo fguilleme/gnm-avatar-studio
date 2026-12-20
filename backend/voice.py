@@ -54,9 +54,7 @@ def render(text, language, voice, emotion):
     if language == "fr":
         payload = french_request(text, voice, emotion, "wav")
         with httpx.Client(timeout=100, trust_env=False) as client:
-            response = client.post(
-                SPEECH_URL, json=payload
-            )
+            response = client.post(SPEECH_URL, json=payload)
             response.raise_for_status()
             blob = response.content
     else:
@@ -69,7 +67,13 @@ def render(text, language, voice, emotion):
                 "--codec",
                 QWEN / "models/qwen-tokenizer-12hz-Q8_0.gguf",
                 "--lang",
-                {"en": "English", "ru": "Russian"}[language],
+                {
+                    "en": "English",
+                    "ru": "Russian",
+                    "ja": "Japanese",
+                    "zh": "Chinese",
+                    "ko": "Korean",
+                }[language],
                 "--speaker",
                 voice,
                 "--max-new",
@@ -82,7 +86,14 @@ def render(text, language, voice, emotion):
             subprocess.run(
                 args,
                 input=text.encode(),
-                env={**os.environ, "LD_LIBRARY_PATH": str(QWEN / "build")},
+                env={
+                    **os.environ,
+                    "LD_LIBRARY_PATH": os.pathsep.join(
+                        filter(
+                            None, [str(QWEN / "build"), os.getenv("LD_LIBRARY_PATH")]
+                        )
+                    ),
+                },
                 timeout=100,
                 check=True,
                 stdout=subprocess.DEVNULL,
