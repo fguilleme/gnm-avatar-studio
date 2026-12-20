@@ -61,6 +61,7 @@ def defaults():
         tts_voice=env.get("GNM_TTS_VOICE", ""),
         tts_key=env.get("GNM_TTS_KEY", ""),
         tts_style=env.get("GNM_TTS_STYLE", "default"),
+        tts_parallel=int(env.get("GNM_TTS_PARALLEL", "2")),
         url=url,
         key=key,
         model=model,
@@ -121,6 +122,7 @@ def init():
 def load_settings(data):
     c = json.loads(data)
     c.setdefault("tts_style", "default")
+    c.setdefault("tts_parallel", 2)
     for name in (
         "gguf",
         "hf_url",
@@ -177,6 +179,11 @@ def validate_url(url, suffix):
 
 
 def validate(c):
+    if type(c.get("tts_parallel", 2)) is not int or c.get("tts_parallel", 2) not in (
+        1,
+        2,
+    ):
+        sys.exit("tts_parallel must be 1 or 2")
     if c["url"] != "local":
         validate_url(c["url"], "/chat/completions")
         if c["gguf"] or c["hf_url"]:
@@ -235,7 +242,7 @@ def validate(c):
 
 
 def tts_environment(c):
-    return {
+    return {"GNM_TTS_PARALLEL": str(c["tts_parallel"])} | {
         "GNM_" + k.upper(): c[k]
         for k in ("tts_url", "tts_model", "tts_key", "tts_voice", "tts_style")
     }

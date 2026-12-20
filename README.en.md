@@ -70,6 +70,8 @@ For **3, 4 and 5**, enter the provider key without a prefix. At **Voice ID**, ty
 
 For unattended installs the native base URLs are `https://api.elevenlabs.io/v1`, `https://api.mistral.ai/v1` and `https://api.fish.audio/v1`. OpenAI (`https://api.openai.com/v1`) and ElevenLabs use 24 kHz mono PCM. A custom API must accept `POST /audio/speech` with `model`, `voice`, `input`, `response_format: wav` and return a WAV file.
 
+**Speech prefetch.** During conversation, Studio runs up to two concurrent remote TTS requests per server process as passages become available. Each passage is received in full, then aligned and played in text order. Studio does not automatically retry remote requests. Interrupting a turn cancels requests on the Studio side, but your provider may still charge for passages already submitted. If your plan only allows one request at a time (HTTP 429), set `"tts_parallel": 1` in `config.json` and restart Studio. Local Qwen stays sequential.
+
 ### Full reconfiguration
 
 For both APIs use HTTPS or loopback HTTP. Omit credentials and `/chat/completions` or `/audio/speech` from the URL. LLM and TTS keys are separate. To reconfigure an existing deployment, back up the volume and run from the installation directory:
@@ -157,6 +159,7 @@ API keys are stored in plain text. Protect the volume, backups, and `services.lo
 | `GNM_GGUF` | `gguf` | Absolute local GGUF path with `GNM_LLM_URL=local`. |
 | `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | Remote speech base URL, model, voice and optional key. Leave all unset for local Qwen. |
 | `GNM_TTS_STYLE` | `tts_style` | `default`, `calm`, `expressive` (ElevenLabs, Mistral Voxtral, Fish Audio). |
+| `GNM_TTS_PARALLEL` | `tts_parallel` | Concurrent remote speech requests: `2` (default) or `1`. |
 | `GNM_PERSONA` | `persona` | Instructions for the avatar's tone, style, or personality. |
 | `GNM_HERMES` | `hermes` | `1` to enable Hermes or `0` to bypass it. Use `true` or `false` in JSON. |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | Defaults to `small` with automatic language detection. To specify a language, use `fr`, `en`, or `ru`. |

@@ -70,6 +70,8 @@ Pour **3, 4 et 5**, entrez la clé du fournisseur sans préfixe. Au champ **Voic
 
 En mode non interactif, les URL de base natives sont `https://api.elevenlabs.io/v1`, `https://api.mistral.ai/v1` et `https://api.fish.audio/v1`. OpenAI (`https://api.openai.com/v1`) et ElevenLabs utilisent du PCM mono 24 kHz. Une API personnalisée doit accepter `POST /audio/speech` avec `model`, `voice`, `input`, `response_format: wav` et fournir un WAV.
 
+**Préchargement vocal.** En conversation, Studio lance jusqu’à deux requêtes TTS distantes simultanées par processus, dès que les passages sont disponibles. Chaque passage est reçu en entier, puis synchronisé et lu dans l’ordre du texte. Il n’y a pas de nouvelle tentative automatique pour une requête distante. Interrompre la conversation annule les requêtes côté Studio, mais le fournisseur peut facturer les passages déjà envoyés. Si votre abonnement impose une seule requête à la fois (erreur 429), ajoutez `"tts_parallel": 1` dans `config.json` puis redémarrez Studio. Qwen local reste séquentiel.
+
 ### Reconfiguration complète
 
 Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l’URL ni suffixe `/chat/completions` ou `/audio/speech`. Les clés LLM et TTS sont distinctes. Sur une installation existante, sauvegardez le volume, placez-vous dans le dossier d’installation puis lancez :
@@ -131,6 +133,7 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 | `GNM_GGUF` | `gguf` | Chemin absolu du GGUF avec `GNM_LLM_URL=local`. |
 | `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | URL de base du TTS distant, modèle, voix et clé facultative. Ne rien définir pour Qwen local. |
 | `GNM_TTS_STYLE` | `tts_style` | `default`, `calm`, `expressive` (ElevenLabs, Mistral Voxtral, Fish Audio). |
+| `GNM_TTS_PARALLEL` | `tts_parallel` | Requêtes vocales distantes simultanées : `2` (défaut) ou `1`. |
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` ; langue automatique par défaut, ou `fr`, `en`, `ru` |

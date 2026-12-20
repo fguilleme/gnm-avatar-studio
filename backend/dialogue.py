@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import wave
+import uuid
 import io
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +12,7 @@ import re
 import time
 import os
 from contextlib import suppress, aclosing
-from . import polystrata, web_lookup
+from . import polystrata, speech_api, web_lookup
 from typing import Literal
 from fastapi import WebSocketDisconnect, HTTPException
 from pydantic import Field, ValidationError
@@ -380,6 +381,25 @@ async def conversation(ws):
                 skipped = 0
                 phrases = asyncio.Queue(maxsize=4)
                 count = chars = 0
+                # Limit outstanding WAVs, not just active HTTP calls. A fast
+                # second result must not trigger the rest of a paid response.
+                window = asyncio.BoundedSemaphore(speech_api.REMOTE_PARALLEL)
+                failure = None
+
+                async def prefetch(chunk, language, meta):
+                    nonlocal failure
+                    await window.acquire()
+                    async with speech_api.remote_slots:
+                        if failure is not None:
+                            return failure
+                        try:
+                            return await speech_api.prepare_remote(
+                                chunk, language, c.voice, meta.emotion
+                            )
+                        except Exception as exc:
+                            # Surface errors in order, never ahead of a valid clip.
+                            failure = exc
+                            return exc
 
                 async def enqueue(text, meta):
                     nonlocal count, chars, legacy_total
@@ -390,19 +410,32 @@ async def conversation(ws):
                         chars += len(chunk)
                         if chars > 4000 or count >= 64:
                             raise ValueError("Answer too long for speech")
-                        await phrases.put((count, chunk, language, meta))
+                        request = None
+                        if speech_api.REMOTE_TTS:
+                            request = group.create_task(prefetch(chunk, language, meta))
+                        await phrases.put((count, chunk, language, meta, request))
                         count += 1
 
                 async def synthesize():
                     nonlocal skipped
                     while (item := await phrases.get()) is not None:
-                        i, chunk, language, meta = item
+                        i, chunk, language, meta, request = item
                         if i == 0:
                             await send(
                                 "assistant.emotion",
                                 performance=meta.model_dump(),
                                 text=answer["reply"] if answer else chunk,
                             )
+                        prepared = await request if request is not None else None
+                        if isinstance(prepared, Exception):
+                            if isinstance(
+                                prepared,
+                                (OSError, httpx.HTTPError, subprocess.SubprocessError),
+                            ):
+                                raise HTTPException(
+                                    503, "Remote TTS unavailable"
+                                ) from prepared
+                            raise prepared
                         if live:
                             clip = await stream_fr(
                                 chunk,
@@ -412,8 +445,11 @@ async def conversation(ws):
                                 i,
                                 recover=recover,
                                 language=language,
+                                prepared=prepared,
                             )
                             if clip is None:
+                                if request is not None:
+                                    window.release()
                                 skipped += 1
                                 continue
                         else:
@@ -424,6 +460,10 @@ async def conversation(ws):
                                 c.voice,
                                 meta.emotion,
                                 original=answer["reply"],
+                                blob=prepared[0] if prepared else None,
+                                streamed=(str(uuid.uuid4()), prepared[1])
+                                if prepared
+                                else None,
                             )
                         uid = clip["utterance_id"]
                         pending.add(uid)
@@ -442,8 +482,10 @@ async def conversation(ws):
                                 else dict(total=legacy_total)
                             ),
                         )
+                        if request is not None:
+                            window.release()
 
-                # Both adapters stream filtered phrases to Qwen, never raw deltas.
+                # Both adapters stream filtered phrases, never raw deltas.
                 legacy_total = 0
                 try:
                     async with asyncio.TaskGroup() as group:

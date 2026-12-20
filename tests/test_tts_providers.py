@@ -1,5 +1,6 @@
 """Offline provider contracts: native wire formats, real WAV decoding, no API calls."""
 
+import asyncio
 import base64
 import io
 import json
@@ -25,7 +26,8 @@ FISH = "https://api.fish.audio/v1"
         (FISH, "s2-pro"),
     ],
 )
-def test_provider(monkeypatch, url, model):
+@pytest.mark.parametrize("parallel", [False, True])
+def test_provider(monkeypatch, url, model, parallel):
     pcm = bytes(range(256)) * 150
     calls = []
 
@@ -77,7 +79,16 @@ def test_provider(monkeypatch, url, model):
     monkeypatch.setenv("GNM_TTS_STYLE", "expressive")
     monkeypatch.setattr(voice, "REMOTE_TTS", url)
     monkeypatch.setattr(voice, "VOICES", ("voice_42",))
-    blob = voice.render("Merci !", "fr", "voice_42", "happy")
+    if parallel:
+        factory = httpx.AsyncClient
+        monkeypatch.setattr(
+            httpx,
+            "AsyncClient",
+            lambda **kw: factory(transport=httpx.MockTransport(respond), **kw),
+        )
+        blob = asyncio.run(voice.fetch_remote("Merci !", "voice_42"))
+    else:
+        blob = voice.render("Merci !", "fr", "voice_42", "happy")
     with wave.open(io.BytesIO(blob)) as wav:
         assert wav.getparams()[:3] == (1, 2, 24000)
         assert wav.readframes(wav.getnframes()) == pcm

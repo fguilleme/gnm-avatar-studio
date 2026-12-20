@@ -1,6 +1,7 @@
 """Bounded local speech worker. No implicit broadcasts or history listing."""
 
 import asyncio
+import os
 import base64
 import io
 import wave
@@ -19,6 +20,7 @@ import httpx
 from .voice import (
     SPEECH_URL,
     french_request,
+    fetch_remote,
     make,
     render,
     REMOTE_TTS,
@@ -154,10 +156,22 @@ def asset(key: uuid.UUID, request: Request):
 # Limit simultaneous requests to the shared, serial French model. Cancellation
 # closes the upstream HTTP stream instead of leaving a whole reply in its queue.
 stream_slots = BoundedSemaphore(2)
+# All conversation sockets in the Studio process share the same provider quota.
+REMOTE_PARALLEL = 1 if os.getenv("GNM_TTS_PARALLEL") == "1" else 2
+remote_slots = asyncio.BoundedSemaphore(REMOTE_PARALLEL)
+
+
+async def prepare_remote(text, language, voice, emotion):
+    if voice not in VOICES or emotion not in STYLE:
+        raise ValueError("Unknown speaker or style")
+    spoken = normalize(text, language)
+    start = time.perf_counter()
+    blob = await fetch_remote(spoken, voice)
+    return blob, (time.perf_counter() - start) * 1000
 
 
 async def stream_fr(
-    text, voice, emotion, send, segment, *, recover=False, language="fr"
+    text, voice, emotion, send, segment, *, recover=False, language="fr", prepared=None
 ):
     # Never commit unaligned PCM. The client must explicitly support clearing
     # one attempt without flushing previously validated or playing phrases.
@@ -165,6 +179,10 @@ async def stream_fr(
     for attempt in range(1 if REMOTE_TTS else 2):
         key = str(uuid.uuid4())
         try:
+            if prepared is not None:
+                return await _publish_wav(
+                    text, language, voice, emotion, send, segment, key, *prepared
+                )
             if REMOTE_TTS or language != "fr":
                 return await _quote_attempt(
                     text, language, voice, emotion, send, segment, key, attempt
@@ -220,6 +238,14 @@ async def _quote_attempt(text, language, voice, emotion, send, segment, key, att
     task.add_done_callback(lambda _: slots.release())
     blob = await asyncio.wrap_future(task)
     elapsed = (time.perf_counter() - start) * 1000
+    return await _publish_wav(
+        text, language, voice, emotion, send, segment, key, blob, elapsed
+    )
+
+
+async def _publish_wav(
+    text, language, voice, emotion, send, segment, key, blob, elapsed
+):
     with wave.open(io.BytesIO(blob)) as wav:
         if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (
             24000,

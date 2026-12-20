@@ -1,5 +1,6 @@
 """Local Qwen CustomVoice and optional compatible speech API."""
 
+import asyncio
 import base64
 import json
 import os
@@ -88,7 +89,7 @@ def _finish_streamed_wave(wav):
     raise ValueError("Missing WAV data")
 
 
-def remote_wav(text, voice):
+def _remote_request(text, voice):
     url = urlsplit(REMOTE_TTS)
     if (
         not url.hostname
@@ -106,7 +107,7 @@ def remote_wav(text, voice):
         )
     ):
         raise ValueError("Invalid TTS base URL")
-    endpoint, headers, payload, encoding = speech_request(
+    return speech_request(
         REMOTE_TTS,
         os.environ["GNM_TTS_MODEL"],
         voice,
@@ -114,23 +115,57 @@ def remote_wav(text, voice):
         os.getenv("GNM_TTS_STYLE", "default"),
         text,
     )
+
+
+def _check_response(response, encoding):
+    if not response.is_success:
+        raise ValueError(
+            f"TTS returned HTTP {response.status_code}. Check the URL, key, model and voice."
+        )
+    content_type = response.headers.get("content-type", "").lower()
+    if encoding == "pcm" and (
+        "json" in content_type or content_type.startswith("text/")
+    ):
+        raise ValueError("Expected TTS audio")
+
+
+MAX_REMOTE_BYTES = 12 * 1024 * 1024
+
+
+def remote_wav(text, voice):
+    endpoint, headers, payload, encoding = _remote_request(text, voice)
     wav = bytearray()
     deadline = time.monotonic() + 100
     with httpx.Client(timeout=100, trust_env=False, follow_redirects=False) as client:
         with client.stream("POST", endpoint, json=payload, headers=headers) as response:
-            if not response.is_success:
-                raise ValueError(
-                    f"TTS returned HTTP {response.status_code}. Check the URL, key, model and voice."
-                )
-            content_type = response.headers.get("content-type", "").lower()
-            if encoding == "pcm" and (
-                "json" in content_type or content_type.startswith("text/")
-            ):
-                raise ValueError("Expected TTS audio")
+            _check_response(response, encoding)
             for block in response.iter_bytes(65536):
                 wav.extend(block)
-                if len(wav) > 12 * 1024 * 1024 or time.monotonic() > deadline:
+                if len(wav) > MAX_REMOTE_BYTES or time.monotonic() > deadline:
                     raise ValueError("Remote speech exceeds limits")
+    return _decode_remote(wav, encoding)
+
+
+async def fetch_remote(text, voice):
+    """Keep cancellable HTTP outside the single-threaded phoneme worker."""
+    endpoint, headers, payload, encoding = _remote_request(text, voice)
+    wav = bytearray()
+    async with (
+        asyncio.timeout(100),
+        httpx.AsyncClient(
+            timeout=100, trust_env=False, follow_redirects=False
+        ) as client,
+        client.stream("POST", endpoint, json=payload, headers=headers) as response,
+    ):
+        _check_response(response, encoding)
+        async for block in response.aiter_bytes(65536):
+            wav.extend(block)
+            if len(wav) > MAX_REMOTE_BYTES:
+                raise ValueError("Remote speech exceeds limits")
+    return await asyncio.to_thread(_decode_remote, wav, encoding)
+
+
+def _decode_remote(wav, encoding):
     if encoding == "json-wav":
         try:
             data = json.loads(wav)["audio_data"]
