@@ -63,12 +63,20 @@ Si vous revenez à Qwen sans l’avoir installé, remplacez `./gnm start` par `b
 | 2 | OpenAI | `gpt-4o-mini-tts` | `coral` ou autre voix du modèle |
 | 3 | ElevenLabs | `eleven_flash_v2_5` | `voice_id` |
 | 4 | Mistral Voxtral | `voxtral-mini-tts-3-0` | `fr_marie_neutral`, autre voix prédéfinie ou ID personnel |
-| 5 | Fish Audio | `s3-pro` (modifiable, par exemple `s2-pro`) | `reference_id` du modèle de voix |
+| 5 | Fish Audio | `s3-pro` (modifiable, par exemple `s2-pro`) | Noms, `Nom=ID` ou `reference_id` |
 | 6 | API compatible | ID du fournisseur | ID accepté par le serveur |
 
-Pour **3, 4 et 5**, entrez la clé du fournisseur sans préfixe. Au champ **Voice ID**, tapez `?` pour demander la première page du catalogue avec cette clé, puis `fr` (défaut) ou `*` (toutes langues). Vous pouvez aussi saisir directement un ID autorisé. Choisissez `default` (réglages du modèle), `calm` ou `expressive` : Studio règle respectivement la stabilité chez ElevenLabs, l’expressivité chez Mistral et la température chez Fish. Le résultat varie selon la voix. La clé précédente n’est jamais reprise en cas de changement d’URL.
+Pour **3, 4 et 5**, entrez la clé du fournisseur sans préfixe. Au choix de la voix, tapez `?` pour demander la première page du catalogue avec cette clé, puis `fr` (défaut) ou `*` (toutes langues). Vous pouvez aussi saisir directement un ID autorisé. Choisissez `default` (réglages du modèle), `calm` ou `expressive` : Studio règle respectivement la stabilité chez ElevenLabs, l’expressivité chez Mistral et la température chez Fish. Le résultat varie selon la voix. La clé précédente n’est jamais reprise en cas de changement d’URL.
 
 En mode non interactif, les URL de base natives sont `https://api.elevenlabs.io/v1`, `https://api.mistral.ai/v1` et `https://api.fish.audio/v1`. OpenAI (`https://api.openai.com/v1`), ElevenLabs et Fish Audio utilisent du PCM mono 24 kHz. Une API personnalisée doit accepter `POST /audio/speech` avec `model`, `voice`, `input`, `response_format: wav` et fournir un WAV.
+
+**Voix Fish Audio.** Dans l’assistant ou dans `tts_voice`, indiquez un nom exact ou plusieurs noms séparés par des virgules. Exemple dans l’environnement du service :
+
+```ini
+GNM_TTS_VOICE=Selene,Clémence,Manon,Léa,Laura
+```
+
+Après redémarrage, le Player et le Lip Sync Lab affichent ces noms dans l’ordre. La première voix est celle par défaut. Le navigateur mémorise le choix par avatar. À la première utilisation, Studio cherche le titre exact dans Fish Official, puis dans votre espace, puis dans le catalogue public. Il conserve l’ID jusqu’au redémarrage. Pour lever une ambiguïté ou choisir un libellé personnalisé, utilisez `Ma voix=b347db033a6549378b48d00acb0d06cd` (Selene). Un ID seul reste valide. Utilisez uniquement des voix que vous avez le droit d’utiliser.
 
 **Préchargement vocal.** En conversation, Studio lance jusqu’à deux requêtes TTS distantes simultanées par processus, dès que les passages sont disponibles. Chaque passage est reçu en entier, puis synchronisé et lu dans l’ordre du texte. Il n’y a pas de nouvelle tentative automatique pour une requête distante. Interrompre la conversation annule les requêtes côté Studio, mais le fournisseur peut facturer les passages déjà envoyés. Si votre abonnement impose une seule requête à la fois (erreur 429), ajoutez `"tts_parallel": 1` dans `config.json` puis redémarrez Studio. Qwen local reste séquentiel.
 

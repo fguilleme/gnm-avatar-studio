@@ -4,6 +4,8 @@ import asyncio
 import base64
 import json
 import os
+import re
+from threading import Lock
 import subprocess
 import tempfile
 import time
@@ -11,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .live_audio import as_wav
 import httpx
-from deploy.tts import speech_request
+from deploy.tts import FISH, fish_voices, name_key, speech_request
 from .alignment import normalize, align, ROOT
 
 VOICES = (
@@ -26,8 +28,11 @@ VOICES = (
     "dylan",
 )
 REMOTE_TTS = os.getenv("GNM_TTS_URL", "").rstrip("/")
+FISH_VOICES = fish_voices(os.environ["GNM_TTS_VOICE"]) if REMOTE_TTS == FISH else {}
 if REMOTE_TTS:
-    VOICES = (os.environ["GNM_TTS_VOICE"],)
+    VOICES = tuple(FISH_VOICES) or (os.environ["GNM_TTS_VOICE"],)
+FISH_OFFICIAL = "d8b0991f96b44e489422ca2ddf0bd31d"
+_fish_lock = Lock()
 QWEN = Path(os.environ.get("GNM_QWEN_HOME", Path.home() / "projects/qwentts.cpp"))
 SPEECH_URL = os.getenv("GNM_QWEN_URL", "http://127.0.0.1:15003") + "/v1/audio/speech"
 STYLE = {
@@ -89,6 +94,89 @@ def _finish_streamed_wave(wav):
     raise ValueError("Missing WAV data")
 
 
+def fish_search(name, scope):
+    params = {"title": name, "page_size": 100}
+    headers = {}
+    if scope == "official":
+        params["author_id"] = FISH_OFFICIAL
+    elif scope == "workspace":
+        params["self"] = "true"
+        headers["Authorization"] = "Bearer " + os.environ["GNM_TTS_KEY"]
+    items = []
+    try:
+        with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+            for page in range(1, 4):
+                params["page_number"] = page
+                with client.stream(
+                    "GET",
+                    "https://api.fish.audio/model",
+                    params=params,
+                    headers=headers,
+                ) as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for block in response.iter_bytes(65536):
+                        body.extend(block)
+                        if len(body) > 4 * 1024 * 1024:
+                            raise ValueError("Oversized catalogue")
+                data = json.loads(body)
+                if not isinstance(data, dict) or not isinstance(
+                    data.get("items"), list
+                ):
+                    raise ValueError("Invalid catalogue")
+                items.extend(data["items"])
+                if not data.get("has_more"):
+                    if data.get("window_limited"):
+                        break
+                    return items
+    except (httpx.HTTPError, ValueError, RecursionError):
+        raise ValueError("Fish voice catalogue unavailable; use Name=ID") from None
+    raise ValueError("Too many Fish results; use Name=ID")
+
+
+def lookup_fish(name):
+    # Search also matches descriptions and tags. Never take the first hit.
+    for scope in ("official", "workspace", "public"):
+        if scope == "workspace" and not os.getenv("GNM_TTS_KEY"):
+            continue
+        matches = set()
+        for item in fish_search(name, scope):
+            if (
+                not isinstance(item, dict)
+                or item.get("type") != "tts"
+                or item.get("state") != "trained"
+            ):
+                continue
+            author = item.get("author")
+            if scope == "official" and (
+                not isinstance(author, dict) or author.get("_id") != FISH_OFFICIAL
+            ):
+                continue
+            uid, title = item.get("_id"), item.get("title")
+            if (
+                isinstance(uid, str)
+                and re.fullmatch(r"[a-fA-F0-9]{32}", uid)
+                and isinstance(title, str)
+                and name_key(title) == name_key(name)
+            ):
+                matches.add(uid)
+        if len(matches) == 1:
+            return matches.pop()
+        if matches:
+            raise ValueError("Ambiguous Fish voice; use Name=ID")
+    raise ValueError("Fish voice not found; check the name or use Name=ID")
+
+
+def fish_id(label):
+    # Only resolve configured labels. Cache successful lookups across segments.
+    with _fish_lock:
+        if label not in FISH_VOICES:
+            raise ValueError("Invalid voice")
+        if not FISH_VOICES[label]:
+            FISH_VOICES[label] = lookup_fish(label)
+        return FISH_VOICES[label]
+
+
 def _remote_request(text, voice):
     url = urlsplit(REMOTE_TTS)
     if (
@@ -110,7 +198,7 @@ def _remote_request(text, voice):
     return speech_request(
         REMOTE_TTS,
         os.environ["GNM_TTS_MODEL"],
-        voice,
+        fish_id(voice) if REMOTE_TTS == FISH and FISH_VOICES else voice,
         os.getenv("GNM_TTS_KEY", ""),
         os.getenv("GNM_TTS_STYLE", "default"),
         text,
@@ -148,7 +236,12 @@ def remote_wav(text, voice):
 
 async def fetch_remote(text, voice):
     """Keep cancellable HTTP outside the single-threaded phoneme worker."""
-    endpoint, headers, payload, encoding = _remote_request(text, voice)
+    if REMOTE_TTS == FISH and FISH_VOICES:
+        endpoint, headers, payload, encoding = await asyncio.to_thread(
+            _remote_request, text, voice
+        )
+    else:
+        endpoint, headers, payload, encoding = _remote_request(text, voice)
     wav = bytearray()
     async with (
         asyncio.timeout(100),

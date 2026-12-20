@@ -219,7 +219,9 @@ def validate(c):
             )
         except ValueError as exc:
             sys.exit(str(exc))
-        if not c["tts_model"] or not 1 <= len(c["tts_voice"]) <= 128:
+        if not c["tts_model"] or (
+            c["tts_url"] != tts.FISH and not 1 <= len(c["tts_voice"]) <= 128
+        ):
             sys.exit("Configure TTS model and voice ID (1–128 characters)")
     elif c["tts_key"] or c["tts_model"] or c["tts_voice"]:
         sys.exit("Set the TTS base URL or remove remote TTS settings")

@@ -1,6 +1,8 @@
 """Speech provider contracts shared by the installer and Studio. Standard library only."""
 
+import csv
 import re
+import unicodedata
 
 ELEVEN = "https://api.elevenlabs.io/v1"
 MISTRAL = "https://api.mistral.ai/v1"
@@ -10,13 +12,48 @@ STYLES = ("default", "calm", "expressive")
 NATIVE = (ELEVEN, MISTRAL, FISH)
 
 
+def name_key(name):
+    return unicodedata.normalize("NFC", name.strip()).casefold()
+
+
+def fish_voices(value):
+    """Ordered player label -> pinned ID, or None for a catalogue lookup."""
+    if (
+        not isinstance(value, str)
+        or not value.isprintable()
+        or not value
+        or len(value) > 8192
+    ):
+        raise ValueError("Invalid Fish voice list")
+    try:
+        entries = next(csv.reader([value], skipinitialspace=True, strict=True))
+    except (csv.Error, StopIteration):
+        raise ValueError("Invalid Fish voice list") from None
+    result, seen = {}, set()
+    for entry in entries:
+        label, separator, identifier = entry.strip().rpartition("=")
+        if not separator:
+            label = identifier
+            identifier = label if re.fullmatch(r"[a-fA-F0-9]{32}", label) else ""
+        elif not re.fullmatch(r"[a-fA-F0-9]{32}", identifier.strip()):
+            raise ValueError("Use Name=FishID with a 32-character hexadecimal ID")
+        label = label.strip()
+        if not label or len(label) > 128 or name_key(label) in seen:
+            raise ValueError("Fish voice labels must be unique and 1–128 characters")
+        seen.add(name_key(label))
+        result[label] = identifier.strip() or None
+    return result
+
+
 def validate(url, model, voice, key, style):
     if style not in STYLES or (style != "default" and url not in NATIVE):
         raise ValueError("Invalid TTS style for this provider")
     if url in NATIVE:
         if not key or not key.isascii() or not key.isprintable() or " " in key:
             raise ValueError("Enter the provider API key without a Bearer prefix")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", voice):
+        if url == FISH:
+            fish_voices(voice)
+        elif not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", voice):
             raise ValueError("Expected a voice ID, not a name or URL")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", model):
             raise ValueError("Invalid TTS model ID")

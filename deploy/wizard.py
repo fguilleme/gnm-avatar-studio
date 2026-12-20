@@ -1,5 +1,7 @@
 """Interactive portable settings. Runs before any Python packages are installed."""
 
+import csv
+from io import StringIO
 from getpass import getpass, GetPassWarning
 import warnings
 import json
@@ -245,7 +247,12 @@ def catalogue(url, key, language):
 
 def pick_voice(url, key, default):
     while True:
-        value = ask("Voice ID or ? to fetch voices with your key", default)
+        prompt = (
+            "Fish names (comma-separated), Name=ID, ID or ?"
+            if url == tts.FISH
+            else "Voice ID or ? to fetch voices with your key"
+        )
+        value = ask(prompt, default)
         if value != "?":
             return value
         language = ask("Language code (fr, en, * for all)", "fr")
@@ -276,7 +283,16 @@ def pick_voice(url, key, default):
             tuple(str(i) for i in range(len(voices) + 1)),
         )
         if index != "0":
-            return voices[int(index) - 1][0]
+            uid, name = voices[int(index) - 1]
+            if (
+                url == tts.FISH
+                and name.strip()
+                and re.fullmatch(r"[a-fA-F0-9]{32}", uid)
+            ):
+                field = StringIO()
+                csv.writer(field).writerow([f"{name.strip()}={uid}"])
+                return field.getvalue().rstrip("\r\n")
+            return uid
 
 
 def choose_tts(old):
