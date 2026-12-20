@@ -39,6 +39,10 @@ def test_hf_files():
         "../a.gguf",
         "config.json",
         "imatrix.gguf",
+        "dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf",
+        "dspark/dspark-DeepSeek-V4.1-Flash-1214-BF16.gguf",
+        "Qwen-DFlash-Q4.gguf",
+        "DFlash/model.gguf",
     ]
     items = [{"rfilename": f, "lfs": {"sha256": "a" * 64}, "size": 500} for f in files]
     assert candidates(items) == [(files[0], 500, "a" * 64)]

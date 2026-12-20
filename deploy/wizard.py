@@ -47,7 +47,13 @@ def candidates(items):
             and name.isprintable()
             and not set(name.split("/")) & {"", ".", ".."}
             and "\\" not in name
-            and not re.search(r"mmproj|imatrix|-\d+-of-\d+\.gguf$", name, re.I)
+            # DSpark and DFlash drafts need a separate target model. They may
+            # be the only unsplit files in an otherwise sharded repository.
+            and not re.search(
+                r"mmproj|imatrix|-\d+-of-\d+\.gguf$|(?:^|[/_.-])d(?:spark|flash)\d*(?:[/_.-]|$)",
+                name,
+                re.I,
+            )
             and re.fullmatch("[0-9a-f]{64}", digest)
         ):
             result.append((name, item.get("size", 0), digest))
