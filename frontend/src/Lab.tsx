@@ -72,7 +72,12 @@ export function Lab({ id, setPose }: Actor) {
     const audio = sound.current;
     fetch("/api/v1/speech")
       .then((r) => r.json())
-      .then(O)
+      .then((options) => {
+        O(options);
+        V((current) =>
+          options.voices.includes(current) ? current : options.voices[0],
+        );
+      })
       .catch(() => B("Voice service offline"));
     return () => {
       request.current?.abort();
@@ -104,7 +109,7 @@ export function Lab({ id, setPose }: Actor) {
     S(undefined);
     const r = (request.current = new AbortController());
     Q(true);
-    B(upload ? "Aligning WAV…" : "Qwen → IPA → GNM…");
+    B(upload ? "Aligning WAV…" : "TTS → IPA → GNM…");
     const data = new FormData();
     data.set("text", text);
     data.set("language", lang);
@@ -189,7 +194,7 @@ export function Lab({ id, setPose }: Actor) {
             <option value="ru">RU β</option>
           </select>
           <select
-            aria-label="Qwen voice"
+            aria-label="TTS voice"
             value={voice}
             onChange={(e) => {
               V(e.target.value);
@@ -315,7 +320,7 @@ export function Lab({ id, setPose }: Actor) {
             <p>{sheet.spoken_text}</p>
             <small>
               CTC {sheet.confidence.toFixed(2)} · {sheet.duration.toFixed(2)} s
-              · Qwen {Math.round(sheet.tts_ms)} ms · Alignment{" "}
+              · TTS {Math.round(sheet.tts_ms)} ms · Alignment{" "}
               {Math.round(sheet.align_ms)} ms {sheet.cached ? "(cache)" : ""}
             </small>
           </>

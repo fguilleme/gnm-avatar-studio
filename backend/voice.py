@@ -1,10 +1,12 @@
-"""Qwen CustomVoice: server language is a startup parameter, not a JSON property."""
+"""Local Qwen CustomVoice and optional compatible speech API."""
 
 import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from .live_audio import as_wav
 import httpx
 from .alignment import normalize, align, ROOT
 
@@ -19,6 +21,9 @@ VOICES = (
     "eric",
     "dylan",
 )
+REMOTE_TTS = os.getenv("GNM_TTS_URL", "").rstrip("/")
+if REMOTE_TTS:
+    VOICES = (os.environ["GNM_TTS_VOICE"],)
 QWEN = Path(os.environ.get("GNM_QWEN_HOME", Path.home() / "projects/qwentts.cpp"))
 SPEECH_URL = os.getenv("GNM_QWEN_URL", "http://127.0.0.1:15003") + "/v1/audio/speech"
 STYLE = {
@@ -48,9 +53,91 @@ def french_request(text, voice, emotion, response_format, *, retry=False):
     )
 
 
+def remote_wav(text, voice):
+    url = urlsplit(REMOTE_TTS)
+    if (
+        not url.hostname
+        or url.username is not None
+        or url.query
+        or url.fragment
+        or "\\" in REMOTE_TTS
+        or any(x.isspace() for x in REMOTE_TTS)
+        or not (
+            url.scheme == "https"
+            or (
+                url.scheme == "http"
+                and url.hostname in ("localhost", "127.0.0.1", "::1")
+            )
+        )
+    ):
+        raise ValueError("Invalid TTS base URL")
+    key = os.environ.get("GNM_TTS_KEY")
+    payload = dict(
+        model=os.environ["GNM_TTS_MODEL"],
+        voice=voice,
+        input=text,
+        response_format="wav",
+    )
+    # Some qwentts.cpp builds reject requests without an explicit frame budget.
+    if payload["model"] == "qwen-tts":
+        payload["max_new_tokens"] = min(550, max(96, len(text) * 3))
+    headers = {"Authorization": "Bearer " + key} if key else {}
+    wav = bytearray()
+    deadline = time.monotonic() + 100
+    with httpx.Client(timeout=100, trust_env=False, follow_redirects=False) as client:
+        with client.stream(
+            "POST", REMOTE_TTS + "/audio/speech", json=payload, headers=headers
+        ) as response:
+            if not response.is_success:
+                raise ValueError(
+                    f"TTS returned HTTP {response.status_code}. Check the URL, key, model and voice."
+                )
+            for block in response.iter_bytes(65536):
+                wav.extend(block)
+                if len(wav) > 12 * 1024 * 1024 or time.monotonic() > deadline:
+                    raise ValueError("Remote speech exceeds limits")
+    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise ValueError("TTS must return WAV audio")
+    # Align and play the exact same bounded mono samples, even at other input rates.
+    pcm = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "pipe",
+            "-f",
+            "wav",
+            "-i",
+            "pipe:0",
+            "-t",
+            "46",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ],
+        input=bytes(wav),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={"PATH": os.environ.get("PATH", os.defpath)},
+        check=True,
+        timeout=10,
+    ).stdout
+    if not 7200 <= len(pcm) <= 45 * 48000:
+        raise ValueError("Invalid TTS duration")
+    return as_wav(pcm, 24000)
+
+
 def render(text, language, voice, emotion):
     if voice not in VOICES or emotion not in STYLE:
-        raise ValueError("Unknown Qwen speaker or style")
+        raise ValueError("Unknown speaker or style")
+    if REMOTE_TTS:
+        return remote_wav(text, voice)
     if language == "fr":
         payload = french_request(text, voice, emotion, "wav")
         with httpx.Client(timeout=100, trust_env=False) as client:
@@ -108,7 +195,7 @@ def render(text, language, voice, emotion):
 def make(text, lang, voice, emotion, cache, blob=None):
     spoken = normalize(text, lang)
     start = time.perf_counter()
-    source = "upload" if blob is not None else "qwen"
+    source = "upload" if blob is not None else ("remote" if REMOTE_TTS else "qwen")
     if blob is None:
         blob = render(spoken, lang, voice, emotion)
     tts_ms = 1000 * (time.perf_counter() - start)
@@ -117,7 +204,7 @@ def make(text, lang, voice, emotion, cache, blob=None):
         result,
         version=1,
         source=source,
-        voice=voice if source == "qwen" else None,
+        voice=voice if source != "upload" else None,
         text=text,
         spoken_text=spoken,
         language=lang,

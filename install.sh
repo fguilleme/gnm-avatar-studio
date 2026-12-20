@@ -3,6 +3,14 @@
 install_gnm() (
   set -eu
   umask 077
+  usage='Usage: sh install.sh [--auto|--custom] or curl ... | sh -s -- --custom'
+  [ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
+  case "${1:---auto}" in
+    --auto) ;;
+    --custom) ( : </dev/tty ) 2>/dev/null || { echo 'Custom setup requires an interactive terminal (SSH: use -t).' >&2; exit 2; } ;;
+    --help|-h) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
   [ "$(uname -sm)" = 'Linux x86_64' ] || { echo 'Linux x86_64 required' >&2; exit 1; }
   base=$HOME
   if [ -n "${RUNPOD_POD_ID:-}" ]; then base=/workspace; fi
@@ -29,6 +37,10 @@ install_gnm() (
     mv -T "$stage/app" app
     rmdir "$stage"
   fi
-  exec bash app/deploy/setup.sh </dev/null
+  if [ "${1:-}" = --custom ] && [ ! -f app/deploy/wizard.py ]; then
+    echo 'Update your existing app checkout first: git -C app pull --ff-only origin main' >&2
+    exit 1
+  fi
+  exec bash app/deploy/setup.sh "$@" </dev/null
 )
-install_gnm
+install_gnm "$@"

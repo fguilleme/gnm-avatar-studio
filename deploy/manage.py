@@ -2,6 +2,8 @@
 """Private single-user deployment manager for containers and Linux servers."""
 
 import fcntl
+import re
+import tempfile
 import json
 import os
 from pathlib import Path
@@ -28,41 +30,82 @@ ROUTER = "https://openrouter.ai/api/v1"
 DEFAULT = "qwen/qwen3-30b-a3b-instruct-2507"
 
 
+def defaults():
+    env = os.environ
+    url = env.get("GNM_LLM_URL") or (
+        ROUTER if env.get("OPENROUTER_API_KEY") else "local"
+    )
+    key = (
+        ""
+        if url == "local"
+        else env.get("GNM_LLM_KEY", "")
+        or (env.get("OPENROUTER_API_KEY", "") if url == ROUTER else "")
+    )
+    model = env.get("GNM_LLM_MODEL") or (
+        DEFAULT
+        if url == ROUTER
+        else (
+            Path(env["GNM_GGUF"]).stem
+            if env.get("GNM_GGUF")
+            else "Qwen3-4B-Instruct-2507"
+        )
+        if url == "local"
+        else ""
+    )
+    return dict(
+        gguf=env.get("GNM_GGUF", ""),
+        hf_url="",
+        hf_sha256="",
+        tts_url=env.get("GNM_TTS_URL", "").rstrip("/"),
+        tts_model=env.get("GNM_TTS_MODEL", ""),
+        tts_voice=env.get("GNM_TTS_VOICE", ""),
+        tts_key=env.get("GNM_TTS_KEY", ""),
+        url=url,
+        key=key,
+        model=model,
+        persona=env.get("GNM_PERSONA", ""),
+        hermes=env.get("GNM_HERMES", "1") == "1",
+        whisper=env.get("GNM_WHISPER_MODEL", "small"),
+        whisper_device=env.get("GNM_WHISPER_DEVICE", "cpu"),
+        language=env.get("GNM_WHISPER_LANGUAGE", ""),
+        accel=env.get("GNM_ACCEL", "auto"),
+        port=int(env.get("GNM_PORT", "17821")),
+        proxy=env.get("GNM_PROXY", "1" if env.get("RUNPOD_POD_ID") else "0") == "1",
+        tts_port=15003,
+        llm_port=18081,
+        demo=env.get("GNM_DEMO", "1") == "1",
+    )
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def configure():
+    if __package__:
+        from . import wizard
+    else:
+        import wizard
+    previous = CFG.read_bytes() if CFG.exists() else None
+    old = json.loads(previous) if previous is not None else defaults()
+    try:
+        c = wizard.choose(old, ROUTER, DEFAULT)
+        validate(c)
+        wizard.confirm(c)
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("Cancelled; configuration unchanged.")
+    if previous is not None:
+        atomic_write(CFG.with_suffix(".json.bak"), previous)
+    atomic_write(CFG, json.dumps(c, ensure_ascii=False, indent=2).encode())
+    init()
+
+
 def init():
     if not CFG.exists():
-        env = os.environ
-        url = env.get("GNM_LLM_URL") or (
-            ROUTER if env.get("OPENROUTER_API_KEY") else "local"
-        )
-        key = (
-            ""
-            if url == "local"
-            else env.get("GNM_LLM_KEY", "")
-            or (env.get("OPENROUTER_API_KEY", "") if url == ROUTER else "")
-        )
-        model = env.get("GNM_LLM_MODEL") or (
-            DEFAULT
-            if url == ROUTER
-            else "Qwen3-4B-Instruct-2507"
-            if url == "local"
-            else ""
-        )
-        data = dict(
-            url=url,
-            key=key,
-            model=model,
-            persona=env.get("GNM_PERSONA", ""),
-            hermes=env.get("GNM_HERMES", "1") == "1",
-            whisper=env.get("GNM_WHISPER_MODEL", "small"),
-            whisper_device=env.get("GNM_WHISPER_DEVICE", "cpu"),
-            language=env.get("GNM_WHISPER_LANGUAGE", ""),
-            accel=env.get("GNM_ACCEL", "auto"),
-            port=int(env.get("GNM_PORT", "17821")),
-            proxy=env.get("GNM_PROXY", "1" if env.get("RUNPOD_POD_ID") else "0") == "1",
-            tts_port=15003,
-            llm_port=18081,
-            demo=env.get("GNM_DEMO", "1") == "1",
-        )
+        data = defaults()
+        validate(data)
         with CFG.open("x") as out:
             json.dump(data, out, ensure_ascii=False, indent=2)
     if not TOKEN.exists():
@@ -74,19 +117,82 @@ def init():
 
 def config():
     c = json.loads(CFG.read_text())
-    u = urlsplit(c["url"])
-    if c["url"] != "local" and (
-        not u.hostname
-        or u.username is not None
-        or u.query
-        or u.fragment
-        or "\\" in c["url"]
-        or not (
-            u.scheme == "https"
-            or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
-        )
+    for name in (
+        "gguf",
+        "hf_url",
+        "hf_sha256",
+        "tts_url",
+        "tts_model",
+        "tts_voice",
+        "tts_key",
     ):
-        sys.exit("Invalid URL. Use local, HTTPS or loopback HTTP.")
+        c.setdefault(name, "")
+    validate(c)
+    if len(TOKEN.read_text().strip()) < 32:
+        sys.exit("Invalid Studio token")
+    return c
+
+
+def model_path(c):
+    if c["hf_url"]:
+        return HOME / "gguf" / (c["hf_sha256"] + ".gguf")
+    return Path(c["gguf"]) if c["gguf"] else HOME / "local.gguf"
+
+
+def validate_url(url, suffix):
+    try:
+        u = urlsplit(url)
+        valid = (
+            u.hostname
+            and u.username is None
+            and not u.query
+            and not u.fragment
+            and "\\" not in url
+            and not any(x.isspace() for x in url)
+            and not u.path.rstrip("/").endswith(suffix)
+            and u.port != 0
+            and (
+                u.scheme == "https"
+                or (
+                    u.scheme == "http"
+                    and u.hostname in ("localhost", "127.0.0.1", "::1")
+                )
+            )
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        sys.exit(
+            "Invalid API base URL. Use HTTPS or loopback HTTP without credentials or endpoint suffix."
+        )
+
+
+def validate(c):
+    if c["url"] != "local":
+        validate_url(c["url"], "/chat/completions")
+        if c["gguf"] or c["hf_url"]:
+            sys.exit("Cannot combine a remote LLM with GGUF")
+    if c["gguf"]:
+        path = Path(c["gguf"])
+        if c["hf_url"] or not path.is_absolute() or not path.is_file():
+            sys.exit("Expected a single absolute GGUF file path")
+        with path.open("rb") as f:
+            if f.read(4) != b"GGUF":
+                sys.exit("Not a GGUF file")
+    if c["hf_url"] and not (
+        re.fullmatch(
+            r"https://huggingface\.co/[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/[\w.%~/-]+\.[gG][gG][uU][fF]",
+            c["hf_url"],
+        )
+        and re.fullmatch("[0-9a-f]{64}", c["hf_sha256"])
+    ):
+        sys.exit("Invalid Hugging Face revision or checksum")
+    if c["tts_url"]:
+        validate_url(c["tts_url"], "/audio/speech")
+        if not c["tts_model"] or not 1 <= len(c["tts_voice"]) <= 128:
+            sys.exit("Configure TTS model and voice ID (1–128 characters)")
+    elif c["tts_key"] or c["tts_model"] or c["tts_voice"]:
+        sys.exit("Set the TTS base URL or remove remote TTS settings")
     if c["url"] == "local" and c["key"]:
         sys.exit("Remove the remote API key when switching to local mode")
     if not c["model"] or (c["url"] == ROUTER and not c["key"]):
@@ -103,9 +209,6 @@ def config():
         type(p) is int and 1024 <= p <= 65535 for p in ports
     ):
         sys.exit("Invalid port settings")
-    if len(TOKEN.read_text().strip()) < 32:
-        sys.exit("Invalid Studio token")
-    return c
 
 
 def environment(c):
@@ -242,7 +345,7 @@ def supervise(c):
                     "--port",
                     str(port),
                     "-m",
-                    HOME / "local.gguf",
+                    model_path(c),
                     "-a",
                     c["model"],
                     "-c",
@@ -285,25 +388,26 @@ def supervise(c):
                     check=True,
                     timeout=60,
                 )
-        port = c["tts_port"]
-        spawn(
-            [
-                "./build/tts-server",
-                "--host",
-                LOOP,
-                "--port",
-                str(port),
-                "--lang",
-                "French",
-                "--model",
-                "models/qwen-talker-0.6b-customvoice-Q8_0.gguf",
-                "--codec",
-                "models/qwen-tokenizer-12hz-Q8_0.gguf",
-            ],
-            HOME / "qwen",
-            port,
-            "/health",
-        )
+        if not c["tts_url"]:
+            port = c["tts_port"]
+            spawn(
+                [
+                    "./build/tts-server",
+                    "--host",
+                    LOOP,
+                    "--port",
+                    str(port),
+                    "--lang",
+                    "French",
+                    "--model",
+                    "models/qwen-talker-0.6b-customvoice-Q8_0.gguf",
+                    "--codec",
+                    "models/qwen-tokenizer-12hz-Q8_0.gguf",
+                ],
+                HOME / "qwen",
+                port,
+                "/health",
+            )
         extra = dict(
             GNM_ENABLE_ANI="1",
             GNM_TOKEN=token,
@@ -312,10 +416,15 @@ def supervise(c):
             GNM_LLM_MODEL=c["model"],
             GNM_LLM_KEY=c["key"],
             GNM_PERSONA=c["persona"],
-            GNM_QWEN_HOME=str(HOME / "qwen"),
-            GNM_QWEN_URL=f"http://{LOOP}:{port}",
             HF_HUB_OFFLINE="1",
         )
+        if c["tts_url"]:
+            for k in ("tts_url", "tts_model", "tts_key", "tts_voice"):
+                extra["GNM_" + k.upper()] = c[k]
+        else:
+            extra.update(
+                GNM_QWEN_HOME=str(HOME / "qwen"), GNM_QWEN_URL=f"http://{LOOP}:{port}"
+            )
         if c["hermes"]:
             extra["GNM_HERMES_PYTHON"] = str(HOME / "hermes/.venv/bin/python")
         spawn(
@@ -368,6 +477,12 @@ def main(cmd):
     if cmd == "init":
         init()
     pid = alive()
+    if cmd == "configure":
+        if pid:
+            sys.exit("Stop Studio with ./gnm stop before reconfiguring")
+        if not sys.stdin.isatty():
+            sys.exit("Custom setup requires a terminal")
+        return configure()
     if cmd == "stop":
         if pid:
             os.kill(pid, signal.SIGTERM)
@@ -416,7 +531,7 @@ def main(cmd):
         info["polystrata"],
         "| Whisper",
         c["whisper"],
-        "| Qwen TTS",
+        ("| Remote TTS " + c["tts_model"] if c["tts_url"] else "| Qwen TTS"),
     )
     if c["proxy"]:
         pod = os.getenv("RUNPOD_POD_ID")

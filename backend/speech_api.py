@@ -16,7 +16,16 @@ from threading import Lock, BoundedSemaphore
 from typing import Annotated, Literal
 from fastapi import APIRouter, Form, HTTPException, UploadFile, Response, Request
 import httpx
-from .voice import SPEECH_URL, french_request, make, render, VOICES, STYLE, ROOT
+from .voice import (
+    SPEECH_URL,
+    french_request,
+    make,
+    render,
+    REMOTE_TTS,
+    VOICES,
+    STYLE,
+    ROOT,
+)
 from .articulation import timeline
 
 router = APIRouter(prefix="/api/v1/speech")
@@ -44,7 +53,12 @@ def produce(text, language, voice, emotion, blob, original, streamed=None):
         # This is a mismatch heuristic, not language detection.
         # A tiny CLI quote running to the full 96-frame limit can contain
         # unrelated speech even when its opening aligned. Retry before playback.
-        if language != "fr" and len(text) <= 8 and data["duration"] >= 96 * 0.08:
+        if (
+            not REMOTE_TTS
+            and language != "fr"
+            and len(text) <= 8
+            and data["duration"] >= 96 * 0.08
+        ):
             raise AlignmentRejected("Short quote reached decoder limit")
         scores = [p["confidence"] for p in data["phonemes"]]
         window = 20
@@ -54,7 +68,9 @@ def produce(text, language, voice, emotion, blob, original, streamed=None):
         ):
             raise AlignmentRejected("Transcript mismatch within synthesized phrase")
         key, tts_ms = streamed
-        data.update(voice=voice, source="qwen", tts_ms=tts_ms)
+        data.update(
+            voice=voice, source="remote" if REMOTE_TTS else "qwen", tts_ms=tts_ms
+        )
     else:
         key = str(uuid.uuid4())
     url = "/api/v1/speech/" + key
@@ -79,7 +95,7 @@ def produce(text, language, voice, emotion, blob, original, streamed=None):
 async def create(
     text,
     language="fr",
-    voice="serena",
+    voice=VOICES[0],
     emotion="neutral",
     blob=None,
     original=None,
@@ -98,7 +114,7 @@ async def create(
         raise HTTPException(422, str(exc)) from exc
     except (httpx.HTTPError, OSError, subprocess.SubprocessError) as exc:
         raise HTTPException(
-            503, "Qwen or alignment unavailable. Check services and model files."
+            503, "TTS or alignment unavailable. Check services and model files."
         ) from exc
 
 
@@ -111,7 +127,7 @@ def options():
 async def submit(
     text: Annotated[str, Form(min_length=1, max_length=950)],
     language: Annotated[Literal["fr", "en", "ru"], Form()] = "fr",
-    voice: Annotated[str, Form()] = "serena",
+    voice: Annotated[str, Form()] = VOICES[0],
     emotion: Annotated[str, Form()] = "neutral",
     audio: UploadFile | None = None,
 ):
@@ -145,10 +161,11 @@ async def stream_fr(
 ):
     # Never commit unaligned PCM. The client must explicitly support clearing
     # one attempt without flushing previously validated or playing phrases.
-    for attempt in range(2):
+    # Never repeat a potentially billable remote request.
+    for attempt in range(1 if REMOTE_TTS else 2):
         key = str(uuid.uuid4())
         try:
-            if language != "fr":
+            if REMOTE_TTS or language != "fr":
                 return await _quote_attempt(
                     text, language, voice, emotion, send, segment, key, attempt
                 )
@@ -165,7 +182,7 @@ async def stream_fr(
                 len(text),
                 exc.__cause__,
             )
-            if attempt == 0:
+            if attempt == 0 and not REMOTE_TTS:
                 await send("assistant.audio.retry", segment=segment, utterance_id=key)
             else:
                 await send(
@@ -188,15 +205,14 @@ def quote_input(spoken, language):
 
 
 async def _quote_attempt(text, language, voice, emotion, send, segment, key, attempt):
-    # The long-lived PCM server is French-only. Keep its configuration intact
-    # and render embedded quotes using the same local CLI as legacy playback.
+    # Remote APIs and local non-French quotes return a full WAV per passage.
     spoken = normalize(text, language)
     if not slots.acquire(False):
         raise HTTPException(429, "Speech worker busy")
     start = time.perf_counter()
     task = worker.submit(
         render,
-        quote_input(spoken, language),
+        spoken if REMOTE_TTS else quote_input(spoken, language),
         language,
         voice,
         "neutral" if attempt else emotion,
@@ -210,12 +226,12 @@ async def _quote_attempt(text, language, voice, emotion, send, segment, key, att
             1,
             2,
         ):
-            raise ValueError("Expected mono 24 kHz Qwen PCM")
+            raise ValueError("Expected mono 24 kHz PCM")
         if not 3600 <= wav.getnframes() <= 45 * 24000:
-            raise ValueError("Invalid Qwen duration")
+            raise ValueError("Invalid speech duration")
         pcm = wav.readframes(wav.getnframes())
         if len(pcm) != 2 * wav.getnframes():
-            raise ValueError("Incomplete Qwen recording")
+            raise ValueError("Incomplete speech recording")
     # The Player discards a rejected attempt by its current PCM id. Send those
     # exact samples before alignment, but only allow playback on audio.ready.
     for offset in range(0, len(pcm), 48000):

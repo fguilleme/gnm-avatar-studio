@@ -448,6 +448,10 @@ export default function Talk({
           case "conversation.started":
             canPreview.current = m.preview_hz === 16000;
             V(m.voices);
+            if (m.voices.length && !m.voices.includes(selectedVoice.current)) {
+              selectedVoice.current = m.voices[0];
+              W(m.voices[0]);
+            }
             O(true);
             state("idle");
             break;

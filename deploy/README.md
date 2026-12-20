@@ -10,6 +10,28 @@ Création d’avatars 3D à partir d’un portrait, édition de la coiffure et d
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
+**Mode automatique** : la commande ci-dessus reste inchangée (`--auto` est facultatif). **Mode personnalisé** : depuis un terminal interactif, lancez :
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --custom
+```
+
+L’assistant affiche un récapitulatif avant confirmation. Les clés sont saisies sans écho. Les choix sont indépendants :
+
+- **LLM** : Qwen3 4B par défaut, dépôt Hugging Face public (`auteur/dépôt`), fichier GGUF existant (chemin absolu sur le serveur), OpenRouter ou API compatible Chat Completions. Pour Hugging Face, sélectionnez un GGUF de conversation dans la liste des fichiers et tailles. Le téléchargement est fixé à une révision et vérifié par SHA-256. Choisissez un fichier unique compatible avec la version de llama.cpp installée et la mémoire disponible. Pas de modèle fractionné, privé ou au format Safetensors. Le fichier existant est utilisé sur place.
+- **Conversation** : `direct` pour le flux texte sans agent ou `hermes` pour les modèles adaptés à un grand contexte (65 536 jetons en local, contre 8 192 en direct).
+- **Whisper** : `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, dépôt public CTranslate2 ou dossier CTranslate2 local. Le choix `cpu`/`cuda` est indépendant de la compilation des moteurs locaux.
+- **Voix** : Qwen local ou API TTS distante. Saisissez l’URL de base (avec `/v1` si nécessaire), le modèle, l’identifiant de voix et la clé éventuelle. Le serveur doit accepter `POST /audio/speech` avec `model`, `voice`, `input`, `response_format: wav` et fournir un WAV par passage (45 s maximum). La voix choisie doit prendre en charge les langues utilisées. La synchronisation labiale reste locale. Aucun moteur local n’est compilé ni téléchargé pour un service déporté.
+
+Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l’URL ni suffixe `/chat/completions` ou `/audio/speech`. Les clés Bearer sont distinctes. Sur une installation existante, sauvegardez le volume, placez-vous dans le dossier d’installation puis lancez :
+
+```sh
+./gnm stop && git -C app pull --ff-only origin main && bash app/deploy/setup.sh --custom
+```
+
+L’assistant conserve le jeton et la bibliothèque. Après confirmation, l’ancienne configuration est sauvegardée dans `config.json.bak` (privé comme `config.json`, mode `0600`). Pour revenir en arrière, arrêtez Studio, restaurez cette copie et relancez `bash app/deploy/setup.sh` sans `--custom`. Une relance automatique ne réinitialise pas vos choix.
+
+
 Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go libres pour la compilation et les caches et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
 
 **Sans clé**, la conversation utilise Hermes, Qwen3 4B Instruct 2507 quantifié via llama.cpp, faster-whisper `small` et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
@@ -50,13 +72,15 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 
 ## Personnalisation et exploitation
 
-**Citations multilingues.** Le Player peut lire un passage japonais, chinois, coréen ou russe au milieu d’une réponse, puis revenir à la langue choisie. Le modèle reçoit la consigne de privilégier l’écriture d’origine, sans transcription phonétique sauf demande explicite. Avec les sous-titres activés, la réponse complète reste visible une fois reçue, même si la synchronisation labiale refuse un extrait audio après deux essais. Le Player signale alors le passage non lu et continue. Il ne peut pas retrouver les caractères d’origine si le modèle fournit uniquement une romanisation. La détection repose sur l’écriture : un passage en idéogrammes seuls est traité comme du chinois, même si le contexte est japonais. Les citations utilisent la voix sélectionnée et le moteur local `qwen-tts` ; une courte pause est possible. La lecture des kanjis utilise Fugashi et UniDic Lite. Cela ne change pas les langues proposées dans les réglages.
+**Citations multilingues.** Le Player peut lire un passage japonais, chinois, coréen ou russe au milieu d’une réponse, puis revenir à la langue choisie. Le modèle reçoit la consigne de privilégier l’écriture d’origine, sans transcription phonétique sauf demande explicite. Avec les sous-titres activés, la réponse complète reste visible une fois reçue, même si la synchronisation labiale refuse un extrait audio après deux essais en local ou un seul avec le TTS distant. Le Player signale alors le passage non lu et continue. Il ne peut pas retrouver les caractères d’origine si le modèle fournit uniquement une romanisation. La détection repose sur l’écriture : un passage en idéogrammes seuls est traité comme du chinois, même si le contexte est japonais. Avec le TTS local, les citations utilisent la voix sélectionnée et le moteur local `qwen-tts` ; une courte pause est possible. La lecture des kanjis utilise Fugashi et UniDic Lite. Cela ne change pas les langues proposées dans les réglages.
 
 `config.json` et `token` sont privés (0600), hors du dépôt, dans le dossier d’installation. Les variables de configuration initialisent ce fichier **une seule fois**. Ensuite, modifiez le JSON, pas les scripts. Les clés y sont stockées en clair : protégez le volume, les sauvegardes et `services.log`. Ne partagez pas le jeton. Lors d’un changement de fournisseur, effacez l’ancienne `key` avant de définir la nouvelle URL.
 
 | Variable initiale | Champ JSON | Fonction |
 | --- | --- | --- |
 | `GNM_LLM_URL` / `GNM_LLM_MODEL` / `GNM_LLM_KEY` | `url`, `model`, `key` | `local` installe le GGUF prévu ; dans ce mode `model` est son alias, pas un téléchargement arbitraire. OpenRouter utilise `https://openrouter.ai/api/v1`. |
+| `GNM_GGUF` | `gguf` | Chemin absolu du GGUF avec `GNM_LLM_URL=local`. |
+| `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | URL de base du TTS distant, modèle, voix et clé facultative. Ne rien définir pour Qwen local. |
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` ; langue automatique par défaut, ou `fr`, `en`, `ru` |
@@ -80,6 +104,6 @@ Une relance de l’installeur reprend une installation interrompue sans remplace
 
 ## Confidentialité et licences
 
-Usage mono-utilisateur : un jeton donne accès à toute la bibliothèque. Les portraits et GLB résident dans `app/avatars/`. Les réglages visuels par avatar et les fonds personnels sont conservés dans le navigateur. Whisper et Qwen TTS traitent l’audio sur le serveur. Un LLM distant reçoit le texte, l’historique et, selon la question, des extraits de recherche. La recherche Web automatique peut envoyer des termes à des services externes, même en mode LLM local : choisissez **Settings → Web search → Off in GNM** pour l’éviter. Les téléchargements initiaux nécessitent un accès réseau.
+Usage mono-utilisateur : un jeton donne accès à toute la bibliothèque. Les portraits et GLB résident dans `app/avatars/`. Les réglages visuels par avatar et les fonds personnels sont conservés dans le navigateur. Whisper traite le microphone sur le serveur. Par défaut, Qwen TTS est local. Un TTS distant reçoit le texte à prononcer, pas le microphone ; chaque passage peut être facturé. Un LLM distant reçoit le texte, l’historique et, selon la question, des extraits de recherche. La recherche Web automatique peut envoyer des termes à des services externes, même en mode LLM local : choisissez **Settings → Web search → Off in GNM** pour l’éviter. Les téléchargements initiaux nécessitent un accès réseau.
 
 Voir [NOTICE](../NOTICE) et [LICENSE](../LICENSE). Les modèles et dépendances tiers sont téléchargés séparément et restent soumis à leurs propres licences : [GNM](https://github.com/google/GNM), [Hermes](https://github.com/NousResearch/hermes-agent), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) et [Qwen3 TTS GGUF](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).

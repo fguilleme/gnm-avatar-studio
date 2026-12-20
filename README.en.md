@@ -34,6 +34,28 @@ https://github.com/user-attachments/assets/8b72425e-ec3d-4ccf-80f4-21bcaa36d61b
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
+**Automatic mode** keeps the command above unchanged (`--auto` is optional). For **custom mode**, run this in an interactive terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --custom
+```
+
+The wizard shows a summary before saving and hides API keys as you type. Choose each component independently:
+
+- **LLM**: default Qwen3 4B, a public Hugging Face repository (`owner/repo`), an existing GGUF file (absolute server path), OpenRouter or a compatible Chat Completions API. For Hugging Face, pick a chat GGUF from the list of filenames and sizes. The download is revision-pinned and SHA-256 verified. Choose a single file supported by the installed llama.cpp version that fits in memory. Split files, gated repositories and Safetensors are not supported. Existing files are used in place.
+- **Conversation**: `direct` for text streaming without an agent, or `hermes` for large-context models (65,536 tokens locally vs 8,192 in direct mode).
+- **Whisper**: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, a public CTranslate2 repository or a local CTranslate2 directory. Select `cpu` or `cuda` independently of the local engine build.
+- **Voice**: local Qwen or a remote TTS API. Enter the base URL (including `/v1` if required), model, voice ID and optional key. The server must accept `POST /audio/speech` with `model`, `voice`, `input`, `response_format: wav` and return a WAV per passage (45 s maximum). Pick a voice supporting your languages. Lip sync stays local. Remote services skip the corresponding local engine build and model download.
+
+For both APIs use HTTPS or loopback HTTP. Omit credentials and `/chat/completions` or `/audio/speech` from the URL. Each API has its own Bearer key. To reconfigure an existing deployment, back up the volume and run from the installation directory:
+
+```sh
+./gnm stop && git -C app pull --ff-only origin main && bash app/deploy/setup.sh --custom
+```
+
+The wizard keeps your token and library. After confirmation the previous configuration is backed up as `config.json.bak` (private like `config.json`, mode `0600`). To roll back, stop Studio, restore the backup and run `bash app/deploy/setup.sh` without `--custom`. Automatic reruns do not reset your choices.
+
+
 Use a dedicated **Linux x86-64** server with `curl`, internet access, and root or sudo privileges. We recommend Ubuntu 24.04, at least 16 GB of RAM, and about 30 GB of free disk space for builds and caches. Review [install.sh](install.sh) and the [deployment scripts](deploy/) before running remote code with elevated privileges.
 
 The installer installs system packages with `apt`, downloads the source code and model weights, builds the inference engines, installs Hazel in an empty library, and starts Studio. This can take several minutes. You don't need Docker, systemd, a hosted LLM account, or a subscription.
@@ -98,7 +120,7 @@ Hermes runs in isolation without tools, a gateway, or shared memory. It receives
 
 ## Customize your installation
 
-**Multilingual quotes.** The Player can speak Japanese, Chinese, Korean or Russian passages within a reply and return to the selected language. The model is asked to use the original script without a phonetic transcription unless explicitly requested. With subtitles turned on, the full reply stays visible once received, even if lip sync rejects an audio clip twice. The Player flags the unplayed passage and continues. It cannot reconstruct the original script if the model only returns romanized text. Detection is based on script: Han-only passages are treated as Chinese even in a Japanese context. Quotes use the selected voice and the local `qwen-tts` executable, which can add a short pause. Japanese kanji readings use Fugashi and UniDic Lite. This does not change the language selector.
+**Multilingual quotes.** The Player can speak Japanese, Chinese, Korean or Russian passages within a reply and return to the selected language. The model is asked to use the original script without a phonetic transcription unless explicitly requested. With subtitles turned on, the full reply stays visible once received, even if lip sync rejects a clip twice locally or once with remote speech. The Player flags the unplayed passage and continues. It cannot reconstruct the original script if the model only returns romanized text. Detection is based on script: Han-only passages are treated as Chinese even in a Japanese context. With local TTS, quotes use the selected voice and the local `qwen-tts` executable, which can add a short pause. Japanese kanji readings use Fugashi and UniDic Lite. This does not change the language selector.
 
 Studio keeps `config.json` and `token` in the installation directory, outside the Git checkout. Both files have permissions `0600`. The installer reads the settings below **only when it creates `config.json`**. After that, edit the JSON file instead of the scripts.
 
@@ -107,6 +129,8 @@ API keys are stored in plain text. Protect the volume, backups, and `services.lo
 | Initial environment variable | JSON field | Purpose |
 | --- | --- | --- |
 | `GNM_LLM_URL` / `GNM_LLM_MODEL` / `GNM_LLM_KEY` | `url`, `model`, `key` | `local` downloads the default GGUF model. In local mode, `model` is an alias, not a way to download a different model. The OpenRouter base URL is `https://openrouter.ai/api/v1`. |
+| `GNM_GGUF` | `gguf` | Absolute local GGUF path with `GNM_LLM_URL=local`. |
+| `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | Remote speech base URL, model, voice and optional key. Leave all unset for local Qwen. |
 | `GNM_PERSONA` | `persona` | Instructions for the avatar's tone, style, or personality. |
 | `GNM_HERMES` | `hermes` | `1` to enable Hermes or `0` to bypass it. Use `true` or `false` in JSON. |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | Defaults to `small` with automatic language detection. To specify a language, use `fr`, `en`, or `ru`. |
@@ -150,6 +174,6 @@ If startup fails, check `services.log`. If the CUDA build fails, set `accel` to 
 
 Studio is designed for one user. A single token grants access to the entire library. Portraits and GLB files are stored in `app/avatars/`. The browser stores each avatar's appearance settings and personal backgrounds.
 
-Whisper and Qwen TTS process audio on your server. A remote LLM receives text, conversation history, and, when relevant, search excerpts. **Automatic web search can send search terms to external services even when the LLM is local.** To prevent this, select **Settings → Web search → Off in GNM**. Initial downloads require internet access.
+Whisper processes microphone audio on your server. Qwen TTS is local by default. Remote TTS receives the text to speak, not microphone audio, and may bill per passage. A remote LLM receives text, conversation history, and, when relevant, search excerpts. **Automatic web search can send search terms to external services even when the LLM is local.** To prevent this, select **Settings → Web search → Off in GNM**. Initial downloads require internet access.
 
 See [NOTICE](NOTICE) and [LICENSE](LICENSE). Third-party models and dependencies are downloaded separately and remain subject to their own licenses: [GNM](https://github.com/google/GNM), [Hermes](https://github.com/NousResearch/hermes-agent), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), and [Qwen3 TTS GGUF](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).

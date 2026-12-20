@@ -58,7 +58,7 @@ class Command(Strict):
     ]
     text: str = Field(default="", max_length=4000)
     language: Literal["fr", "en", "ru"] = "fr"
-    voice: str = Field(default="serena", max_length=30)
+    voice: str = Field(default=VOICES[0], max_length=128)
     provider: Literal["ani", "polystrata"] = "ani"
     web: Literal["auto", "manual", "off"] = "auto"
     model: str | None = Field(default=None, max_length=150)
@@ -328,7 +328,7 @@ async def conversation(ws):
             try:
                 text = c.text.strip()
                 if c.voice not in VOICES:
-                    raise ValueError("Invalid Qwen voice")
+                    raise ValueError("Invalid voice")
                 if audio:
                     text = await transcribe(client, audio, c.text)
                     await send(
@@ -501,7 +501,7 @@ async def conversation(ws):
                                 text=answer["reply"],
                                 elapsed_ms=elapsed(),
                             )
-                        stage = "Qwen"
+                        stage = "TTS"
                         if count == 0:
                             await enqueue(answer["speech"], performance(answer))
                         if not count:
