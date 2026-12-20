@@ -21,9 +21,34 @@ L’assistant affiche un récapitulatif avant confirmation. Les clés sont saisi
 - **LLM** : Qwen3 4B par défaut, dépôt Hugging Face public (`auteur/dépôt`), fichier GGUF existant (chemin absolu sur le serveur), OpenRouter ou API compatible Chat Completions. Pour Hugging Face, sélectionnez un GGUF de conversation dans la liste des fichiers et tailles. Le téléchargement est fixé à une révision et vérifié par SHA-256. Choisissez un fichier unique compatible avec la version de llama.cpp installée et la mémoire disponible. Pas de modèle fractionné, privé ou au format Safetensors. Le fichier existant est utilisé sur place.
 - **Conversation** : `direct` pour le flux texte sans agent ou `hermes` pour les modèles adaptés à un grand contexte (65 536 jetons en local, contre 8 192 en direct).
 - **Whisper** : `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, dépôt public CTranslate2 ou dossier CTranslate2 local. Le choix `cpu`/`cuda` est indépendant de la compilation des moteurs locaux.
-- **Voix** : Qwen local ou API TTS distante. Saisissez l’URL de base (avec `/v1` si nécessaire), le modèle, l’identifiant de voix et la clé éventuelle. Studio appelle `POST /audio/speech` avec `model`, `voice` et `input` (45 s maximum par passage). Pour `https://api.openai.com/v1`, Studio demande du PCM mono 24 kHz signé 16 bits, sans en-tête WAV. Pour les autres API, le serveur doit accepter `response_format: wav` et renvoyer un WAV. La voix choisie doit prendre en charge les langues utilisées. La synchronisation labiale reste locale. Aucun moteur local n’est compilé ni téléchargé pour un service déporté.
+- **Voix** : Qwen local, OpenAI, ElevenLabs, Mistral Voxtral, Fish Audio ou API compatible. Les services distants ne nécessitent ni compilation ni poids TTS locaux. Le texte des réponses est envoyé au fournisseur et peut être facturé. Studio synchronise les lèvres localement sur le son reçu (45 s maximum par passage).
 
-Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l’URL ni suffixe `/chat/completions` ou `/audio/speech`. Les clés Bearer sont distinctes. Sur une installation existante, sauvegardez le volume, placez-vous dans le dossier d’installation puis lancez :
+### Changer uniquement la voix
+
+Depuis le dossier d’installation à jour, sans modifier le LLM, Whisper ni les avatars :
+
+```sh
+./gnm stop && ./gnm configure tts && ./gnm start
+```
+
+Si vous revenez à Qwen sans l’avoir installé, remplacez `./gnm start` par `bash app/deploy/setup.sh`. En cas d’annulation, `./gnm start` relance l’ancienne configuration.
+
+| Choix | Service | Modèle proposé | Voix |
+|---|---|---|---|
+| 1 | Qwen local | Modèle fourni | Choix dans le Player |
+| 2 | OpenAI | `gpt-4o-mini-tts` | `coral` ou autre voix du modèle |
+| 3 | ElevenLabs | `eleven_flash_v2_5` | `voice_id` |
+| 4 | Mistral Voxtral | `voxtral-mini-tts-3-0` | `fr_marie_neutral`, autre voix prédéfinie ou ID personnel |
+| 5 | Fish Audio | `s3-pro` (modifiable, par exemple `s2-pro`) | `reference_id` du modèle de voix |
+| 6 | API compatible | ID du fournisseur | ID accepté par le serveur |
+
+Pour **3, 4 et 5**, entrez la clé du fournisseur sans préfixe. Au champ **Voice ID**, tapez `?` pour demander la première page du catalogue avec cette clé, puis `fr` (défaut) ou `*` (toutes langues). Vous pouvez aussi saisir directement un ID autorisé. Choisissez `default` (réglages du modèle), `calm` ou `expressive` : Studio règle respectivement la stabilité chez ElevenLabs, l’expressivité chez Mistral et la température chez Fish. Le résultat varie selon la voix. La clé précédente n’est jamais reprise en cas de changement d’URL.
+
+En mode non interactif, les URL de base natives sont `https://api.elevenlabs.io/v1`, `https://api.mistral.ai/v1` et `https://api.fish.audio/v1`. OpenAI (`https://api.openai.com/v1`) et ElevenLabs utilisent du PCM mono 24 kHz. Une API personnalisée doit accepter `POST /audio/speech` avec `model`, `voice`, `input`, `response_format: wav` et fournir un WAV.
+
+### Reconfiguration complète
+
+Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l’URL ni suffixe `/chat/completions` ou `/audio/speech`. Les clés LLM et TTS sont distinctes. Sur une installation existante, sauvegardez le volume, placez-vous dans le dossier d’installation puis lancez :
 
 ```sh
 ./gnm stop && git -C app pull --ff-only origin main && bash app/deploy/setup.sh --custom
@@ -81,6 +106,7 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 | `GNM_LLM_URL` / `GNM_LLM_MODEL` / `GNM_LLM_KEY` | `url`, `model`, `key` | `local` installe le GGUF prévu ; dans ce mode `model` est son alias, pas un téléchargement arbitraire. OpenRouter utilise `https://openrouter.ai/api/v1`. |
 | `GNM_GGUF` | `gguf` | Chemin absolu du GGUF avec `GNM_LLM_URL=local`. |
 | `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | URL de base du TTS distant, modèle, voix et clé facultative. Ne rien définir pour Qwen local. |
+| `GNM_TTS_STYLE` | `tts_style` | `default`, `calm`, `expressive` (ElevenLabs, Mistral Voxtral, Fish Audio). |
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` ; langue automatique par défaut, ou `fr`, `en`, `ru` |

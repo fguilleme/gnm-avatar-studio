@@ -5,8 +5,20 @@ import warnings
 import json
 from pathlib import Path
 import re
-from urllib.parse import quote
-from urllib.request import urlopen
+from http.client import HTTPException
+from urllib.parse import quote, urlencode
+from urllib.request import (
+    HTTPRedirectHandler,
+    ProxyHandler,
+    Request,
+    build_opener,
+    urlopen,
+)
+
+if __package__:
+    from . import tts
+else:
+    import tts
 
 REPO = r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
 
@@ -26,8 +38,12 @@ def ask(label, default="", options=()):
         )
 
 
-def credential(label, old):
-    hint = "Enter keeps previous; - clears" if old else "optional"
+def credential(label, old, *, required=False):
+    hint = (
+        "Enter keeps previous; - clears"
+        if old
+        else ("required" if required else "optional")
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error", GetPassWarning)
         try:
@@ -180,27 +196,148 @@ def choose(old, router, default_model):
     c["whisper_device"] = ask(
         "Whisper device (cpu/cuda)", c["whisper_device"], ("cpu", "cuda")
     )
-    c.update(tts_url="", tts_model="", tts_voice="", tts_key="")
-    if (
-        ask(
-            "TTS: 1. Local Qwen  2. Compatible speech API",
-            "2" if old.get("tts_url") else "1",
-            ("1", "2"),
-        )
-        == "2"
-    ):
-        url = ask("TTS base URL including /v1", old.get("tts_url", "")).rstrip("/")
-        same = url == old.get("tts_url")
-        c.update(
-            tts_url=url,
-            tts_model=ask("TTS model ID", old.get("tts_model", "") if same else ""),
-            tts_voice=ask("Voice ID", old.get("tts_voice", "") if same else ""),
-            tts_key=credential("TTS", old.get("tts_key", "") if same else ""),
-        )
+    c = choose_tts(c)
     if c["url"] == "local" or not c["tts_url"]:
         c["accel"] = ask(
             "Local engine build (auto/cpu/cuda)", c["accel"], ("auto", "cpu", "cuda")
         )
+    return c
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def read_catalogue(request, timeout):
+    return build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=timeout)
+
+
+def catalogue(url, key, language):
+    endpoint, collection, identity, label = {
+        tts.ELEVEN: (
+            "https://api.elevenlabs.io/v2/voices",
+            "voices",
+            "voice_id",
+            "name",
+        ),
+        tts.MISTRAL: ("https://api.mistral.ai/v2/audio/voices", "data", "id", "name"),
+        tts.FISH: ("https://api.fish.audio/model", "items", "_id", "title"),
+    }[url]
+    query = {"page_size": 20}
+    if language != "*":
+        query["language"] = language
+    request = Request(endpoint + "?" + urlencode(query), headers=tts.auth(url, key))
+    with read_catalogue(request, timeout=10) as response:
+        data = json.loads(response.read(2 * 1024 * 1024))
+    voices = []
+    for item in data[collection][:100]:
+        uid = item.get(identity)
+        if url == tts.MISTRAL:
+            uid = item.get("slug") or uid
+        if isinstance(uid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", uid):
+            name = "".join(
+                ch for ch in str(item.get(label, ""))[:64] if ch.isprintable()
+            )
+            voices.append((uid, name))
+    return voices
+
+
+def pick_voice(url, key, default):
+    while True:
+        value = ask("Voice ID or ? to fetch voices with your key", default)
+        if value != "?":
+            return value
+        language = ask("Language code (fr, en, * for all)", "fr")
+        try:
+            voices = catalogue(url, key, language)
+        except (
+            HTTPException,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+        ):
+            print(
+                "Cannot list voices. Check API key, permissions or network; enter an ID manually."
+            )
+            continue
+        if not voices:
+            print("No voices returned. Try * or enter an ID manually.")
+            continue
+        print("First page (only use voices you have permission to use):")
+        for i, (uid, name) in enumerate(voices, 1):
+            print(f"  {i}. {name} ({uid})")
+        index = ask(
+            "Voice number (0 to go back)",
+            "0",
+            tuple(str(i) for i in range(len(voices) + 1)),
+        )
+        if index != "0":
+            return voices[int(index) - 1][0]
+
+
+def choose_tts(old):
+    providers = {
+        "1": ("Local Qwen", "", ""),
+        "2": ("OpenAI", tts.OPENAI, "gpt-4o-mini-tts"),
+        "3": ("ElevenLabs", tts.ELEVEN, "eleven_flash_v2_5"),
+        "4": ("Mistral Voxtral", tts.MISTRAL, "voxtral-mini-tts-3-0"),
+        "5": ("Fish Audio", tts.FISH, "s3-pro"),
+        "6": ("Compatible speech API", None, ""),
+    }
+    current = "6"
+    previous = old.get("tts_url", "")
+    for i, (name, url, _) in providers.items():
+        print(f"  {i}. {name}")
+        if previous == url:
+            current = i
+    choice = ask("TTS", current, tuple(providers))
+    label, url, model = providers[choice]
+    c = dict(
+        old, tts_url="", tts_model="", tts_voice="", tts_key="", tts_style="default"
+    )
+    if choice == "1":
+        if previous:
+            print(
+                "If Qwen is not installed, run bash app/deploy/setup.sh instead of ./gnm start."
+            )
+        return c
+    if url is None:
+        url = ask(
+            "TTS base URL including /v1", previous if current == "6" else ""
+        ).rstrip("/")
+    same = url == previous
+    if url == tts.ELEVEN:
+        print("Models: eleven_flash_v2_5, eleven_multilingual_v2, eleven_v3")
+    elif url == tts.FISH:
+        print("Models: s3-pro, s2.1-pro, s2-pro")
+    model = ask("TTS model ID", old["tts_model"] if same else model)
+    default_voice = (
+        old["tts_voice"]
+        if same
+        else {tts.MISTRAL: "fr_marie_neutral", tts.OPENAI: "coral"}.get(url, "")
+    )
+    if url in tts.NATIVE:
+        key = credential(label, old["tts_key"] if same else "", required=True)
+        if not key:
+            raise SystemExit("A provider key is required; configuration unchanged.")
+        voice = pick_voice(url, key, default_voice)
+        c["tts_style"] = ask(
+            "Delivery (default/calm/expressive)",
+            old.get("tts_style", "default") if same else "default",
+            tts.STYLES,
+        )
+    else:
+        voice = ask("Voice ID", default_voice)
+        key = credential(
+            label, old["tts_key"] if same else "", required=url == tts.OPENAI
+        )
+        if url == tts.OPENAI and not key:
+            raise SystemExit("OpenAI requires an API key")
+    c.update(tts_url=url, tts_model=model, tts_voice=voice, tts_key=key)
     return c
 
 
@@ -213,6 +350,8 @@ def confirm(c):
     )
     print("Whisper:", c["whisper"], c["whisper_device"], "| Local build:", c["accel"])
     print("TTS:", c["tts_url"] or "local Qwen", c["tts_model"], c["tts_voice"])
+    if c["tts_url"] in tts.NATIVE:
+        print("Delivery:", c["tts_style"])
     if c["url"] != "local":
         print("The LLM provider receives the conversation.")
     if c["tts_url"]:

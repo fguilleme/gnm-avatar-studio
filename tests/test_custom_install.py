@@ -67,7 +67,7 @@ def test_reconfigure(monkeypatch, tmp_path, capsys):
                 "direct",
                 "large-v3",
                 "cuda",
-                "2",
+                "6",
                 "https://speech.example.org/v1",
                 "speak",
                 "custom-voice",

@@ -60,6 +60,7 @@ def defaults():
         tts_model=env.get("GNM_TTS_MODEL", ""),
         tts_voice=env.get("GNM_TTS_VOICE", ""),
         tts_key=env.get("GNM_TTS_KEY", ""),
+        tts_style=env.get("GNM_TTS_STYLE", "default"),
         url=url,
         key=key,
         model=model,
@@ -83,15 +84,17 @@ def atomic_write(path, data):
     os.replace(out.name, path)
 
 
-def configure():
+def configure(*, tts_only=False):
     if __package__:
         from . import wizard
     else:
         import wizard
     previous = CFG.read_bytes() if CFG.exists() else None
-    old = json.loads(previous) if previous is not None else defaults()
+    if tts_only and previous is None:
+        sys.exit("Run the installer first")
+    old = load_settings(previous) if previous is not None else defaults()
     try:
-        c = wizard.choose(old, ROUTER, DEFAULT)
+        c = wizard.choose_tts(old) if tts_only else wizard.choose(old, ROUTER, DEFAULT)
         validate(c)
         wizard.confirm(c)
     except (KeyboardInterrupt, EOFError):
@@ -115,8 +118,9 @@ def init():
     TOKEN.chmod(0o600)
 
 
-def config():
-    c = json.loads(CFG.read_text())
+def load_settings(data):
+    c = json.loads(data)
+    c.setdefault("tts_style", "default")
     for name in (
         "gguf",
         "hf_url",
@@ -127,6 +131,11 @@ def config():
         "tts_key",
     ):
         c.setdefault(name, "")
+    return c
+
+
+def config():
+    c = load_settings(CFG.read_bytes())
     validate(c)
     if len(TOKEN.read_text().strip()) < 32:
         sys.exit("Invalid Studio token")
@@ -189,6 +198,20 @@ def validate(c):
         sys.exit("Invalid Hugging Face revision or checksum")
     if c["tts_url"]:
         validate_url(c["tts_url"], "/audio/speech")
+        if __package__:
+            from . import tts
+        else:
+            import tts
+        try:
+            tts.validate(
+                c["tts_url"],
+                c["tts_model"],
+                c["tts_voice"],
+                c["tts_key"],
+                c.get("tts_style", "default"),
+            )
+        except ValueError as exc:
+            sys.exit(str(exc))
         if not c["tts_model"] or not 1 <= len(c["tts_voice"]) <= 128:
             sys.exit("Configure TTS model and voice ID (1–128 characters)")
     elif c["tts_key"] or c["tts_model"] or c["tts_voice"]:
@@ -209,6 +232,13 @@ def validate(c):
         type(p) is int and 1024 <= p <= 65535 for p in ports
     ):
         sys.exit("Invalid port settings")
+
+
+def tts_environment(c):
+    return {
+        "GNM_" + k.upper(): c[k]
+        for k in ("tts_url", "tts_model", "tts_key", "tts_voice", "tts_style")
+    }
 
 
 def environment(c):
@@ -419,8 +449,7 @@ def supervise(c):
             HF_HUB_OFFLINE="1",
         )
         if c["tts_url"]:
-            for k in ("tts_url", "tts_model", "tts_key", "tts_voice"):
-                extra["GNM_" + k.upper()] = c[k]
+            extra.update(tts_environment(c))
         else:
             extra.update(
                 GNM_QWEN_HOME=str(HOME / "qwen"), GNM_QWEN_URL=f"http://{LOOP}:{port}"
@@ -477,12 +506,12 @@ def main(cmd):
     if cmd == "init":
         init()
     pid = alive()
-    if cmd == "configure":
+    if cmd in ("configure", "configure tts"):
         if pid:
             sys.exit("Stop Studio with ./gnm stop before reconfiguring")
         if not sys.stdin.isatty():
             sys.exit("Custom setup requires a terminal")
-        return configure()
+        return configure(tts_only=cmd == "configure tts")
     if cmd == "stop":
         if pid:
             os.kill(pid, signal.SIGTERM)
@@ -518,7 +547,7 @@ def main(cmd):
                 break
             time.sleep(0.5)
     if cmd not in ("start", "status"):
-        sys.exit("Usage: gnm start|stop|status|token")
+        sys.exit("Usage: gnm start|stop|status|token|configure [tts]")
     if not alive() or not READY.is_file():
         sys.exit("Stopped or starting")
     port = c["port"]
@@ -546,4 +575,10 @@ def main(cmd):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) == 2 else "help")
+    main(
+        "configure tts"
+        if sys.argv[1:] == ["configure", "tts"]
+        else sys.argv[1]
+        if len(sys.argv) == 2
+        else "help"
+    )

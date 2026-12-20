@@ -1,5 +1,7 @@
 """Local Qwen CustomVoice and optional compatible speech API."""
 
+import base64
+import json
 import os
 import subprocess
 import tempfile
@@ -8,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .live_audio import as_wav
 import httpx
+from deploy.tts import speech_request
 from .alignment import normalize, align, ROOT
 
 VOICES = (
@@ -103,34 +106,38 @@ def remote_wav(text, voice):
         )
     ):
         raise ValueError("Invalid TTS base URL")
-    # Request native 24 kHz mono s16le only from the known PCM endpoint.
-    raw_pcm = url.hostname == "api.openai.com" and url.path == "/v1"
-    key = os.environ.get("GNM_TTS_KEY")
-    payload = dict(
-        model=os.environ["GNM_TTS_MODEL"],
-        voice=voice,
-        input=text,
-        response_format="pcm" if raw_pcm else "wav",
+    endpoint, headers, payload, encoding = speech_request(
+        REMOTE_TTS,
+        os.environ["GNM_TTS_MODEL"],
+        voice,
+        os.getenv("GNM_TTS_KEY", ""),
+        os.getenv("GNM_TTS_STYLE", "default"),
+        text,
     )
-    # Some qwentts.cpp builds reject requests without an explicit frame budget.
-    if payload["model"] == "qwen-tts":
-        payload["max_new_tokens"] = min(550, max(96, len(text) * 3))
-    headers = {"Authorization": "Bearer " + key} if key else {}
     wav = bytearray()
     deadline = time.monotonic() + 100
     with httpx.Client(timeout=100, trust_env=False, follow_redirects=False) as client:
-        with client.stream(
-            "POST", REMOTE_TTS + "/audio/speech", json=payload, headers=headers
-        ) as response:
+        with client.stream("POST", endpoint, json=payload, headers=headers) as response:
             if not response.is_success:
                 raise ValueError(
                     f"TTS returned HTTP {response.status_code}. Check the URL, key, model and voice."
                 )
+            content_type = response.headers.get("content-type", "").lower()
+            if encoding == "pcm" and (
+                "json" in content_type or content_type.startswith("text/")
+            ):
+                raise ValueError("Expected TTS audio")
             for block in response.iter_bytes(65536):
                 wav.extend(block)
                 if len(wav) > 12 * 1024 * 1024 or time.monotonic() > deadline:
                     raise ValueError("Remote speech exceeds limits")
-    if raw_pcm:
+    if encoding == "json-wav":
+        try:
+            data = json.loads(wav)["audio_data"]
+            wav = bytearray(base64.b64decode(data, validate=True))
+        except (KeyError, TypeError, ValueError, RecursionError):
+            raise ValueError("Invalid Mistral audio_data") from None
+    if encoding == "pcm":
         if len(wav) % 2 or not 7200 <= len(wav) <= 45 * 48000:
             raise ValueError("Invalid TTS PCM length")
         return as_wav(bytes(wav), 24000)
