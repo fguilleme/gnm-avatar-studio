@@ -72,6 +72,12 @@ En mode non interactif, les URL de base natives sont `https://api.elevenlabs.io/
 
 **Préchargement vocal.** En conversation, Studio lance jusqu’à deux requêtes TTS distantes simultanées par processus, dès que les passages sont disponibles. Chaque passage est reçu en entier, puis synchronisé et lu dans l’ordre du texte. Il n’y a pas de nouvelle tentative automatique pour une requête distante. Interrompre la conversation annule les requêtes côté Studio, mais le fournisseur peut facturer les passages déjà envoyés. Si votre abonnement impose une seule requête à la fois (erreur 429), ajoutez `"tts_parallel": 1` dans `config.json` puis redémarrez Studio. Qwen local reste séquentiel.
 
+### Tester Whisper ou changer de processeur
+
+Depuis le dossier d’installation à jour, arrêtez Studio avec `./gnm stop`, puis lancez `./gnm whisper check` pour tester le réglage actuel, `./gnm whisper cuda` pour passer sur NVIDIA ou `./gnm whisper cpu` pour revenir au CPU. Relancez `./gnm start` même si le test échoue. Ces commandes ne modifient ni le modèle, ni le LLM, ni le TTS.
+
+Le passage à CUDA installe les bibliothèques nécessaires dans le venv du Studio. Le gestionnaire les rend accessibles au backend à chaque démarrage, sans export manuel. Le changement de processeur n’est enregistré qu’après une inférence réussie sur une seconde de silence, sans microphone. Ce test ne mesure pas la qualité de reconnaissance ni la mémoire disponible une fois les autres moteurs démarrés.
+
 ### Reconfiguration complète
 
 Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l’URL ni suffixe `/chat/completions` ou `/audio/speech`. Les clés LLM et TTS sont distinctes. Sur une installation existante, sauvegardez le volume, placez-vous dans le dossier d’installation puis lancez :
@@ -137,7 +143,7 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` ; langue automatique par défaut, ou `fr`, `en`, `ru` |
-| `GNM_WHISPER_DEVICE` | `whisper_device` | `cpu` int8 par défaut ; `cuda` nécessite les bibliothèques CUDA/cuDNN compatibles avec CTranslate2 |
+| `GNM_WHISPER_DEVICE` | `whisper_device` | CPU int8 par défaut. `cuda` installe cuBLAS 12 et cuDNN 9 ; pilote NVIDIA compatible requis. |
 | `GNM_ACCEL` | `accel` | `auto`, `cuda` ou `cpu` pour les moteurs natifs. Sans `nvcc` ou GPU NVIDIA visible, `auto` compile en CPU. Pas de ROCm automatique. |
 | `GNM_PORT` / `GNM_PROXY` | `port`, `proxy` | Port Studio et écoute toutes interfaces derrière terminaison TLS (cookie Secure) |
 | `GNM_DEMO` | `demo` | `0` pour ne pas installer Hazel |

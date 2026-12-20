@@ -72,6 +72,12 @@ For unattended installs the native base URLs are `https://api.elevenlabs.io/v1`,
 
 **Speech prefetch.** During conversation, Studio runs up to two concurrent remote TTS requests per server process as passages become available. Each passage is received in full, then aligned and played in text order. Studio does not automatically retry remote requests. Interrupting a turn cancels requests on the Studio side, but your provider may still charge for passages already submitted. If your plan only allows one request at a time (HTTP 429), set `"tts_parallel": 1` in `config.json` and restart Studio. Local Qwen stays sequential.
 
+### Test Whisper or switch devices
+
+In the updated installation directory, run `./gnm stop`, then `./gnm whisper check` to test the current settings, `./gnm whisper cuda` to switch to NVIDIA or `./gnm whisper cpu` to switch back. Run `./gnm start` even if the test fails. These commands leave the model, LLM and TTS settings alone.
+
+Switching to CUDA installs runtime libraries in Studio’s venv. The manager exposes them to the backend at every start without manual exports. A device switch is saved only after successful inference on one second of silence, without a microphone. This smoke test does not measure recognition accuracy or memory available once the other engines start.
+
 ### Full reconfiguration
 
 For both APIs use HTTPS or loopback HTTP. Omit credentials and `/chat/completions` or `/audio/speech` from the URL. LLM and TTS keys are separate. To reconfigure an existing deployment, back up the volume and run from the installation directory:
@@ -163,7 +169,7 @@ API keys are stored in plain text. Protect the volume, backups, and `services.lo
 | `GNM_PERSONA` | `persona` | Instructions for the avatar's tone, style, or personality. |
 | `GNM_HERMES` | `hermes` | `1` to enable Hermes or `0` to bypass it. Use `true` or `false` in JSON. |
 | `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | Defaults to `small` with automatic language detection. To specify a language, use `fr`, `en`, or `ru`. |
-| `GNM_WHISPER_DEVICE` | `whisper_device` | Defaults to `cpu` with int8 inference. `cuda` requires CUDA and cuDNN libraries compatible with CTranslate2. |
+| `GNM_WHISPER_DEVICE` | `whisper_device` | CPU int8 by default. `cuda` installs cuBLAS 12 and cuDNN 9; requires a compatible NVIDIA driver. |
 | `GNM_ACCEL` | `accel` | `auto`, `cuda`, or `cpu` for the native engines. If `nvcc` or a visible NVIDIA GPU is missing, `auto` builds for CPU. ROCm is not detected automatically. |
 | `GNM_PORT` / `GNM_PROXY` | `port`, `proxy` | Studio port and proxy mode. Proxy mode listens on all interfaces and sets a Secure cookie. Use it only behind a proxy that terminates TLS. |
 | `GNM_DEMO` | `demo` | Set to `0` to skip the demo avatar. |

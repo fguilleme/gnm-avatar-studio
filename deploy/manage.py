@@ -278,6 +278,68 @@ def environment(c):
     return env
 
 
+def whisper_env(c, env):
+    # Resolve before starting Python. Keep these libraries out of llama and Qwen.
+    if c["whisper_device"] != "cuda":
+        return env
+    paths = []
+    for root in sorted((APP / ".venv/lib").glob("python*/site-packages/nvidia")):
+        for package in ("cublas", "cudnn", "cuda_runtime", "cuda_nvrtc"):
+            path = root / package / "lib"
+            if path.is_dir():
+                paths.append(str(path))
+    if not paths:
+        return env
+    if env.get("LD_LIBRARY_PATH"):
+        paths.append(env["LD_LIBRARY_PATH"])
+    return dict(env, LD_LIBRARY_PATH=os.pathsep.join(paths))
+
+
+def probe_whisper(c):
+    sp.run(
+        [PY, "-c", "from backend.portable import check_whisper; check_whisper()"],
+        cwd=APP,
+        env=whisper_env(c, environment(c)),
+        check=True,
+    )
+
+
+def switch_whisper(c, device):
+    candidate = dict(c, whisper_device=device)
+    validate(candidate)
+    before = CFG.read_bytes()
+    probe_whisper(candidate)
+    if before != CFG.read_bytes():
+        sys.exit("Configuration changed during probe; retry.")
+    if device != c["whisper_device"]:
+        atomic_write(CFG.with_suffix(".json.bak"), before)
+        atomic_write(
+            CFG,
+            json.dumps(
+                dict(json.loads(before), whisper_device=device),
+                ensure_ascii=False,
+                indent=2,
+            ).encode(),
+        )
+
+
+def install_whisper_cuda():
+    sp.run(
+        [
+            HOME / "bin/uv",
+            "pip",
+            "install",
+            "--python",
+            PY,
+            "-r",
+            APP / "deploy/whisper-cuda.lock",
+        ],
+        cwd=HOME,
+        env=dict(os.environ, UV_CACHE_DIR=str(HOME / "cache/uv")),
+        check=True,
+    )
+
+
 def prepare(c):
     env = environment(c)
     if c["hermes"]:
@@ -297,12 +359,9 @@ def prepare(c):
             ),
             check=True,
         )
-    sp.run(
-        [PY, "-c", "from backend.portable import whisper;whisper()"],
-        cwd=APP,
-        env=env,
-        check=True,
-    )
+    if c["whisper_device"] == "cuda":
+        install_whisper_cuda()
+    probe_whisper(c)
     if c["demo"] and not any((APP / "avatars").glob("*/info.json")):
         sp.run([PY, "-m", "deploy.sample"], cwd=APP, env=env, check=True)
 
@@ -483,7 +542,7 @@ def supervise(c):
             c["port"],
             "/api/v1/conversation/models",
             token,
-            extra,
+            whisper_env(c, {**env, **extra}),
         )
         READY.write_text(str(os.getpid()))
         while True:
@@ -534,6 +593,17 @@ def main(cmd):
     c = config()
     if cmd == "init":
         return
+    if cmd in ("whisper cpu", "whisper cuda", "whisper check"):
+        if pid:
+            sys.exit("Stop Studio with ./gnm stop before checking or changing Whisper")
+        try:
+            if cmd == "whisper check":
+                return probe_whisper(c)
+            if cmd == "whisper cuda":
+                install_whisper_cuda()
+            return switch_whisper(c, cmd.split()[1])
+        except sp.CalledProcessError:
+            sys.exit("Whisper setup or inference failed; configuration unchanged.")
     if cmd == "prepare":
         return prepare(c)
     if cmd == "run":
@@ -554,7 +624,9 @@ def main(cmd):
                 break
             time.sleep(0.5)
     if cmd not in ("start", "status"):
-        sys.exit("Usage: gnm start|stop|status|token|configure [tts]")
+        sys.exit(
+            "Usage: gnm start|stop|status|token|configure [tts]|whisper check|cpu|cuda"
+        )
     if not alive() or not READY.is_file():
         sys.exit("Stopped or starting")
     port = c["port"]
@@ -567,6 +639,7 @@ def main(cmd):
         info["polystrata"],
         "| Whisper",
         c["whisper"],
+        c["whisper_device"],
         ("| Remote TTS " + c["tts_model"] if c["tts_url"] else "| Qwen TTS"),
     )
     if c["proxy"]:
@@ -582,10 +655,13 @@ def main(cmd):
 
 
 if __name__ == "__main__":
-    main(
-        "configure tts"
-        if sys.argv[1:] == ["configure", "tts"]
-        else sys.argv[1]
-        if len(sys.argv) == 2
-        else "help"
-    )
+    args = sys.argv[1:]
+    if args in (
+        ["configure", "tts"],
+        ["whisper", "check"],
+        ["whisper", "cpu"],
+        ["whisper", "cuda"],
+    ):
+        main(" ".join(args))
+    else:
+        main(args[0] if len(args) == 1 else "help")

@@ -26,6 +26,22 @@ def whisper():
     )
 
 
+def check_whisper():
+    """Force the lazy encoder/decoder without a microphone or a remote API."""
+    model = whisper()
+    segments, _ = model.transcribe(
+        np.zeros(16000, dtype=np.float32),
+        language="en",
+        vad_filter=False,
+        beam_size=1,
+        max_new_tokens=8,
+        temperature=0.0,
+        condition_on_previous_text=False,
+    )
+    list(segments)
+    print("Whisper inference OK:", os.environ["GNM_WHISPER_MODEL"], model.model.device)
+
+
 def decode(blob):
     result = subprocess.run(
         [
