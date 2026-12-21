@@ -104,6 +104,8 @@ export function Stage(props: {
     let lastHairBuild = -Infinity;
     let skin: T.MeshStandardMaterial | undefined;
     const closure = new T.Vector2();
+    // Shared by the oral materials, driven by the final pose (including speech).
+    const mouthOpening = { value: 0 };
     let original: T.Texture | undefined, pigment: T.CanvasTexture | undefined;
     let lastMakeup: Makeup | undefined,
       paintedAt = -Infinity;
@@ -185,15 +187,20 @@ export function Stage(props: {
               mat.roughness = enamel ? 0.48 : 0.74;
               if (legacy)
                 mat.color.multiplyScalar(oral === "Tongue" ? 0.42 : 0.58);
-              mat.customProgramCacheKey = () => oral;
+              mat.customProgramCacheKey = () => `oral-shadow:${oral}`;
               mat.onBeforeCompile = (s) => {
-                s.fragmentShader = s.fragmentShader.replace(
+                s.uniforms.gnmJaw = mouthOpening;
+                // Baked vertex colors already shade the rear of the mouth.
+                // Approximate the light blocked by lips and cheeks as well:
+                // less sky fill than key light, and no self-lit teeth.
+                s.fragmentShader = "uniform float gnmJaw;\n" + s.fragmentShader.replace(
                   "#include <opaque_fragment>",
                   `
-                  // Damp unoccluded environment specular inside the mouth.
-                  outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse
-                    + ${enamel ? ".22" : ".065"} * (reflectedLight.directSpecular + reflectedLight.indirectSpecular);
-                  ${enamel ? "outgoingLight += diffuseColor.rgb * .036;" : ""}
+                  float aperture = smoothstep(0.0, 0.85, gnmJaw);
+                  vec3 cavity = reflectedLight.directDiffuse
+                    + 0.46 * reflectedLight.indirectDiffuse
+                    + ${enamel ? "0.16" : "0.045"} * (reflectedLight.directSpecular + reflectedLight.indirectSpecular);
+                  outgoingLight = cavity * mix(${enamel ? "0.28, 0.57" : "0.12, 0.39"}, aperture);
                   #include <opaque_fragment>`,
                 );
               };
@@ -371,6 +378,7 @@ export function Stage(props: {
               v[i] = clamp(o[names[i]] || 0);
           }
           controls.update();
+          mouthOpening.value = clamp(o.jaw_drop || 0);
           closure.set(clamp(o.eyes_closed_l || 0), clamp(o.eyes_closed_r || 0));
           renderer.render(scene, camera);
           rx?.debugFrame?.(o);
