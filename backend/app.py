@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from .control import control
+from .avatar_look import AvatarLook, load_look, save_look
 from .speech_api import router as speech_routes
 from .editor import register
 from .fit import ROOT, normalize
@@ -155,7 +156,10 @@ def finished(d):
 def entries(folder):
     for d in sorted(folder.glob("*")):
         if re.fullmatch("[a-f0-9]{32}", d.name) and finished(d):
-            yield json.loads((appearance(d) / "info.json").read_text())
+            info = json.loads((appearance(d) / "info.json").read_text())
+            if look := load_look(d):
+                info["look"] = look.model_dump()
+            yield info
 
 
 @app.get("/api/v1/avatars")
@@ -168,6 +172,15 @@ def directory(key):
     if not re.fullmatch("[a-f0-9]{32}", key):
         raise HTTPException(404)
     return store / key
+
+
+@app.put("/api/v1/avatars/{key}/look")
+def update_look(key: str, look: AvatarLook):
+    with library_lock:
+        d = directory(key)
+        if not finished(d):
+            raise HTTPException(404, "Avatar not found")
+        return save_look(d, look)
 
 
 def trash_folder():

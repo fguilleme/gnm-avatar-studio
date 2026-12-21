@@ -9,7 +9,7 @@ import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-600.css";
 import "./studio.css";
 import { readLighting } from "./light";
-import { readMakeup } from "./makeup";
+import { chooseLook, type SharedLook } from "./appearance";
 import { speech } from "./speech";
 const Studio = lazy(() => import("./Studio"));
 // Legacy workers cache /player regardless of its query string. A top-level
@@ -35,6 +35,7 @@ export type Avatar = {
   fit_seconds: number;
   hair_fit?: { style: string; color: string; settings?: Partial<View["hair"]> };
   makeup?: View["makeup"];
+  look?: SharedLook;
   morphology?: Record<string, number>;
   fit_metrics?: { mode: string; views: number };
   diagnostics?: number;
@@ -67,18 +68,7 @@ function App() {
     if(i!==id&&talking)rx.configure(i);
     select(i);
     const avatar = source.find((item) => item.id === i);
-    let hair = defaults.hair;
-    try {
-      hair = {
-        ...hair,
-        ...avatar?.hair_fit?.settings,
-        ...JSON.parse(localStorage.getItem("groom:" + i) || "{}"),
-      };
-    } catch {}
-    const makeup = readMakeup(
-      localStorage.getItem("makeup:" + i) ?? JSON.stringify(avatar?.makeup ?? null),
-    );
-    const light = readLighting(localStorage.getItem("lighting:" + i));
+    const { hair, makeup, light } = chooseLook(i, avatar);
     setView((v) => ({ ...v, hair, makeup, light, preview: undefined }));
     if (i) localStorage.setItem("current", i);
     else localStorage.removeItem("current");
@@ -273,6 +263,8 @@ function App() {
               online,
               removed,
               refresh,
+              onSaved: (key: string, look: SharedLook) => setList(items =>
+                items.map(a => a.id === key ? { ...a, look } : a)),
             }}
           />
         </Suspense>

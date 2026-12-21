@@ -67,6 +67,9 @@ export default function Library({
         setTrash((items) => items.filter((a) => a.id !== key));
         for (const prefix of [
           "groom",
+          "lookRevision",
+          "lookDirty",
+          "lookDraft",
           "makeup",
           "lighting",
           "decor",

@@ -1,5 +1,6 @@
 import {
   useState,
+  useRef,
   useEffect,
   type ReactNode,
   type Dispatch,
@@ -123,6 +124,73 @@ function Slider({
   );
 }
 import { Lab } from "./Lab";
+import { acceptLook, cacheLook, type SharedLook } from "./appearance";
+function LookControls({ avatar, view, setView, onSaved }: {
+  avatar: Avatar;
+  view: View;
+  setView: Dispatch<SetStateAction<View>>;
+  onSaved: (id: string, look: SharedLook) => void;
+}) {
+  const { id, look } = avatar;
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const { hair, makeup, light } = view;
+  const latest = useRef(view);
+  latest.current = view;
+  useEffect(() => setNotice(""), [hair, makeup, light]);
+  async function save() {
+    setSaving(true);
+    try {
+      const saved: SharedLook = await api(`avatars/${id}/look`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision: look?.revision ?? 0, hair, makeup, light }),
+      });
+      onSaved(id, saved);
+      // Do not discard newer edits made while the request was in flight.
+      const now = latest.current;
+      if (now.hair === hair && now.makeup === makeup && now.light === light) {
+        acceptLook(id, saved);
+        setNotice("Saved to avatar. Reload on other devices.");
+      } else {
+        localStorage.setItem("lookRevision:" + id, String(saved.revision));
+        setNotice("Saved. Newer edits are still local.");
+      }
+    } catch (e) {
+      setNotice(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  const draft = localStorage.getItem("lookDraft:" + id);
+  function restore() {
+    if (!draft) return;
+    const { hair, makeup, light } = JSON.parse(draft);
+    cacheLook(id, { hair, makeup, light });
+    localStorage.setItem("lookDirty:" + id, "1");
+    localStorage.removeItem("lookDraft:" + id);
+    setView(prev => ({ ...prev, hair, makeup, light }));
+  }
+  return (
+    <section>
+      <button className="wide" disabled={saving} onClick={save}>
+        {saving ? "Saving…" : "Save appearance to avatar"}
+      </button>
+      <p>Share hair, makeup and lighting with everyone using this avatar. Edits stay on this device until saved.</p>
+      {notice && <p role="status">{notice}</p>}
+      {look && localStorage.getItem("lookDirty:" + id) && (
+        <button disabled={saving} onClick={() => {
+          localStorage.setItem("lookDraft:" + id, JSON.stringify({ hair, makeup, light }));
+          const shared = { ...look, hair: { ...groom, ...look.hair } };
+          acceptLook(id, shared);
+          setView(prev => ({ ...prev, hair: shared.hair, makeup: shared.makeup, light: shared.light }));
+        }}>Use saved appearance</button>
+      )}
+      {draft && <button disabled={saving} onClick={restore}>Restore local draft</button>}
+    </section>
+  );
+}
+
 export default function Studio({
   stage,
   id,
@@ -135,6 +203,7 @@ export default function Studio({
   names,
   online,
   removed,
+  onSaved,
   refresh,
 }: {
   stage: ReactNode;
@@ -148,6 +217,7 @@ export default function Studio({
   names: string[];
   online: boolean;
   removed: (key: string) => void;
+  onSaved: (id: string, look: SharedLook) => void;
   refresh: (i?: string) => Promise<void>;
 }) {
   const [mode, setMode] = useState("refined"),
@@ -254,19 +324,22 @@ export default function Studio({
   function hair(options: Partial<Groom>) {
     const hair = { ...v.hair, ...options };
     setView({ ...v, hair });
+    localStorage.setItem("lookDirty:" + id, "1");
     localStorage.setItem("groom:" + id, JSON.stringify(hair));
   }
   function setLighting(patch?: Partial<View["light"]>) {
     const light = patch ? { ...v.light, ...patch } : lighting;
     setView((prev) => ({ ...prev, light }));
     if (!id) return;
+    localStorage.setItem("lookDirty:" + id, "1");
     if (!patch) localStorage.removeItem("lighting:" + id);
     else localStorage.setItem("lighting:" + id, JSON.stringify(light));
   }
   function makeup(m: Makeup) {
     setView((prev) => ({ ...prev, makeup: m }));
     // An explicit reset must take precedence over a bundled preset.
-    if (worn(m) || current?.makeup)
+    localStorage.setItem("lookDirty:" + id, "1");
+    if (worn(m) || current?.makeup || current?.look)
       localStorage.setItem("makeup:" + id, JSON.stringify(m));
     else localStorage.removeItem("makeup:" + id);
   }
@@ -387,9 +460,7 @@ export default function Studio({
               on={(reflection) => setLighting({ reflection })}
             />
             <button onClick={() => setLighting()}>Reset lighting</button>
-            <p>
-              Saved per avatar and applied to the Player in this browser.
-            </p>
+
           </details>
         </section>
         {current && (
@@ -445,7 +516,7 @@ export default function Studio({
                 <RotateCcw />
                 No makeup
               </button>
-              <p>Saved for this avatar in this browser.</p>
+
             </details>
           </section>
         )}
@@ -481,9 +552,7 @@ export default function Studio({
               >
                 Estimate from photo
               </button>
-              <p>
-                Hairstyles are saved per avatar in this browser only.
-              </p>
+
               <select
                 aria-label="Hairstyle"
                 value={v.hair.style}
@@ -518,6 +587,9 @@ export default function Studio({
               <button onClick={() => hair(groom)}>Reset fit</button>
             </details>
           </section>
+        )}
+        {current && (
+          <LookControls key={id} avatar={current} view={v} setView={setView} onSaved={onSaved} />
         )}
         <Library
           {...{ list, id, choose, refresh }}
