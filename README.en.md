@@ -2,7 +2,7 @@
 
 [Français](README.md) · **English**
 
-**Player — [adaptive listening and Hazel demo](docs/reactions.md#english)**: `/player?talk=1&demo=1` for the microphone-free simulation; `/player?talk=1` for conversation. Local Horizon by default (prepare both models once), optional MiniLM.
+**Player — [adaptive listening and Hazel demo](docs/reactions.md#english)**: `/player?talk=1&demo=1` for the microphone-free simulation; `/player?talk=1` for conversation. Local Horizon by default (prepared automatically by the installer), optional MiniLM.
 
 Create a 3D avatar from a portrait, style its hair and makeup, and export it as a GLB file. In the Player, you can talk to your avatar hands-free and watch its lips move in sync with its voice. GNM Avatar Studio is an independent project and is not affiliated with Google.
 
@@ -47,7 +47,7 @@ The wizard shows a summary before saving and hides API keys as you type. Choose 
 - **LLM**: default Qwen3 4B, a public Hugging Face repository (`owner/repo`), an existing GGUF file (absolute server path), OpenRouter or a compatible Chat Completions API. For Hugging Face, pick a chat GGUF from the list of filenames and sizes. The download is revision-pinned and SHA-256 verified. Choose a single file supported by the installed llama.cpp version that fits in memory. Split files, gated repositories and Safetensors are not supported. Existing files are used in place.
 - **Conversation**: `direct` for text streaming without an agent, or `hermes` for large-context models (65,536 tokens locally vs 8,192 in direct mode).
 - **Whisper**: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, a public CTranslate2 repository or a local CTranslate2 directory. Select `cpu` or `cuda` independently of the local engine build.
-- **Voice**: local Qwen, OpenAI, ElevenLabs, Mistral Voxtral, Fish Audio or a compatible speech API. Remote speech skips the local TTS engine build and model download. The provider receives reply text and may bill each request. Studio aligns lips locally using the returned audio (45 s maximum per passage).
+- **Voice**: local Qwen, a remote provider only (skips the local TTS build and weights), or both. Only the selected speech engine receives reply text. Remote synthesis may incur charges. Studio aligns lips locally using the returned audio (45 s maximum per passage).
 
 ### Change speech only
 
@@ -57,7 +57,7 @@ In the updated installation directory, without changing your LLM, Whisper or ava
 ./gnm stop && ./gnm configure tts && ./gnm start
 ```
 
-If switching back to Qwen without a local installation, replace `./gnm start` with `bash app/deploy/setup.sh`. If you cancel, run `./gnm start` to resume with your old settings.
+If you select **1** or **7** and Qwen TTS is not installed yet, replace `./gnm start` with `bash app/deploy/setup.sh`. If you cancel, run `./gnm start` to resume with your old settings.
 
 | Choice | Service | Suggested model | Voice |
 |---|---|---|---|
@@ -67,6 +67,9 @@ If switching back to Qwen without a local installation, replace `./gnm start` wi
 | 4 | Mistral Voxtral | `voxtral-mini-tts-3-0` | `fr_marie_neutral`, another preset or workspace ID |
 | 5 | Fish Audio | `s3-pro` (editable, e.g. `s2-pro`) | Names, `Name=ID` or `reference_id` |
 | 6 | Compatible API | Provider model ID | Server-supported voice ID |
+| 7 | Local Qwen + one remote provider | Qwen + choice 2–6 | Select per avatar in Player |
+
+For Qwen and Fish Audio, select **7 then 5** in `--custom` or `./gnm configure tts`. Selecting **5** directly enables Fish only. In dual mode, Qwen is the default in Player and Lip Sync Lab. In Player, use **Settings → TTS engine → Voice** to choose an engine and voice for each avatar.
 
 For **3, 4 and 5**, enter the provider key without a prefix. At the voice prompt, type `?` to fetch the first page of voices with that key, then `fr` (default), `en` or `*` (all languages). You can also enter an authorized ID directly. Choose `default` (model settings), `calm` or `expressive`: Studio adjusts ElevenLabs stability, Mistral expressiveness or Fish temperature. Results depend on the voice. Stored keys are never carried over to a different URL.
 
@@ -78,7 +81,7 @@ For unattended installs the native base URLs are `https://api.elevenlabs.io/v1`,
 GNM_TTS_VOICE=Selene,Clémence,Manon,Léa,Laura
 ```
 
-The Player and Lip Sync Lab show the names in order after restart. The first is the default; the browser remembers your choice per avatar. On first use, Studio looks for an exact title in Fish Official, then your workspace, then the public catalogue. It caches the ID until restart. For ambiguous names or a custom display name, use `My voice=b347db033a6549378b48d00acb0d06cd` (Selene). A bare ID still works. Use only voices you have permission to use.
+After restart, Player lists these names in order under Fish. The first is the default Fish voice. The browser remembers your choice per avatar. Lip Sync Lab lists these voices only in Fish-only mode. On first use, Studio looks for an exact title in Fish Official, then your workspace, then the public catalogue. It caches the ID until restart. For ambiguous names or a custom display name, use `My voice=b347db033a6549378b48d00acb0d06cd` (Selene). A bare ID still works. Use only voices you have permission to use.
 
 **Speech prefetch.** During conversation, Studio runs up to two concurrent remote TTS requests per server process as passages become available. Each passage is received in full, then aligned and played in text order. Studio does not automatically retry remote requests. Interrupting a turn cancels requests on the Studio side, but your provider may still charge for passages already submitted. If your plan only allows one request at a time (HTTP 429), set `"tts_parallel": 1` in `config.json` and restart Studio. Local Qwen stays sequential.
 
@@ -114,6 +117,10 @@ The installer installs system packages with `apt`, downloads the source code and
 1. Choose an Ubuntu **CUDA devel** image with `nvcc` and working NVIDIA drivers to accelerate llama.cpp and Qwen TTS. Use a private, persistent volume.
 2. Add **17821 to the Pod's HTTP ports**, not its public TCP ports. The proxy must support WebSockets and preserve the `Host` header. See [RunPod's port configuration guide](https://docs.runpod.io/pods/configuration/expose-ports).
 3. Run the install command. The installer detects `RUNPOD_POD_ID`, installs Studio in `/workspace/gnm-avatar-studio`, and prints the address: `https://<POD_ID>-17821.proxy.runpod.net/`.
+
+**Horizon.** Setup runs `./gnm prepare` to reuse cached files, download missing files for both pinned models, verify seven SHA-256 checksums and warm both models on CPU. `./gnm start` never downloads Horizon models. Check the active engine under **Settings → Diagnostics**.
+
+**Memory on RunPod.** Keep the installation directory on a private persistent volume, including `app/avatars/.conversations/player.sqlite3`. The browser stores each avatar’s conversation handle, voice and persona per origin. If your Pod hostname changes, the database alone will not restore the thread. Use a stable HTTPS address from the first connection.
 
 ### Other Linux servers
 
@@ -169,7 +176,7 @@ The browser stores preferences and a random conversation ID per avatar, not the 
 
 The server separates providers. It keeps up to six exchanges for PolyStrata and portable mode, or the Ani session reference, in `avatars/.conversations/player.sqlite3` (set `GNM_CONVERSATION_DIR` to use a private persistent directory). Threads expire after 90 days of inactivity and are cleaned up on the next write. Web search turns are excluded. Ani/Hermes manages its own history separately. Do not use the same thread simultaneously in multiple tabs.
 
-To offer two engines on a server already running Qwen, configure a remote provider on the server (`GNM_TTS_URL`, `GNM_TTS_MODEL`, `GNM_TTS_VOICE`, key and style as required) **and** set `GNM_TTS_DEFAULT=qwen` in the Studio process environment. Check `GNM_QWEN_URL` and `GNM_QWEN_HOME`, then restart Studio. This does not start Qwen: the standard installer starts only one engine. The `tts_engines` list from `GET /api/v1/speech` reports configuration, not a billing or availability check.
+Portable setup option **7** installs and starts Qwen alongside the configured remote provider. For unattended first-time setup, set `GNM_TTS_DEFAULT=qwen` together with `GNM_TTS_URL`, `GNM_TTS_MODEL`, `GNM_TTS_VOICE` and the required key on the server. Existing installations retain their current mode until reconfigured. `GET /api/v1/speech` lists configured engines in `tts_engines` without testing remote synthesis.
 
 ## Customize your installation
 
@@ -185,6 +192,8 @@ API keys are stored in plain text. Protect the volume, backups, and `services.lo
 | `GNM_GGUF` | `gguf` | Absolute local GGUF path with `GNM_LLM_URL=local`. |
 | `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | Remote speech base URL, model, voice and optional key. Leave all unset for local Qwen. |
 | `GNM_TTS_STYLE` | `tts_style` | `default`, `calm`, `expressive` (ElevenLabs, Mistral Voxtral, Fish Audio). |
+| `GNM_TTS_DEFAULT` | `tts_default` | `auto`: Qwen only without a URL, remote only with a URL. `qwen` with a URL: both, Qwen by default. |
+| `GNM_REACTIONS` | `reactions` | `horizon` (automatic preparation), `off` (disabled) or `minilm` (separate setup). |
 | `GNM_TTS_PARALLEL` | `tts_parallel` | Concurrent remote speech requests: `2` (default) or `1`. |
 | `GNM_PERSONA` | `persona` | Instructions for the avatar's tone, style, or personality. |
 | `GNM_HERMES` | `hermes` | `1` to enable Hermes or `0` to bypass it. Use `true` or `false` in JSON. |
@@ -215,13 +224,13 @@ bash app/deploy/setup.sh
 
 To start an existing installation after a Pod restart, run `./gnm start`. The installer does not create a system startup service.
 
-Running the original install command again resumes an interrupted setup without replacing your portraits, settings, or access token. It does not update an existing checkout. To update Studio, back up your volume first, then run:
+Running the original install command again resumes an interrupted setup without replacing your portraits, settings, or access token. It does not update an existing checkout. To update a `main` checkout, back up your volume first, then run from the installation directory (`/workspace/gnm-avatar-studio` on RunPod):
 
 ```sh
-./gnm stop
-git -C app pull --ff-only
-bash app/deploy/setup.sh
+./gnm stop && git -C app pull --ff-only origin main && bash app/deploy/setup.sh
 ```
+
+To enable both speech engines during the update, insert `./gnm configure tts &&` before `bash app/deploy/setup.sh`. Setup restarts Studio.
 
 If startup fails, check `services.log`. If the CUDA build fails, set `accel` to `cpu` in `config.json` and rerun `bash app/deploy/setup.sh`.
 

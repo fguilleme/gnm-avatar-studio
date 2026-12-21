@@ -25,7 +25,7 @@ if [[ $(setting hermes) == True ]]; then
   (cd hermes && uv sync --frozen --python 3.14 --no-dev)
 fi
 llm=$(setting url)
-tts=$(setting tts_url)
+build_qwen=$(./gnm needs-qwen)
 accel=$(setting accel)
 source app/deploy/engines.sh
 bash app/scripts/setup.sh

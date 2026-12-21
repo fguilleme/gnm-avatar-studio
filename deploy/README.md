@@ -23,7 +23,7 @@ L’assistant affiche un récapitulatif avant confirmation. Les clés sont saisi
 - **LLM** : Qwen3 4B par défaut, dépôt Hugging Face public (`auteur/dépôt`), fichier GGUF existant (chemin absolu sur le serveur), OpenRouter ou API compatible Chat Completions. Pour Hugging Face, sélectionnez un GGUF de conversation dans la liste des fichiers et tailles. Le téléchargement est fixé à une révision et vérifié par SHA-256. Choisissez un fichier unique compatible avec la version de llama.cpp installée et la mémoire disponible. Pas de modèle fractionné, privé ou au format Safetensors. Le fichier existant est utilisé sur place.
 - **Conversation** : `direct` pour le flux texte sans agent ou `hermes` pour les modèles adaptés à un grand contexte (65 536 jetons en local, contre 8 192 en direct).
 - **Whisper** : `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, dépôt public CTranslate2 ou dossier CTranslate2 local. Le choix `cpu`/`cuda` est indépendant de la compilation des moteurs locaux.
-- **Voix** : Qwen local, OpenAI, ElevenLabs, Mistral Voxtral, Fish Audio ou API compatible. Les services distants ne nécessitent ni compilation ni poids TTS locaux. Le texte des réponses est envoyé au fournisseur et peut être facturé. Studio synchronise les lèvres localement sur le son reçu (45 s maximum par passage).
+- **Voix** : Qwen local, un fournisseur distant seul (sans installation de Qwen TTS) ou les deux. Seul le moteur vocal sélectionné reçoit le texte à lire. Une synthèse distante peut être facturée. Studio synchronise les lèvres localement sur le son reçu (45 s maximum par passage).
 
 ### Changer uniquement la voix
 
@@ -33,7 +33,7 @@ Depuis le dossier d’installation à jour, sans modifier le LLM, Whisper ni les
 ./gnm stop && ./gnm configure tts && ./gnm start
 ```
 
-Si vous revenez à Qwen sans l’avoir installé, remplacez `./gnm start` par `bash app/deploy/setup.sh`. En cas d’annulation, `./gnm start` relance l’ancienne configuration.
+Si vous choisissez **1** ou **7** et que Qwen TTS n’est pas encore installé, remplacez `./gnm start` par `bash app/deploy/setup.sh`. En cas d’annulation, `./gnm start` relance l’ancienne configuration.
 
 | Choix | Service | Modèle proposé | Voix |
 |---|---|---|---|
@@ -43,6 +43,9 @@ Si vous revenez à Qwen sans l’avoir installé, remplacez `./gnm start` par `b
 | 4 | Mistral Voxtral | `voxtral-mini-tts-3-0` | `fr_marie_neutral`, autre voix prédéfinie ou ID personnel |
 | 5 | Fish Audio | `s3-pro` (modifiable, par exemple `s2-pro`) | Noms, `Nom=ID` ou `reference_id` |
 | 6 | API compatible | ID du fournisseur | ID accepté par le serveur |
+| 7 | Qwen local + un fournisseur distant | Qwen + choix 2 à 6 | Réglage par avatar dans le Player |
+
+Pour proposer Qwen et Fish Audio, choisissez **7 puis 5** dans `--custom` ou `./gnm configure tts`. Le choix **5** active uniquement Fish. En mode double, Qwen est le moteur par défaut du Player et du Lip Sync Lab. Dans le Player, choisissez le moteur et la voix de chaque avatar dans **Settings → TTS engine → Voice**.
 
 Pour **3, 4 et 5**, entrez la clé du fournisseur sans préfixe. Au choix de la voix, tapez `?` pour demander la première page du catalogue avec cette clé, puis `fr` (défaut) ou `*` (toutes langues). Vous pouvez aussi saisir directement un ID autorisé. Choisissez `default` (réglages du modèle), `calm` ou `expressive` : Studio règle respectivement la stabilité chez ElevenLabs, l’expressivité chez Mistral et la température chez Fish. Le résultat varie selon la voix. La clé précédente n’est jamais reprise en cas de changement d’URL.
 
@@ -54,7 +57,7 @@ En mode non interactif, les URL de base natives sont `https://api.elevenlabs.io/
 GNM_TTS_VOICE=Selene,Clémence,Manon,Léa,Laura
 ```
 
-Après redémarrage, le Player et le Lip Sync Lab affichent ces noms dans l’ordre. La première voix est celle par défaut. Le navigateur mémorise le choix par avatar. À la première utilisation, Studio cherche le titre exact dans Fish Official, puis dans votre espace, puis dans le catalogue public. Il conserve l’ID jusqu’au redémarrage. Pour lever une ambiguïté ou choisir un libellé personnalisé, utilisez `Ma voix=b347db033a6549378b48d00acb0d06cd` (Selene). Un ID seul reste valide. Utilisez uniquement des voix que vous avez le droit d’utiliser.
+Après redémarrage, le Player affiche ces noms dans l’ordre pour Fish. La première voix est la voix Fish par défaut. Le Lip Sync Lab affiche ces voix uniquement en mode Fish seul. Le navigateur mémorise le choix par avatar. À la première utilisation, Studio cherche le titre exact dans Fish Official, puis dans votre espace, puis dans le catalogue public. Il conserve l’ID jusqu’au redémarrage. Pour lever une ambiguïté ou choisir un libellé personnalisé, utilisez `Ma voix=b347db033a6549378b48d00acb0d06cd` (Selene). Un ID seul reste valide. Utilisez uniquement des voix que vous avez le droit d’utiliser.
 
 **Préchargement vocal.** En conversation, Studio lance jusqu’à deux requêtes TTS distantes simultanées par processus, dès que les passages sont disponibles. Chaque passage est reçu en entier, puis synchronisé et lu dans l’ordre du texte. Il n’y a pas de nouvelle tentative automatique pour une requête distante. Interrompre la conversation annule les requêtes côté Studio, mais le fournisseur peut facturer les passages déjà envoyés. Si votre abonnement impose une seule requête à la fois (erreur 429), ajoutez `"tts_parallel": 1` dans `config.json` puis redémarrez Studio. Qwen local reste séquentiel.
 
@@ -85,6 +88,10 @@ Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, a
 
 Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Pour tester la conversation directe en flux continu, remplacez `| sh` par `| GNM_ACCEL=cuda GNM_HERMES=0 sh`. Cette option demande une compilation CUDA pour llama.cpp et Qwen TTS et contourne Hermes. Whisper reste sur CPU par défaut.
 
+**Horizon.** L’installation lance `./gnm prepare` : elle réutilise le cache, télécharge les fichiers manquants des deux modèles épinglés, vérifie les sept empreintes SHA-256 et préchauffe les modèles sur CPU. `./gnm start` ne télécharge aucun modèle Horizon. Vérifiez le moteur actif dans **Settings → Diagnostics**.
+
+**Mémoire sur RunPod.** Gardez le dossier d’installation sur un volume privé persistant, y compris `app/avatars/.conversations/player.sqlite3`. Le navigateur conserve l’identifiant du fil, la voix et le persona par avatar pour une origine précise. Si le nom d’hôte du Pod change, la base seule ne suffit pas à reprendre le fil. Utilisez une adresse HTTPS stable dès la première connexion.
+
 ## Hazel · Avatar de démonstration
 
 Sur une bibliothèque vide, Hazel est prête à parler dès la première ouverture. Sa coupe courte rousse et son maquillage restent modifiables dans **Hair Studio** et **Makeup**. Les avatars existants ne sont pas remplacés. Pour l’ajouter après une mise à jour, depuis le dossier d’installation : `python3 app/deploy/sample.py --add`. Si Hazel est dans la corbeille, restaurez-la depuis Studio.
@@ -111,7 +118,7 @@ Fournissez un serveur **déjà démarré**, son URL de base (sans `/chat/complet
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | GNM_LLM_URL=http://127.0.0.1:8081/v1 GNM_LLM_MODEL=mon-modele sh
 ```
 
-Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au moins 64 000 tokens. Pour un modèle plus petit ou pour recevoir directement le flux SSE du fournisseur, définissez `GNM_HERMES=0`. Les tours avec des sources Web passent directement au modèle configuré, sans outils. Le mode Hermes exécute un agent isolé sans outils, passerelle ni mémoire partagée ; seul l’historique court du WebSocket est transmis.
+Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au moins 64 000 tokens. Pour un modèle plus petit ou pour recevoir directement le flux SSE du fournisseur, définissez `GNM_HERMES=0`. Les tours avec des sources Web passent directement au modèle configuré, sans outils. Le mode Hermes exécute un agent isolé sans outils, passerelle ni mémoire partagée ; seul l’historique court du fil actif est transmis.
 
 ## Personnalisation et exploitation
 
@@ -125,6 +132,8 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 | `GNM_GGUF` | `gguf` | Chemin absolu du GGUF avec `GNM_LLM_URL=local`. |
 | `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | URL de base du TTS distant, modèle, voix et clé facultative. Ne rien définir pour Qwen local. |
 | `GNM_TTS_STYLE` | `tts_style` | `default`, `calm`, `expressive` (ElevenLabs, Mistral Voxtral, Fish Audio). |
+| `GNM_TTS_DEFAULT` | `tts_default` | `auto` : Qwen seul sans URL, fournisseur distant seul avec URL. `qwen` avec URL : les deux, Qwen par défaut. |
+| `GNM_REACTIONS` | `reactions` | `horizon` (préparation automatique), `off` (désactivé) ou `minilm` (préparation séparée). |
 | `GNM_TTS_PARALLEL` | `tts_parallel` | Requêtes vocales distantes simultanées : `2` (défaut) ou `1`. |
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
@@ -142,10 +151,16 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 ./gnm stop
 # modifier config.json si nécessaire
 bash app/deploy/setup.sh  # réinstalle les dépendances manquantes et redémarre
-./gnm start              # démarrage simple, par exemple après redémarrage du Pod
+# Pour un simple redémarrage du Pod, utilisez uniquement ./gnm start
 ```
 
-Une relance de l’installeur reprend une installation interrompue sans remplacer les portraits, la configuration ou le jeton. Elle ne met pas à jour le code déjà cloné. Pour mettre à jour : sauvegardez le volume, arrêtez les services, exécutez `git -C app pull --ff-only` puis `bash app/deploy/setup.sh`. Aucun service de démarrage système n’est créé. En cas d’échec, consultez `services.log`. Si la compilation CUDA échoue, passez `accel` à `cpu` et relancez la préparation.
+Relancer l’installeur reprend une installation interrompue sans remplacer les portraits, la configuration ou le jeton, mais ne met pas à jour le code déjà cloné. Pour mettre à jour une installation sur `main`, sauvegardez le volume, puis lancez depuis le dossier d’installation (`/workspace/gnm-avatar-studio` sur RunPod) :
+
+```sh
+./gnm stop && git -C app pull --ff-only origin main && bash app/deploy/setup.sh
+```
+
+Pour activer les deux moteurs lors de cette mise à jour, insérez `./gnm configure tts &&` avant `bash app/deploy/setup.sh`. Le script redémarre Studio. Aucun service de démarrage système n’est créé. En cas d’échec, consultez `services.log`. Si la compilation CUDA échoue, passez `accel` à `cpu` et relancez la préparation.
 
 ## Confidentialité et licences
 

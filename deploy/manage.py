@@ -56,6 +56,7 @@ def defaults():
         gguf=env.get("GNM_GGUF", ""),
         hf_url="",
         hf_sha256="",
+        tts_default=env.get("GNM_TTS_DEFAULT", "auto"),
         tts_url=env.get("GNM_TTS_URL", "").rstrip("/"),
         tts_model=env.get("GNM_TTS_MODEL", ""),
         tts_voice=env.get("GNM_TTS_VOICE", ""),
@@ -122,6 +123,7 @@ def init():
 
 def load_settings(data):
     c = json.loads(data)
+    c.setdefault("tts_default", "auto")
     c.setdefault("tts_style", "default")
     c.setdefault("tts_parallel", 2)
     c.setdefault("reactions", "horizon")
@@ -186,6 +188,8 @@ def validate_url(url, suffix):
 
 
 def validate(c):
+    if c.get("tts_default", "auto") not in ("auto", "qwen"):
+        sys.exit("tts_default must be auto or qwen")
     if c.get("reactions", "horizon") not in ("off", "local", "horizon", "minilm"):
         sys.exit("reactions must be off, horizon or minilm")
     if type(c.get("tts_parallel", 2)) is not int or c.get("tts_parallel", 2) not in (
@@ -252,11 +256,27 @@ def validate(c):
         sys.exit("Invalid port settings")
 
 
+def needs_qwen(c):
+    # Existing remote installations stay remote-only until explicitly changed.
+    return not c["tts_url"] or c.get("tts_default") == "qwen"
+
+
 def tts_environment(c):
-    return {"GNM_TTS_PARALLEL": str(c["tts_parallel"])} | {
-        "GNM_" + k.upper(): c[k]
-        for k in ("tts_url", "tts_model", "tts_key", "tts_voice", "tts_style")
-    }
+    env = {"GNM_TTS_PARALLEL": str(c["tts_parallel"])}
+    if needs_qwen(c):
+        env.update(
+            GNM_QWEN_HOME=str(HOME / "qwen"),
+            GNM_QWEN_URL=f"http://{LOOP}:{c['tts_port']}",
+            GNM_TTS_DEFAULT="qwen",
+        )
+    if c["tts_url"]:
+        env.update(
+            {
+                "GNM_" + k.upper(): c[k]
+                for k in ("tts_url", "tts_model", "tts_key", "tts_voice", "tts_style")
+            }
+        )
+    return env
 
 
 def environment(c):
@@ -282,6 +302,8 @@ def environment(c):
         OPENBLAS_NUM_THREADS="2",
         HF_HOME=str(HOME / "cache/hf"),
         HF_HUB_DISABLE_XET="1",
+        HF_HUB_DISABLE_TELEMETRY="1",
+        TOKENIZERS_PARALLELISM="false",
         GNM_WHISPER_MODEL=c["whisper"],
         GNM_WHISPER_DEVICE=c["whisper_device"],
         GNM_WHISPER_LANGUAGE=c["language"],
@@ -362,6 +384,25 @@ def install_whisper_cuda():
     )
 
 
+def prepare_reactions(c):
+    settings = reaction_environment(c)
+    if settings["GNM_REACTIONS"] != "horizon":
+        return
+    env = {**environment(c), **settings}
+    args = [PY, "scripts/prepare_horizon.py"]
+    if os.getenv("HF_HUB_OFFLINE", "").lower() in ("1", "on", "yes", "true"):
+        env["HF_HUB_OFFLINE"] = "1"
+    else:
+        args.append("--download")
+    print("Preparing Horizon on CPU (verified local files first)...", flush=True)
+    try:
+        sp.run(args, cwd=APP, env=env, check=True)
+    except sp.CalledProcessError:
+        sys.exit(
+            "Horizon preparation failed. Check disk, network and model paths, then run ./gnm prepare and ./gnm start. To skip Horizon set reactions to off in config.json."
+        )
+
+
 def prepare(c):
     env = environment(c)
     if c["hermes"]:
@@ -384,6 +425,7 @@ def prepare(c):
     if c["whisper_device"] == "cuda":
         install_whisper_cuda()
     probe_whisper(c)
+    prepare_reactions(c)
     if c["demo"] and not any((APP / "avatars").glob("*/info.json")):
         sp.run([PY, "-m", "deploy.sample"], cwd=APP, env=env, check=True)
 
@@ -506,7 +548,7 @@ def supervise(c):
                     check=True,
                     timeout=60,
                 )
-        if not c["tts_url"]:
+        if needs_qwen(c):
             port = c["tts_port"]
             spawn(
                 [
@@ -537,12 +579,7 @@ def supervise(c):
             HF_HUB_OFFLINE="1",
         )
         extra.update(reaction_environment(c))
-        if c["tts_url"]:
-            extra.update(tts_environment(c))
-        else:
-            extra.update(
-                GNM_QWEN_HOME=str(HOME / "qwen"), GNM_QWEN_URL=f"http://{LOOP}:{port}"
-            )
+        extra.update(tts_environment(c))
         if c["hermes"]:
             extra["GNM_HERMES_PYTHON"] = str(HOME / "hermes/.venv/bin/python")
         spawn(
@@ -616,6 +653,8 @@ def main(cmd):
     c = config()
     if cmd == "init":
         return
+    if cmd == "needs-qwen":
+        return print("yes" if needs_qwen(c) else "no")
     if cmd in ("whisper cpu", "whisper cuda", "whisper check"):
         if pid:
             sys.exit("Stop Studio with ./gnm stop before checking or changing Whisper")
@@ -648,7 +687,7 @@ def main(cmd):
             time.sleep(0.5)
     if cmd not in ("start", "status"):
         sys.exit(
-            "Usage: gnm start|stop|status|token|configure [tts]|whisper check|cpu|cuda"
+            "Usage: gnm start|stop|status|token|prepare|configure [tts]|whisper check|cpu|cuda"
         )
     if not alive() or not READY.is_file():
         sys.exit("Stopped or starting")
@@ -663,7 +702,13 @@ def main(cmd):
         "| Whisper",
         c["whisper"],
         c["whisper_device"],
-        ("| Remote TTS " + c["tts_model"] if c["tts_url"] else "| Qwen TTS"),
+        "| TTS:",
+        " + ".join(
+            (["Qwen"] if needs_qwen(c) else [])
+            + ([c["tts_model"]] if c["tts_url"] else [])
+        ),
+        "| Reactions:",
+        reaction_environment(c)["GNM_REACTIONS"],
     )
     if c["proxy"]:
         pod = os.getenv("RUNPOD_POD_ID")

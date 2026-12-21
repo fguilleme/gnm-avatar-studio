@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $llm == local || -z $tts ]] || return 0
+[[ $llm == local || $build_qwen == yes ]] || return 0
 args=(-DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF)
 if [[ $accel == cuda ]] || { [[ $accel == auto ]] && command -v nvcc && nvidia-smi -L; }; then
   arch=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | tr -d . | sort -u | paste -sd ';')
@@ -22,7 +22,7 @@ if [[ $llm == local ]]; then
     fetch https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf local.gguf 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
   fi
 fi
-[[ -z $tts ]] || return 0
+[[ $build_qwen == yes ]] || return 0
 checkout qwen https://github.com/ServeurpersoCom/qwentts.cpp.git fbff3317a466ba3149003cb6e33fdf30eaf1fb4c
 git -C qwen submodule update --init --recursive --depth 1
 cmake -S qwen -B qwen/build "${args[@]}"

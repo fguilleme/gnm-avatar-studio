@@ -199,7 +199,7 @@ def choose(old, router, default_model):
         "Whisper device (cpu/cuda)", c["whisper_device"], ("cpu", "cuda")
     )
     c = choose_tts(c)
-    if c["url"] == "local" or not c["tts_url"]:
+    if c["url"] == "local" or not c["tts_url"] or c["tts_default"] == "qwen":
         c["accel"] = ask(
             "Local engine build (auto/cpu/cuda)", c["accel"], ("auto", "cpu", "cuda")
         )
@@ -310,10 +310,28 @@ def choose_tts(old):
         print(f"  {i}. {name}")
         if previous == url:
             current = i
-    choice = ask("TTS", current, tuple(providers))
+    print("  7. Local Qwen (default) + one remote provider, selectable per avatar")
+    dual = bool(previous) and old.get("tts_default") == "qwen"
+    choice = ask("TTS", "7" if dual else current, (*providers, "7"))
+    combined = choice == "7"
+    if combined:
+        choice = ask(
+            "Additional remote provider (2-6)",
+            current if previous else "5",
+            tuple("23456"),
+        )
+        print(
+            "If Qwen is not installed yet, use bash app/deploy/setup.sh instead of ./gnm start."
+        )
     label, url, model = providers[choice]
     c = dict(
-        old, tts_url="", tts_model="", tts_voice="", tts_key="", tts_style="default"
+        old,
+        tts_default="qwen" if combined else "auto",
+        tts_url="",
+        tts_model="",
+        tts_voice="",
+        tts_key="",
+        tts_style="default",
     )
     if choice == "1":
         if previous:
@@ -365,12 +383,22 @@ def confirm(c):
         "Hermes" if c["hermes"] else "direct",
     )
     print("Whisper:", c["whisper"], c["whisper_device"], "| Local build:", c["accel"])
-    print("TTS:", c["tts_url"] or "local Qwen", c["tts_model"], c["tts_voice"])
+    print(
+        "TTS:",
+        "local Qwen (default) +"
+        if c.get("tts_default") == "qwen" and c["tts_url"]
+        else "",
+        c["tts_url"] or "local Qwen",
+        c["tts_model"],
+        c["tts_voice"],
+    )
     if c["tts_url"] in tts.NATIVE:
         print("Delivery:", c["tts_style"])
     if c["url"] != "local":
         print("The LLM provider receives the conversation.")
     if c["tts_url"]:
-        print("The TTS provider receives reply text. Requests may incur charges.")
+        print(
+            "When selected, the remote TTS provider receives reply text and may bill requests."
+        )
     if ask("Save configuration and proceed? y/n", "n", ("y", "n")) != "y":
         raise SystemExit("Cancelled; configuration unchanged.")
