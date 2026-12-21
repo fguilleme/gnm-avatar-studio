@@ -159,7 +159,17 @@ curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/in
 
 Remote endpoints must use HTTPS. Hermes requires a context window of at least 64,000 tokens. Set `GNM_HERMES=0` to use a model with a smaller context window or stream responses directly from the provider over SSE.
 
-Hermes runs in isolation without tools, a gateway, or shared memory. It receives only a short conversation history from the current WebSocket session. When a turn uses web sources, Studio sends it directly to the configured model without tools.
+Hermes runs in isolation without tools, a gateway, or shared memory. It receives only a short conversation history from the active thread. When a turn uses web sources, Studio sends it directly to the configured model without tools.
+
+### Player memory and voices
+
+In **Settings**, select an avatar, then **TTS engine**, **Voice** and **Persona** (role, tone and style, up to 1,600 characters). Changes apply to the next typed or spoken message. The persona goes to the model, not to the search engine as an instruction. Do not put secrets in it. The Player remembers one voice per engine. The Lab uses the server default engine.
+
+The browser stores preferences and a random conversation ID per avatar, not the transcript. Reopening or reconnecting on the same origin in the same browser resumes the thread. Another browser or an installed PWA with separate storage starts its own thread. **New conversation** rotates the ID for this avatar without changing its voice or persona or deleting provider archives. Editing the persona does not remove prior messages: start a new thread to change character completely.
+
+The server separates providers. It keeps up to six exchanges for PolyStrata and portable mode, or the Ani session reference, in `avatars/.conversations/player.sqlite3` (set `GNM_CONVERSATION_DIR` to use a private persistent directory). Threads expire after 90 days of inactivity and are cleaned up on the next write. Web search turns are excluded. Ani/Hermes manages its own history separately. Do not use the same thread simultaneously in multiple tabs.
+
+To offer two engines on a server already running Qwen, configure a remote provider on the server (`GNM_TTS_URL`, `GNM_TTS_MODEL`, `GNM_TTS_VOICE`, key and style as required) **and** set `GNM_TTS_DEFAULT=qwen` in the Studio process environment. Check `GNM_QWEN_URL` and `GNM_QWEN_HOME`, then restart Studio. This does not start Qwen: the standard installer starts only one engine. The `tts_engines` list from `GET /api/v1/speech` reports configuration, not a billing or availability check.
 
 ## Customize your installation
 

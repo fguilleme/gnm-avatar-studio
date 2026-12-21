@@ -135,7 +135,17 @@ Fournissez un serveur **déjà démarré**, son URL de base (sans `/chat/complet
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | GNM_LLM_URL=http://127.0.0.1:8081/v1 GNM_LLM_MODEL=mon-modele sh
 ```
 
-Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au moins 64 000 tokens. Pour un modèle plus petit ou pour recevoir directement le flux SSE du fournisseur, définissez `GNM_HERMES=0`. Les tours avec des sources Web passent directement au modèle configuré, sans outils. Le mode Hermes exécute un agent isolé sans outils, passerelle ni mémoire partagée ; seul l’historique court du WebSocket est transmis.
+Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au moins 64 000 tokens. Pour un modèle plus petit ou pour recevoir directement le flux SSE du fournisseur, définissez `GNM_HERMES=0`. Les tours avec des sources Web passent directement au modèle configuré, sans outils. Le mode Hermes exécute un agent isolé sans outils, passerelle ni mémoire partagée ; seul l’historique court du fil actif est transmis.
+
+### Mémoire et voix du Player
+
+Dans **Settings**, choisissez l’avatar, puis **TTS engine**, **Voice** et **Persona** (rôle, ton, style, 1 600 caractères maximum). Le changement s’applique au prochain message écrit ou vocal. Le persona est envoyé au modèle, jamais au moteur de recherche comme instruction. N’y mettez pas de secret. Le Player mémorise une voix par moteur. Le Lab conserve le moteur par défaut du serveur.
+
+Le navigateur conserve les réglages et un identifiant aléatoire par avatar, pas la transcription. Le même navigateur et la même origine reprennent la conversation après reconnexion ou fermeture. Un autre navigateur ou une PWA avec stockage séparé démarre son propre fil. **New conversation** change l’identifiant pour cet avatar, sans modifier la voix ni le persona et sans effacer les archives du fournisseur. Changer de persona ne retire pas les anciens messages : démarrez un nouveau fil pour changer complètement de personnage.
+
+Le serveur sépare les fournisseurs. Il conserve jusqu’à six échanges pour PolyStrata et le mode portable, ou la référence de session pour Ani, dans `avatars/.conversations/player.sqlite3` (`GNM_CONVERSATION_DIR` pour choisir un répertoire privé persistant). Expiration après 90 jours d’inactivité, nettoyage à l’écriture suivante. Les tours de recherche Web sont exclus. L’historique Ani/Hermes reste géré séparément. N’utilisez pas le même fil simultanément dans plusieurs onglets.
+
+Pour proposer deux moteurs à un serveur disposant déjà de Qwen, configurez le fournisseur distant côté serveur (`GNM_TTS_URL`, `GNM_TTS_MODEL`, `GNM_TTS_VOICE`, clé et style selon le fournisseur) **et** `GNM_TTS_DEFAULT=qwen` dans l’environnement du processus Studio. Vérifiez `GNM_QWEN_URL` et `GNM_QWEN_HOME` puis redémarrez Studio. Cela ne lance pas Qwen : l’installateur standard ne démarre qu’un seul moteur. Les voix annoncées par `GET /api/v1/speech` dans `tts_engines` sont celles configurées, pas un test de facturation ou de disponibilité.
 
 ## Personnalisation et exploitation
 

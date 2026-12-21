@@ -100,7 +100,15 @@ def split_spoken(text, *, final=False):
 
 
 async def events(
-    client, text, language, history, *, sources=(), ani_model=None, web="auto"
+    client,
+    text,
+    language,
+    history,
+    *,
+    sources=(),
+    ani_model=None,
+    web="auto",
+    persona="",
 ):
     # Web excerpts must never enter a tool-enabled Ani agent. Use only its
     # selected, allowlisted local model on these turns, without agent memory.
@@ -127,6 +135,8 @@ async def events(
     )
     if url and os.getenv("GNM_PERSONA"):
         system["content"] += " " + os.environ["GNM_PERSONA"]
+    if persona:
+        system["content"] += "\nPersona de cet avatar (rôle et style) : " + persona
     user = {"role": "user", "content": text}
     prompt = user
     if not sources:

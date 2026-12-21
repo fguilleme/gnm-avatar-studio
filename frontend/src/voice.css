@@ -336,3 +336,22 @@
   bottom: auto;
   top: max(8px, env(safe-area-inset-top));
 }
+.talk-model textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 5px;
+  padding: 8px;
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+  min-height: 84px;
+  color: #fff;
+  background: #161b20;
+  border: 1px solid #536359;
+  border-radius: 8px;
+}
+.talk-model button {
+  width: 100%;
+  min-height: 40px;
+}

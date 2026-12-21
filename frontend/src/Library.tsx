@@ -72,6 +72,8 @@ export default function Library({
           "decor",
           "speech",
           "speaker",
+          "avatarProfile",
+          "conversation",
           "llm",
           "web",
         ])

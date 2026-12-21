@@ -12,6 +12,10 @@ import time
 import uuid
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from deploy.tts import ELEVEN, FISH, MISTRAL, OPENAI
+from . import voice as synthesis
+from .voice import use_remote, speakers
 from collections import OrderedDict
 from threading import Lock, BoundedSemaphore
 from typing import Annotated, Literal
@@ -38,6 +42,41 @@ lock = Lock()
 cache = ROOT / "evidence/alignments"
 
 
+def engines():
+    # First entry is the default for legacy clients and the Lab. Only expose
+    # server-configured routes; never return endpoints or provider credentials.
+    items = []
+    default_remote = bool(REMOTE_TTS) and os.getenv("GNM_TTS_DEFAULT") != "qwen"
+    if not default_remote or os.getenv("GNM_QWEN_URL"):
+        items.append(
+            dict(id="qwen", label="Qwen · local", voices=synthesis.QWEN_VOICES)
+        )
+    if REMOTE_TTS:
+        code, label = {
+            FISH: ("fish", "Fish Audio"),
+            ELEVEN: ("elevenlabs", "ElevenLabs"),
+            MISTRAL: ("mistral", "Mistral Voxtral"),
+            OPENAI: ("openai", "OpenAI"),
+        }.get(REMOTE_TTS, ("remote", "Speech API"))
+        names = tuple(synthesis.FISH_VOICES) or synthesis.REMOTE_VOICES or VOICES
+        items.insert(
+            0 if default_remote else len(items),
+            dict(id=code, label=label, voices=names),
+        )
+    return items
+
+
+def select_engine(engine, speaker):
+    routes = engines()
+    route = (
+        next((x for x in routes if x["id"] == engine), None) if engine else routes[0]
+    )
+    if not route or speaker not in route["voices"]:
+        raise ValueError("Invalid voice or TTS engine")
+    synthesis.selected_route.set((route["id"] != "qwen", route["voices"]))
+    return route["id"] != "qwen"
+
+
 def trim():
     while clips and (
         len(clips) > 16 or clips[next(iter(clips))][0] < time.monotonic() - 1800
@@ -46,7 +85,7 @@ def trim():
 
 
 def produce(text, language, voice, emotion, blob, original, streamed=None):
-    if voice not in VOICES or emotion not in STYLE:
+    if voice not in speakers() or emotion not in STYLE:
         raise ValueError("Unknown voice or style")
     data, wav = make(text, language, voice, emotion, cache, blob)
     if streamed:
@@ -56,7 +95,7 @@ def produce(text, language, voice, emotion, blob, original, streamed=None):
         # A tiny CLI quote running to the full 96-frame limit can contain
         # unrelated speech even when its opening aligned. Retry before playback.
         if (
-            not REMOTE_TTS
+            not use_remote(REMOTE_TTS)
             and language != "fr"
             and len(text) <= 8
             and data["duration"] >= 96 * 0.08
@@ -71,7 +110,9 @@ def produce(text, language, voice, emotion, blob, original, streamed=None):
             raise AlignmentRejected("Transcript mismatch within synthesized phrase")
         key, tts_ms = streamed
         data.update(
-            voice=voice, source="remote" if REMOTE_TTS else "qwen", tts_ms=tts_ms
+            voice=voice,
+            source="remote" if use_remote(REMOTE_TTS) else "qwen",
+            tts_ms=tts_ms,
         )
     else:
         key = str(uuid.uuid4())
@@ -107,7 +148,15 @@ async def create(
     if not slots.acquire(False):
         raise HTTPException(429, "Speech worker busy")
     task = worker.submit(
-        produce, text, language, voice, emotion, blob, original, streamed
+        copy_context().run,
+        produce,
+        text,
+        language,
+        voice,
+        emotion,
+        blob,
+        original,
+        streamed,
     )
     task.add_done_callback(lambda _: slots.release())
     try:
@@ -122,7 +171,12 @@ async def create(
 
 @router.get("")
 def options():
-    return dict(voices=VOICES, styles=list(STYLE), languages=["fr", "en", "ru"])
+    return dict(
+        voices=VOICES,
+        tts_engines=engines(),
+        styles=list(STYLE),
+        languages=["fr", "en", "ru"],
+    )
 
 
 @router.post("")
@@ -162,7 +216,7 @@ remote_slots = asyncio.BoundedSemaphore(REMOTE_PARALLEL)
 
 
 async def prepare_remote(text, language, voice, emotion):
-    if voice not in VOICES or emotion not in STYLE:
+    if voice not in speakers() or emotion not in STYLE:
         raise ValueError("Unknown speaker or style")
     spoken = normalize(text, language)
     start = time.perf_counter()
@@ -176,14 +230,14 @@ async def stream_fr(
     # Never commit unaligned PCM. The client must explicitly support clearing
     # one attempt without flushing previously validated or playing phrases.
     # Never repeat a potentially billable remote request.
-    for attempt in range(1 if REMOTE_TTS else 2):
+    for attempt in range(1 if use_remote(REMOTE_TTS) else 2):
         key = str(uuid.uuid4())
         try:
             if prepared is not None:
                 return await _publish_wav(
                     text, language, voice, emotion, send, segment, key, *prepared
                 )
-            if REMOTE_TTS or language != "fr":
+            if use_remote(REMOTE_TTS) or language != "fr":
                 return await _quote_attempt(
                     text, language, voice, emotion, send, segment, key, attempt
                 )
@@ -200,7 +254,7 @@ async def stream_fr(
                 len(text),
                 exc.__cause__,
             )
-            if attempt == 0 and not REMOTE_TTS:
+            if attempt == 0 and not use_remote(REMOTE_TTS):
                 await send("assistant.audio.retry", segment=segment, utterance_id=key)
             else:
                 await send(
@@ -229,8 +283,9 @@ async def _quote_attempt(text, language, voice, emotion, send, segment, key, att
         raise HTTPException(429, "Speech worker busy")
     start = time.perf_counter()
     task = worker.submit(
+        copy_context().run,
         render,
-        spoken if REMOTE_TTS else quote_input(spoken, language),
+        spoken if use_remote(REMOTE_TTS) else quote_input(spoken, language),
         language,
         voice,
         "neutral" if attempt else emotion,
@@ -273,7 +328,7 @@ async def _publish_wav(
 
 
 async def _stream_attempt(text, voice, emotion, send, segment, key, attempt):
-    if voice not in VOICES or emotion not in STYLE:
+    if voice not in speakers() or emotion not in STYLE:
         raise ValueError("Unknown voice or style")
     spoken = normalize(text, "fr")
     pcm = bytearray()

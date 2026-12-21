@@ -18,6 +18,7 @@ import numpy as np
 from fastapi import HTTPException, WebSocketDisconnect
 from pydantic import Field, ValidationError
 
+from . import conversation_memory as memory
 from . import classifier, polystrata, reactions, speech_api, web_lookup
 from .alignment import spoken_form
 from .control import Strict
@@ -67,6 +68,9 @@ class Command(Strict):
     provider: Literal["ani", "polystrata"] = "ani"
     web: Literal["auto", "manual", "off"] = "auto"
     model: str | None = Field(default=None, max_length=150)
+    tts_engine: str = Field(default="", max_length=32)
+    persona: str = Field(default="", max_length=1600)
+    conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     avatar: str = Field(default="", max_length=32)
     status: Literal["playing", "paused", "ended", "error"] = "ended"
     state: Literal[
@@ -283,8 +287,8 @@ async def conversation(ws):
     await ws.accept()
     seq = last = turn = 0
     job = None
-    session = None
-    history = []
+    avatar = handle = None
+    transient = {}
     key = None
     pending = set()
     stream_enabled = False
@@ -347,20 +351,20 @@ async def conversation(ws):
                 key = None
 
         async def run(c, audio, send):
-            nonlocal session, key, listener
+            nonlocal key, listener
             start = time.perf_counter()
             stage = "Whisper" if audio else "Ani"
             tickets = []
             captured_turn = turn
             query = None
+            reserved = None
 
             def elapsed():
                 return round(1000 * (time.perf_counter() - start))
 
             try:
                 text = c.text.strip()
-                if c.voice not in VOICES:
-                    raise ValueError("Invalid voice")
+                remote = speech_api.select_engine(c.tts_engine, c.voice)
                 if audio:
                     text = await transcribe(client, audio, c.text)
                     await send(
@@ -371,7 +375,13 @@ async def conversation(ws):
                 if engine:
                     listener = reactions.Listener(engine, send, c.language)
                     listener.offer(text, 0.0, final=True)
-                poly = bool(polystrata.endpoint()) or c.provider == "polystrata"
+                endpoint = polystrata.endpoint()
+                poly = bool(endpoint) or c.provider == "polystrata"
+                provider = (
+                    ("portable", endpoint, os.getenv("GNM_LLM_MODEL"))
+                    if endpoint
+                    else c.provider
+                )
                 stage = "PolyStrata" if poly else "Ani"
                 await send("assistant.thinking", provider=c.provider)
                 query = web_lookup.intent(text, c.web)
@@ -401,10 +411,35 @@ async def conversation(ws):
                             "ru": "Не удалось проверить информацию. Уточни вопрос, пожалуйста.",
                         }[c.language]
                         await send("assistant.web.unavailable", message=notice)
+                # Search turns must not read or pollute a private dialogue.
+                thread = (
+                    memory.scope(avatar, handle, provider)
+                    if handle and not query
+                    else None
+                )
+                if thread:
+                    if thread in memory.active:
+                        raise ValueError(
+                            "Conversation busy in another tab. Try again shortly."
+                        )
+                    memory.active.add(thread)
+                    reserved = thread
+                    stage = "Conversation storage"
+                    session, history = await asyncio.to_thread(memory.load, thread)
+                    stage = "PolyStrata" if poly else "Ani"
+                else:
+                    session, history = (
+                        (None, []) if query else transient.get(provider, (None, []))
+                    )
                 answer = None
                 started = False
                 payload = dict(
-                    message=text,
+                    # Ani accepts free text, not arbitrary system prompts or profile names.
+                    message=(
+                        f"[Persona de l’avatar — rôle et style de réponse : {c.persona.strip()}]\n\n{text}"
+                        if c.persona.strip()
+                        else text
+                    ),
                     profile="default",
                     session_id=session,
                     turn_id=turn,
@@ -458,7 +493,7 @@ async def conversation(ws):
                         if ticket:
                             tickets.append(ticket)
                             previous = ticket.text[-150:]
-                        if speech_api.REMOTE_TTS:
+                        if remote:
                             request = group.create_task(
                                 prefetch(chunk, language, meta, ticket)
                             )
@@ -568,6 +603,7 @@ async def conversation(ws):
                                 c.language,
                                 history if poly else [],
                                 sources=hits,
+                                persona=c.persona.strip(),
                                 web=c.web,
                                 ani_model=None
                                 if poly
@@ -601,6 +637,25 @@ async def conversation(ws):
                                     if not poly and not query:
                                         session = event["session_id"]
                                     key = None
+                                    if not query:
+                                        if thread:
+                                            stage = "Conversation storage"
+                                            # A disconnect cannot cancel a running SQLite write.
+                                            checkpoint = asyncio.create_task(
+                                                asyncio.to_thread(
+                                                    memory.save,
+                                                    thread,
+                                                    session,
+                                                    history,
+                                                )
+                                            )
+                                            checkpoint.add_done_callback(
+                                                lambda _: memory.active.discard(thread)
+                                            )
+                                            reserved = None
+                                            await asyncio.shield(checkpoint)
+                                        else:
+                                            transient[provider] = session, history
                                     break
                         if not answer:
                             raise ValueError("No final reply")
@@ -639,6 +694,8 @@ async def conversation(ws):
                         else stage + " unavailable",
                     )
             finally:
+                if reserved:
+                    memory.active.discard(reserved)
                 for ticket in tickets:
                     ticket.cancel()
 
@@ -681,6 +738,8 @@ async def conversation(ws):
                     await send(
                         "conversation.started",
                         voices=VOICES,
+                        tts_engines=speech_api.engines(),
+                        conversation_protocol=1,
                         preview_hz=16000,
                         pcm_hz=24000,
                         reaction_protocol=1,
@@ -698,8 +757,8 @@ async def conversation(ws):
                         continue
                     await cancel()
                     turn += 1
-                    history.clear()
-                    session = None
+                    transient.clear()
+                    avatar, handle = c.avatar, c.conversation_id
                     await send("avatar.selected", avatar=c.avatar)
                 elif c.type in ("user.message", "user.speech.started"):
                     await cancel()

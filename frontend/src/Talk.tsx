@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { conversation, type State } from "./motion";
 import { configure, type Actor, type Track } from "./Lab";
 import { speech } from "./speech";
+import {
+  conversationId,
+  loadProfile,
+  selection,
+  type Engine,
+  type Profile,
+} from "./avatarProfile";
 import { Mic } from "lucide-react";
 import { VoiceGate } from "./handsfree";
 import { readPlan, type Plan } from "./reactions";
@@ -81,11 +88,47 @@ export default function Talk({
     [phase, P] = useState("Connecting…"),
     [missed, setMissed] = useState<string[]>([]),
     [fault, setFault] = useState(false),
-    [voices, V] = useState<string[]>([]),
+    [engines, setEngines] = useState<Engine[]>([]),
     [subtitles, U] = useState(true),
     [headGain, setHeadGain] = useState(1),
     [blocked, B] = useState(false),
-    [voice, W] = useState(localStorage.getItem("speaker:" + id) || "serena");
+    [profile, setProfile] = useState(() => loadProfile(id)),
+    [saved, setSaved] = useState(true);
+  const protocol = useRef(false);
+  const selected = selection(id, engines, profile);
+  const { engine, voices } = selected;
+  const currentProfile = useRef({
+    voice: selected.voice,
+    tts_engine: engine,
+    persona: profile.persona,
+  });
+  currentProfile.current = {
+    voice: selected.voice,
+    tts_engine: engine,
+    persona: profile.persona,
+  };
+  function updateProfile(changes: Partial<Profile>) {
+    const next = { ...profile, ...changes };
+    setProfile(next);
+    try {
+      localStorage.setItem("avatarProfile:" + id, JSON.stringify(next));
+      if (changes.voices && engine === engines[0]?.id)
+        localStorage.setItem("speaker:" + id, changes.voices[engine]);
+    } catch {
+      setSaved(false);
+    }
+  }
+  function selectConversation(fresh = false) {
+    let conversation_id: string | undefined;
+    if (protocol.current) {
+      try {
+        conversation_id = conversationId(id, fresh);
+      } catch {
+        setSaved(false);
+      }
+    }
+    send("avatar.select", { avatar: id, conversation_id });
+  }
   useEffect(() => {
     const panel = settings.current!;
     const player = panel.closest("main.player")!;
@@ -138,8 +181,6 @@ export default function Talk({
       player.removeAttribute("data-hide-tools");
     };
   }, []);
-  const selectedVoice = useRef(voice);
-  selectedVoice.current = voice;
   const [choice, setChoice] = useState(() => {
     const override = params.get("model");
     return override
@@ -205,7 +246,14 @@ export default function Talk({
       JSON.stringify({
         seq: ++seq.current,
         type,
-        ...(lookup ? { web } : {}),
+        ...(lookup
+          ? {
+              web,
+              ...(protocol.current
+                ? currentProfile.current
+                : { voice: currentProfile.current.voice }),
+            }
+          : {}),
         ...data,
       }),
     );
@@ -392,7 +440,6 @@ export default function Talk({
           generating.current = true;
           send("user.speech.ended", {
             text: "audio/wav",
-            voice: selectedVoice.current,
             provider,
             model,
           });
@@ -458,7 +505,6 @@ export default function Talk({
         if (done || ws !== socket.current) return;
         floor.current = seq.current = 0;
         send("client.ready", { stream: true, recover: true });
-        send("avatar.select", { avatar: id });
       };
       ws.onclose = () => {
         if (done || ws !== socket.current) return;
@@ -482,11 +528,16 @@ export default function Talk({
             rx.engine = m.reaction_engine || "acoustic only";
             rx.semanticGesturesOnly = rx.engine.startsWith("Horizon");
             canPreview.current = m.preview_hz === 16000;
-            V(m.voices);
-            if (m.voices.length && !m.voices.includes(selectedVoice.current)) {
-              selectedVoice.current = m.voices[0];
-              W(m.voices[0]);
-            }
+            protocol.current = m.conversation_protocol === 1;
+            setEngines(
+              m.tts_engines || [
+                { id: "default", label: "Server default", voices: m.voices },
+              ],
+            );
+            selectConversation();
+            break;
+          case "avatar.selected":
+            if (m.avatar !== id) break;
             O(true);
             state("idle");
             break;
@@ -884,7 +935,7 @@ export default function Talk({
           P("Invalid recording");
           return;
         }
-        send("user.speech.ended", { text: mime, voice, provider, model });
+        send("user.speech.ended", { text: mime, provider, model });
         socket.current?.send(new Blob(chunks, { type: mime }));
         state("thinking");
         P("Transcribing…");
@@ -1002,18 +1053,90 @@ export default function Talk({
                 {provider === "ani" ? " Ani can still use its own tools." : ""}
               </span>
             </label>
-            <select
-              aria-label="Voice"
-              value={voice}
-              onChange={(e) => {
-                W(e.target.value);
-                localStorage.setItem("speaker:" + id, e.target.value);
-              }}
-            >
-              {voices.map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
+            <label className="talk-model">
+              TTS engine
+              <select
+                aria-label="TTS engine"
+                value={engine}
+                disabled={!online || engines.length < 2}
+                onChange={(e) => {
+                  interrupt();
+                  updateProfile({ engine: e.target.value });
+                }}
+              >
+                {engines.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
+              {engine && engine !== "qwen" && engine !== "default" && (
+                <span>
+                  Remote speech sends reply text to the provider. Charges may
+                  apply.
+                </span>
+              )}
+            </label>
+            <label className="talk-model">
+              Voice
+              <select
+                aria-label="Voice"
+                value={selected.voice}
+                disabled={!online}
+                onChange={(e) =>
+                  updateProfile({
+                    engine,
+                    voices: { ...profile.voices, [engine]: e.target.value },
+                  })
+                }
+              >
+                {voices.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+            <label className="talk-model">
+              Persona
+              <textarea
+                aria-label="Persona"
+                rows={4}
+                maxLength={1600}
+                placeholder="Name, role, speaking style…"
+                value={profile.persona}
+                disabled={!protocol.current}
+                onChange={(e) => updateProfile({ persona: e.target.value })}
+              />
+              <span>
+                Applied from the next message. Leave blank for the default
+                persona.
+              </span>
+            </label>
+            <div className="talk-model">
+              <button
+                type="button"
+                disabled={!online || !protocol.current}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      "Start a new conversation for this avatar? Voice and persona will be kept. This does not delete server history.",
+                    )
+                  )
+                    return;
+                  interrupt();
+                  T("");
+                  selectConversation(true);
+                }}
+              >
+                New conversation
+              </button>
+              <span aria-live="polite">
+                {!saved
+                  ? "Browser storage unavailable. Changes may not persist."
+                  : protocol.current
+                    ? "This browser remembers the conversation ID and settings for this avatar."
+                    : "Session only"}
+              </span>
+            </div>
             <label>
               Head movement · {Math.round(headGain * 100)} %
               <input
@@ -1169,7 +1292,7 @@ export default function Talk({
           e.preventDefault();
           if (!text.trim() || !online) return;
           interrupt();
-          send("user.message", { voice, text, provider, model });
+          send("user.message", { text, provider, model });
           C(text);
           T("");
           state("thinking");

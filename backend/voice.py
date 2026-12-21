@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import re
+from contextvars import ContextVar
 from threading import Lock
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ import httpx
 from deploy.tts import FISH, fish_voices, name_key, speech_request
 from .alignment import normalize, align, ROOT
 
-VOICES = (
+QWEN_VOICES = (
     "serena",
     "vivian",
     "ryan",
@@ -29,8 +30,28 @@ VOICES = (
 )
 REMOTE_TTS = os.getenv("GNM_TTS_URL", "").rstrip("/")
 FISH_VOICES = fish_voices(os.environ["GNM_TTS_VOICE"]) if REMOTE_TTS == FISH else {}
-if REMOTE_TTS:
-    VOICES = tuple(FISH_VOICES) or (os.environ["GNM_TTS_VOICE"],)
+REMOTE_VOICES = (
+    (tuple(FISH_VOICES) or (os.environ["GNM_TTS_VOICE"],)) if REMOTE_TTS else ()
+)
+# A turn owns a task; its children inherit this selection, never a global switch.
+selected_route: ContextVar[tuple[bool, tuple[str, ...]] | None] = ContextVar(
+    "speech_route", default=None
+)
+
+
+def use_remote(url):
+    route = selected_route.get()
+    return route[0] if route else bool(url) and os.getenv("GNM_TTS_DEFAULT") != "qwen"
+
+
+VOICES = REMOTE_VOICES if use_remote(REMOTE_TTS) else QWEN_VOICES
+
+
+def speakers():
+    route = selected_route.get()
+    return route[1] if route else VOICES
+
+
 FISH_OFFICIAL = "d8b0991f96b44e489422ca2ddf0bd31d"
 _fish_lock = Lock()
 QWEN = Path(os.environ.get("GNM_QWEN_HOME", Path.home() / "projects/qwentts.cpp"))
@@ -327,9 +348,9 @@ def _decode_remote(wav, encoding):
 
 
 def render(text, language, voice, emotion):
-    if voice not in VOICES or emotion not in STYLE:
+    if voice not in speakers() or emotion not in STYLE:
         raise ValueError("Unknown speaker or style")
-    if REMOTE_TTS:
+    if use_remote(REMOTE_TTS):
         return remote_wav(text, voice)
     if language == "fr":
         payload = french_request(text, voice, emotion, "wav")
@@ -381,7 +402,11 @@ def render(text, language, voice, emotion):
 def make(text, lang, voice, emotion, cache, blob=None):
     spoken = normalize(text, lang)
     start = time.perf_counter()
-    source = "upload" if blob is not None else ("remote" if REMOTE_TTS else "qwen")
+    source = (
+        "upload"
+        if blob is not None
+        else ("remote" if use_remote(REMOTE_TTS) else "qwen")
+    )
     if blob is None:
         blob = render(spoken, lang, voice, emotion)
     tts_ms = 1000 * (time.perf_counter() - start)
