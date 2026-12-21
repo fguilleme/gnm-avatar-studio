@@ -27,14 +27,20 @@ export function ReactionDebug({
           : rx.engine || "Connecting";
       const decision =
         rx.enabled && rx.strength
-          ? `${rx.attitude} ${rx.strength.toFixed(2)}${rx.secondary ? " + " + rx.secondary : ""}`
+          ? `${rx.attitude} ${rx.strength.toFixed(2)}${rx.nuance ? " & " + rx.nuance : ""}${rx.secondary ? " + " + rx.secondary : ""}`
           : "—";
       const latency =
         !demo && rx.phase !== "speaking" && rx.revision > 0
           ? ` · ${Math.round(rx.latency)} ms`
           : "";
       const value = `${engine} · ${rx.phase} #${rx.turn}/${rx.revision}${latency}\n${decision} · ${rx.gesture} · ${rx.active ? "voice" : "quiet"}\nBrow ${(o.brow_lowerer_l || 0).toFixed(2)} · Smile ${(o.lip_corner_puller_l || 0).toFixed(2)}${rx.dropped ? `\n${rx.dropped} rejected · ${rx.reason || "earlier"}` : ""}`;
-      if (text.current.textContent !== value) text.current.textContent = value;
+      const detail =
+        rx.enabled && !demo && rx.phase !== "speaking"
+          ? [rx.decision, rx.labels, rx.timing].filter(Boolean).join("\n")
+          : "";
+      const output = detail ? value + "\n" + detail : value;
+      if (text.current.textContent !== output)
+        text.current.textContent = output;
     };
     return () => {
       rx.debugFrame = undefined;

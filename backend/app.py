@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import re
@@ -19,7 +20,18 @@ from .editor import register
 from .fit import ROOT, normalize
 from .worker import write
 
-app = FastAPI(title="GNM Avatar Studio", version="1.0")
+
+@asynccontextmanager
+async def lifespan(app):
+    from .classifier import get_classifier
+
+    model = get_classifier()
+    if getattr(model, "ready", None) is not None:
+        await asyncio.wrap_future(model.ready)
+    yield
+
+
+app = FastAPI(title="GNM Avatar Studio", version="1.0", lifespan=lifespan)
 store = ROOT / "avatars"
 dist = ROOT / "frontend/dist"
 token = os.getenv("GNM_TOKEN", "")
@@ -109,6 +121,7 @@ async def conversation_models(r: Request):
 @app.websocket("/api/v1/conversation")
 async def talk(ws: WebSocket):
     from .dialogue import conversation
+
     if not same_site(ws) or not valid(ws):
         return await ws.close(code=1008)
     await conversation(ws)

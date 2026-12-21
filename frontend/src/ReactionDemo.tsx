@@ -3,6 +3,7 @@ import { Motion, initial, conversation, smooth, type Weights } from "./motion";
 import { faces, gestures, faceContexts, gestureContexts } from "./expressions";
 import {
   natural,
+  maxGain,
   gestureDuration,
   paired,
   mix,
@@ -276,7 +277,7 @@ export default function ReactionDemo({
           style={{ flex: 1, minWidth: 0 }}
           disabled={old}
           min={0}
-          max={1.5}
+          max={maxGain.listen}
           step={0.05}
           value={intensity}
           onChange={(e) => level(+e.target.value)}

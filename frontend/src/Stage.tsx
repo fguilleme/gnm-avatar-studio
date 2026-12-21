@@ -383,6 +383,8 @@ export function Stage(props: {
                 turn: rx.turn,
                 revision: rx.revision,
                 attitude: rx.attitude,
+                nuance: rx.nuance,
+                decision: rx.decision,
                 gesture: rx.gesture,
                 contact: rx.contact,
                 brow: o.brow_lowerer_l || 0,

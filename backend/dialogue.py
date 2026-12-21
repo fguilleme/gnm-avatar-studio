@@ -303,6 +303,10 @@ async def conversation(ws):
             async with tx:
                 if guard is not None and guard != (turn, generation):
                     return
+                if kind == "listener.reaction" and (
+                    not listener or not listener.fresh(data["revision"], data["phase"])
+                ):
+                    return
                 seq += 1
                 await ws.send_json(dict(type=kind, seq=seq, turn=turn, **data))
 
@@ -516,6 +520,8 @@ async def conversation(ws):
                                 if prepared
                                 else None,
                             )
+                        if listener:
+                            listener.close()
                         uid = clip["utterance_id"]
                         pending.add(uid)
                         await send(
@@ -720,6 +726,8 @@ async def conversation(ws):
                                 fast=bool(engine)
                                 and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
                             )
+                            if listener and listener.horizon:
+                                preview.repeat = listener.offer
                         await send(c.type)
                 elif c.type == "user.speech.ended":
                     invalidate()

@@ -43,6 +43,14 @@ class Decision(BaseModel):
     intensity: float = Field(default=0.18, ge=0, le=1)
     confidence: float = Field(default=0.0, ge=0, le=1)
     uncertain: bool = True
+    reason: str = Field(default="", pattern=r"^[a-z -]{0,48}$")
+    labels: tuple[str, ...] = ()
+    nuance: Literal[
+        "", "compassion", "concerned", "happy", "relieved", "amused", "curious"
+    ] = ""
+    queue_ms: float = Field(default=0, ge=0)
+    pair_ms: float = Field(default=0, ge=0)
+    context_ms: float = Field(default=0, ge=0)
     engine: str = Field(default="rules", pattern=r"^[\w. -]{1,36}$")
 
 
@@ -337,11 +345,11 @@ class Local:
 
 @lru_cache(maxsize=1)
 def get_classifier():
-    mode = os.getenv("GNM_REACTIONS", "local")
-    if mode == "local":
+    mode = os.getenv("GNM_REACTIONS", "horizon")
+    if mode == "minilm":
         return Local()
-    if mode == "typesafe":
-        from .jev import Jev
+    if mode in ("horizon", "local"):
+        from .horizon import Horizon
 
-        return Jev()
+        return Horizon()
     return None

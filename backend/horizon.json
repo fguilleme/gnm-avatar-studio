@@ -1,0 +1,21 @@
+{
+  "sentiment": {
+    "repo": "Horizon-Labs/multilingual-sentiment-base",
+    "revision": "e3207e87769ce95bf91083dd1005bf41b34589b8",
+    "files": {
+      "config.json": "ba605d60a7e1b2036c12ed44acf8e865cbf346f5717905ff4fc906a454eaeb07",
+      "tokenizer.json": "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a",
+      "onnx/model_quantized.onnx": "a8076cdb7c6c19de136036ee72f2475f822b622d2162c0798687fcde0b907fc7"
+    }
+  },
+  "emotions": {
+    "repo": "Horizon-Labs/multilingual-emotions-small",
+    "revision": "15d0dcbd7a1bf94af6449a98215e479926e97cdd",
+    "files": {
+      "config.json": "eefc10c623f645fae334fb2e25d6b7d342cfaa1f6347d12bf432d2ad0edf4e58",
+      "tokenizer.json": "4379fe7f4a7af10b1ac15ffc8ae90f446f92082393699e9dd54b8c3b5ec0abad",
+      "onnx/model_quantized.onnx": "7fed4f82f2e1c4039452876e87ef948f5eedfdcf45f351470010e0ed65f1e9ee",
+      "thresholds.json": "a223fa19044ebe23d49bf0a123ba4e5ce0c3433ae1f55e694b3ec628a9289761"
+    }
+  }
+}

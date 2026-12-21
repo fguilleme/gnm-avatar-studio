@@ -51,6 +51,61 @@ function held(attitude, intensity, gain = 1, manual = {}) {
   control.apply(out, { ...pose, weights: manual }, 1240, 0);
   return out;
 }
+// Former Expressive settings migrate, not custom combinations or new manual values.
+{
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const old = {
+    listen: 1.3,
+    speak: 1.3,
+    frequency: 1.3,
+    patience: 2100,
+    enabled: false,
+  };
+  let value = old;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => JSON.stringify(value) },
+  });
+  try {
+    const c = new Reactions();
+    c.configure("old");
+    assert.deepEqual(c.settings, {
+      ...old,
+      listen: 1.75,
+      speak: 1.55,
+      frequency: 1.5,
+    });
+    const loud = held("concerned", 0.52, c.settings.listen);
+    assert(
+      loud.brow_lowerer_l > held("concerned", 0.52, 1.3).brow_lowerer_l * 1.15,
+    );
+    assert(!loud.lip_corner_puller_l && loud.inner_brow_raiser_l <= 1);
+    assert(!held("surprised", 0.7, 2, { eyes_closed_l: 1 }).upper_lid_raiser_l);
+    assert.equal(
+      held("concerned", 0.52, 2, { brow_lowerer_l: 0.1 }).brow_lowerer_l,
+      0.1,
+    );
+    for (const changes of [
+      { speak: 1.15 },
+      { version: 2 },
+      { listen: 2, speak: 1.85 },
+    ]) {
+      value = { ...old, ...changes };
+      c.configure("custom");
+      assert.deepEqual(c.settings, {
+        ...old,
+        listen: value.listen,
+        speak: value.speak,
+      });
+    }
+    value = { listen: 2.1, speak: -1, frequency: 2 };
+    c.configure("invalid");
+    assert.deepEqual(c.settings, new Reactions().settings);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else delete globalThis.localStorage;
+  }
+}
 const worry = held("concerned", 0.38);
 assert(worry.brow_lowerer_l > 0.36 && worry.lip_corner_depressor_r > 0.35);
 assert(!worry.lip_corner_puller_l && !worry.roll);
@@ -251,3 +306,56 @@ rx.finish(1450);
 assert(
   !rx.receive({ ...msg, phase: "thinking", audio_end: 0, turn: 14 }, 2650),
 );
+
+// A single multi-label observation affects the pose even without a prior layer.
+function horizon(nuance, reason = "current clause") {
+  const c = new Reactions(() => 0.5);
+  c.arm();
+  c.begin(msg.turn);
+  for (let t = 0; t <= 1000; t += 20) c.level(0.04, t);
+  c.sent(32000, true, 1000);
+  const ok = c.receive(
+    { ...msg, engine: "Horizon", nuance, reason, labels: ["grief", "sadness"] },
+    1000,
+  );
+  const out = {};
+  c.apply(out, pose, 1250, 1);
+  return { ok, c, out };
+}
+const fine = horizon("compassion");
+assert(fine.ok);
+assert.equal(fine.c.nuance, "compassion");
+assert(fine.out.brow_lowerer_l !== horizon("").out.brow_lowerer_l);
+assert(!fine.out.lip_corner_puller_l);
+assert(!horizon("happy").ok);
+assert(!horizon("compassion", "bad\nreason").ok);
+fine.c.clear();
+assert.equal(fine.c.nuance, "");
+
+// A pause while the interpretation is uncertain is not agreement.
+for (const reason of [
+  "tentative current clause",
+  "context inconclusive",
+  "low confidence",
+  "sentiment unavailable",
+]) {
+  const c = new Reactions(() => 0.5);
+  c.arm();
+  c.begin(msg.turn);
+  for (let t = 0; t <= 1000; t += 20) c.level(t === 600 ? 0.12 : 0.025, t);
+  c.sent(32000, true, 1000);
+  assert(
+    c.receive(
+      {
+        ...msg,
+        attitude: "attentive",
+        engine: "Horizon",
+        reason,
+        intensity: 0.18,
+      },
+      1000,
+    ),
+  );
+  c.level(0, 1200);
+  assert.equal(c.gesture, "none", reason);
+}

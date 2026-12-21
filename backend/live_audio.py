@@ -43,6 +43,7 @@ class Preview:
         self.last = 0.0
         self.task = None
         self.prior = ""
+        self.repeat = None
         self._closed = False
         self._fast_submitted = False
         self._backoff = 0
@@ -164,6 +165,8 @@ class Preview:
                     "transcription.partial", text=text[-450:], audio_end=end
                 )
                 return True
+            if text and self.repeat and not self._closed:
+                return bool(self.repeat(text[-450:], end))
             return False
         except (
             httpx.HTTPError,

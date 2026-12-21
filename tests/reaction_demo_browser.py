@@ -64,6 +64,7 @@ def check(b, base):
     intensity.press("Home")
     assert seek(5900)["brow"] == 0
     intensity.press("End")
+    assert intensity.input_value() == "2"
     assert seek(5900)["brow"] > before["brow"]
     intensity.fill("1")
     assert seek(5900)["brow"] == before["brow"]
@@ -126,6 +127,19 @@ def check(b, base):
             p.locator(".talktop summary").first.click()
             debug.uncheck()
             assert hud.count() == 0
+            preset.select_option(label="Expressive")
+            gains = [
+                p.get_by_label(k, exact=False)
+                for k in ("Listening", "Speaking", "Gestures")
+            ]
+            assert [g.input_value() for g in gains] == ["1.75", "1.55", "1.5"]
+            p.reload()
+            p.wait_for_selector("canvas[data-ready=true]")
+            p.locator(".talktop summary").first.click()
+            assert preset.locator("option:checked").inner_text() == "Expressive"
+            assert [g.input_value() for g in gains] == ["1.75", "1.55", "1.5"]
+            gains[0].press("End")
+            assert gains[0].input_value() == "2" and preset.input_value() == ""
             preset.select_option("0.6")
             p.get_by_label("End silence").select_option("2100")
             p.reload()

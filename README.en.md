@@ -2,7 +2,7 @@
 
 [Français](README.md) · **English**
 
-**Player — [adaptive listening and Hazel demo](docs/reactions.md#english)**: `/player?talk=1&demo=1` for the microphone-free simulation; `/player?talk=1` for conversation. Local analysis by default. Jev requires explicit server opt-in.
+**Player — [adaptive listening and Hazel demo](docs/reactions.md#english)**: `/player?talk=1&demo=1` for the microphone-free simulation; `/player?talk=1` for conversation. Local Horizon by default (prepare both models once), optional MiniLM.
 
 Create a 3D avatar from a portrait, style its hair and makeup, and export it as a GLB file. In the Player, you can talk to your avatar hands-free and watch its lips move in sync with its voice. GNM Avatar Studio is an independent project and is not affiliated with Google.
 

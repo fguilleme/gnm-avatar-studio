@@ -2,7 +2,7 @@
 
 **Français** · [English](README.en.md)
 
-**Player — [écoute expressive et démonstration Hazel](docs/reactions.md)** : `/player?talk=1&demo=1` pour la simulation sans micro ; `/player?talk=1` pour parler. Analyse locale par défaut, Jev uniquement sur choix explicite du serveur.
+**Player — [écoute expressive et démonstration Hazel](docs/reactions.md)** : `/player?talk=1&demo=1` pour la simulation sans micro ; `/player?talk=1` pour parler. Horizon local par défaut (préparer les deux modèles une fois), MiniLM en option.
 
 Création d’avatars 3D à partir d’un portrait, édition de la coiffure et du maquillage, export GLB et Player conversationnel avec synchronisation labiale. Application indépendante, non affiliée à Google.
 

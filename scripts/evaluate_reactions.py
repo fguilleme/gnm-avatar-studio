@@ -1,4 +1,4 @@
-"""Synthetic, held-out utterances. No HTTP unless --typesafe is explicit."""
+"""Synthetic, held-out utterances. Offline MiniLM comparison."""
 
 import argparse
 import asyncio
@@ -99,12 +99,7 @@ async def evaluate(m):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--typesafe",
-        action="store_true",
-        help="Also send the synthetic set to TypeSafe (may cost money)",
-    )
-    args = parser.parse_args()
+    parser.parse_args()
     t = time.perf_counter()
     model = Local()
     model.ready.result()
@@ -124,7 +119,3 @@ if __name__ == "__main__":
             ]
             print("dev", threshold, margin, sum(y == k for y, k in guesses), len(dev))
     asyncio.run(evaluate(model))
-    if args.typesafe:
-        from backend.jev import Jev
-
-        asyncio.run(evaluate(Jev()))

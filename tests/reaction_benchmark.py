@@ -89,6 +89,7 @@ window.readClip=b=>{const ctx=testAudio;const raw=Uint8Array.from(atob(b),x=>x.c
             [(round(t - start), round(r, 3)) for t, r in levels[first - 1 : first + 9]],
             flush=True,
         )
+    page_start = start
     start = levels[first][0] - 20 - onset * 1000
     word_end = levels[first + round((decisive["end"] - onset) * 50) - 1][0]
     assert played, [(m["type"], m.get("message")) for m in events]
@@ -98,8 +99,47 @@ window.readClip=b=>{const ctx=testAudio;const raw=Uint8Array.from(atob(b),x=>x.c
     )
     final = next(m for m in events if m["type"] == "transcription.completed")
     live = [f for f in frames if onset * 1000 < f["t"] - start < duration * 1000]
+    # All cross-process latencies are measured in browser time or as RTT.
+    # Only compare to the particular partial that reached this browser.
+    semantic = [
+        e
+        for e in events
+        if e["type"] == "listener.reaction" and e["phase"] == "listening"
+    ]
+    pairs = [e for e in semantic if e.get("pair_ms", 0) > 0]
+    sent = next(
+        e["stamp"]
+        for e in events
+        if e["type"] == "user.speech.started" and e.get("out")
+    )
+    ack = next(
+        e["stamp"]
+        for e in events
+        if e["type"] == "user.speech.started" and not e.get("out")
+    )
+    meaningful = next(
+        (p["stamp"] - start for p in partials if len(p["text"].split()) >= 3), None
+    )
+    if os.getenv("QA_INSPECT_SYNTHETIC"):
+        for e in semantic:
+            print(
+                e["audio_end"],
+                e["attitude"],
+                e.get("reason"),
+                next(
+                    (
+                        x["text"][-75:]
+                        for x in partials
+                        if x["audio_end"] == e["audio_end"]
+                    ),
+                    "repeat",
+                ),
+                flush=True,
+            )
     mod = []
     word = []
+    render = []
+    first_movement = None
     found = set()
     for m in events:
         if m["type"] != "listener.reaction" or m["phase"] != "listening":
@@ -121,8 +161,17 @@ window.readClip=b=>{const ctx=testAudio;const raw=Uint8Array.from(atob(b),x=>x.c
         )
         if not visible or a not in ("concerned", "relieved", "happy"):
             continue
-        partial = next(x for x in partials if x["audio_end"] == m["audio_end"])
+        partial = next((x for x in partials if x["audio_end"] == m["audio_end"]), None)
+        # A confirmation on fresh PCM may not be a new caption. Count the
+        # latency from the first observation instead of dropping those frames.
+        if partial is None:
+            partial = next(
+                x for x in reversed(partials) if x["audio_end"] < m["audio_end"]
+            )
+        render.append(visible["t"] - m["stamp"])
         mod.append(visible["t"] - partial["stamp"])
+        if first_movement is None:
+            first_movement = visible["t"] - start - onset * 1000
         found.add(a)
         if a == "concerned" and "bêtise" in partial["text"].lower() and len(word) == 0:
             word.append(visible["t"] - word_end)
@@ -137,6 +186,14 @@ window.readClip=b=>{const ctx=testAudio;const raw=Uint8Array.from(atob(b),x=>x.c
     data: dict = dict(
         enabled=enabled,
         attention=attention,
+        first_movement=first_movement,
+        capture=levels[first][0] - page_start - onset * 1000,
+        useful=meaningful,
+        wait_ms=[e["queue_ms"] for e in pairs],
+        pair_ms=[e["pair_ms"] for e in pairs],
+        reread_ms=[e["context_ms"] for e in pairs if e.get("context_ms")],
+        websocket_rtt_ms=ack - sent,
+        render_ms=render,
         visible=mod,
         word=word,
         attitudes=sorted(found),
@@ -169,7 +226,20 @@ window.readClip=b=>{const ctx=testAudio;const raw=Uint8Array.from(atob(b),x=>x.c
         ],
     )
     print(
-        {k: v for k, v in data.items() if k not in ("decisions", "plans")}, flush=True
+        {
+            k: v
+            for k, v in data.items()
+            if k
+            not in (
+                "decisions",
+                "plans",
+                "pair_ms",
+                "wait_ms",
+                "reread_ms",
+                "websocket_rtt_ms",
+            )
+        },
+        flush=True,
     )
     logs.append(data)
     (out / os.getenv("QA_REPORT", "benchmark.json")).write_text(
@@ -178,9 +248,15 @@ window.readClip=b=>{const ctx=testAudio;const raw=Uint8Array.from(atob(b),x=>x.c
     if enabled:
         assert any(e and e["turn"] > 0 for e in data["plans"]), data["plans"]
         assert {"concerned", "relieved", "happy"} <= found, data["decisions"]
+        if os.getenv("GNM_REACTIONS") != "minilm":
+            assert all(f["smile"] < 0.01 for f in live if f["t"] < word_end), (
+                "premature smile"
+            )
         assert {"curious", "relieved"} <= set(data["speaker"]), data["speaker"]
         assert not any(
-            m["type"] == "listener.reaction" and m.get("engine") != "MiniLM"
+            m["type"] == "listener.reaction"
+            and m.get("engine")
+            != ("MiniLM" if os.getenv("GNM_REACTIONS") == "minilm" else "Horizon")
             for m in events
         ), data["decisions"]
         if os.getenv("QA_INSPECT_SYNTHETIC"):
@@ -206,6 +282,11 @@ if __name__ == "__main__":
                 "--autoplay-policy=no-user-gesture-required",
             ]
         )
+        failures = []
         for mode in os.getenv("QA_MODES", "1010"):
-            trial(b, base, mode == "1")
+            try:
+                trial(b, base, mode == "1")
+            except AssertionError as exc:
+                failures.append(str(exc))
         b.close()
+        assert not failures, failures

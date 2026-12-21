@@ -20,7 +20,15 @@ for enabled in (False, True):
             "adaptive" if enabled else "classic", "cold" if cold else "warm", len(rows)
         )
         for k in [
+            "capture",
             "attention",
+            "first_movement",
+            "useful",
+            "wait_ms",
+            "pair_ms",
+            "reread_ms",
+            "websocket_rtt_ms",
+            "render_ms",
             "visible",
             "word",
             "first_audio",
@@ -33,7 +41,7 @@ for enabled in (False, True):
         ]:
             vals = []
             for row in rows:
-                x = row["frame_ms"][2] if k == "frame_p95" else row[k]
+                x = row["frame_ms"][2] if k == "frame_p95" else row.get(k)
                 if x is not None:
                     vals.extend(x if isinstance(x, list) else [x])
             if vals:

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { natural, type Reactions } from "./reactions";
+import { expressive, maxGain, natural, type Reactions } from "./reactions";
 import { ReactionDebug } from "./ReactionDebug";
 export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
   const [s, set] = useState(rx.settings),
@@ -9,7 +9,10 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
     rx.settings = next;
     set(next);
     try {
-      localStorage.setItem("reactions:" + id, JSON.stringify(next));
+      localStorage.setItem(
+        "reactions:" + id,
+        JSON.stringify({ ...next, version: 2 }),
+      );
     } catch {}
   }
   useEffect(() => {
@@ -42,9 +45,18 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
             Presence
             <select
               value={
-                s.listen === s.speak && s.listen === s.frequency ? s.listen : ""
+                s.listen === expressive.listen &&
+                s.speak === expressive.speak &&
+                s.frequency === expressive.frequency
+                  ? "expressive"
+                  : s.listen === s.speak &&
+                      s.listen === s.frequency &&
+                      (s.listen === 0.6 || s.listen === 1)
+                    ? s.listen
+                    : ""
               }
               onChange={(e) => {
+                if (e.target.value === "expressive") return save(expressive);
                 const v = Number(e.target.value);
                 save({ listen: v, speak: v, frequency: v });
               }}
@@ -54,7 +66,7 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
               </option>
               <option value="0.6">Discreet</option>
               <option value="1">Natural</option>
-              <option value="1.3">Expressive</option>
+              <option value="expressive">Expressive</option>
             </select>
           </label>
           {(["listen", "speak", "frequency"] as const).map((k, i) => (
@@ -64,7 +76,7 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
               <input
                 type="range"
                 min={0}
-                max={1.5}
+                max={maxGain[k]}
                 step={0.05}
                 value={s[k]}
                 onChange={(e) => save({ [k]: +e.target.value })}

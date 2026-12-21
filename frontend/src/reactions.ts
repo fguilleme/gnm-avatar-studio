@@ -7,6 +7,8 @@ export const natural = {
   frequency: 1,
   patience: 1300,
 };
+export const expressive = { listen: 1.75, speak: 1.55, frequency: 1.5 };
+export const maxGain = { listen: 2, speak: 2, frequency: 1.5 };
 const range = (x: number, lo: number, hi: number) =>
   Number.isFinite(x) && x >= lo && x <= hi;
 type Accent = {
@@ -168,6 +170,7 @@ function sampleCue(cue: Cue, time: number, out: Weights) {
 export class Reactions {
   settings = { ...natural };
   server = true;
+  semanticGesturesOnly = false;
   get enabled() {
     return this.server && this.settings.enabled;
   }
@@ -178,6 +181,10 @@ export class Reactions {
   revision = 0;
   attitude = "attentive";
   secondary = "";
+  nuance = "";
+  decision = "";
+  labels = "";
+  timing = "";
   private layer?: Layer;
   gesture = "none";
   reason = "";
@@ -196,11 +203,20 @@ export class Reactions {
     this.clear();
     this.settings = { ...natural };
     this.server = true;
+    this.semanticGesturesOnly = false;
     this.engine = "";
     try {
       const s = JSON.parse(localStorage.getItem("reactions:" + id) || "{}");
       for (const k of ["listen", "speak", "frequency"] as const)
-        if (range(s[k], 0, 1.5)) this.settings[k] = s[k];
+        if (range(s[k], 0, maxGain[k])) this.settings[k] = s[k];
+      // The old preset stored just three equal gains. Preserve custom mixes.
+      if (
+        s.version == null &&
+        s.listen === 1.3 &&
+        s.speak === 1.3 &&
+        s.frequency === 1.3
+      )
+        Object.assign(this.settings, expressive);
       if (typeof s.enabled === "boolean") this.settings.enabled = s.enabled;
       if (s.patience === 2100) this.settings.patience = 2100;
     } catch {}
@@ -234,6 +250,7 @@ export class Reactions {
   };
   clear() {
     this.secondary = "";
+    this.nuance = this.decision = this.labels = this.timing = "";
     this.layer = undefined;
     this.phase = "idle";
     this.turn = 0;
@@ -332,7 +349,12 @@ export class Reactions {
       if (!this.active)
         this.floor = 0.96 * this.floor + 0.04 * Math.min(0.009, x);
       if (this.active && gap > 160 && gap < 420 && this.voiced > 620) {
-        if (this.accent && this.attitude !== "concerned")
+        if (
+          this.accent &&
+          !["compassion", "concerned"].includes(this.attitude) &&
+          !this.semanticGesturesOnly &&
+          !this.engine.startsWith("Horizon")
+        )
           this.beat("nod", t, 0.48);
         this.voiced = 0;
       }
@@ -358,6 +380,23 @@ export class Reactions {
       return reject("turn / phase / revision");
     if (
       !valid(m) ||
+      (m.nuance !== undefined &&
+        (typeof m.nuance !== "string" ||
+          (m.nuance !== "" &&
+            (!Object.hasOwn(compatible, m.attitude) ||
+              !Object.hasOwn(compatible[m.attitude], m.nuance))))) ||
+      (m.reason !== undefined &&
+        (typeof m.reason !== "string" || !/^[a-z -]{1,48}$/.test(m.reason))) ||
+      (m.labels !== undefined &&
+        (!Array.isArray(m.labels) ||
+          m.labels.length > 28 ||
+          !m.labels.every(
+            (v: unknown) => typeof v === "string" && /^[a-z]{1,22}$/.test(v),
+          ))) ||
+      ![m.queue_ms ?? 0, m.pair_ms ?? 0, m.context_ms ?? 0].every((v) =>
+        range(v, 0, 900),
+      ) ||
+      (m.correction !== undefined && typeof m.correction !== "boolean") ||
       typeof m.gesture !== "string" ||
       !Object.hasOwn(gestures, m.gesture) ||
       !range(m.attack_ms, 120, 300) ||
@@ -386,13 +425,38 @@ export class Reactions {
     this.reason = "";
     this.engine = m.engine ?? "rules";
     this.latency = m.latency_ms ?? 0;
+    this.decision = m.reason ?? "";
+    this.labels = (m.labels ?? []).slice(0, 3).join(" · ");
+    this.timing = m.pair_ms
+      ? `Queue ${Math.round(m.queue_ms ?? 0)} · Duo ${Math.round(m.pair_ms)} · Context ${Math.round(m.context_ms ?? 0)} ms`
+      : "";
     const same = m.attitude === this.attitude && t < this.until;
-    if (!same || Math.abs(this.strength - m.intensity) > 0.05) {
+    if (
+      !same ||
+      Math.abs(this.strength - m.intensity) > 0.05 ||
+      this.nuance !== (m.nuance ?? "")
+    ) {
+      this.nuance = m.nuance ?? "";
       const previous = this.target;
       const settled = t - this.at >= this.attack;
       this.at = t;
       this.from = { ...this.pose };
       this.target = facialTarget(m.attitude, m.intensity);
+      // A simultaneous semantic nuance is part of the target itself, unlike
+      // the fading carry-over from a previous clause. No extra gesture or jaw.
+      if (this.nuance) {
+        const other = facialTarget(this.nuance, m.intensity);
+        for (const k of new Set([
+          ...Object.keys(this.target),
+          ...Object.keys(other),
+        ])) {
+          if (!/brow_|^lid_tightener_|^cheek_raiser_|^lip_corner_/.test(k))
+            continue;
+          const share = k.startsWith("lip_") ? 0.14 : 0.28;
+          this.target[k] =
+            (1 - share) * (this.target[k] || 0) + share * (other[k] || 0);
+        }
+      }
       // Start immediately. A reversal needs more time to travel than a
       // first response or a small correction of the same expression.
       const changing =
@@ -405,6 +469,7 @@ export class Reactions {
       this.layer = undefined;
       if (
         m.intensity >= 0.25 &&
+        !m.correction &&
         changing &&
         settled &&
         this.strength >= 0.25 &&
@@ -418,6 +483,7 @@ export class Reactions {
           t / 1000,
         );
       } else if (
+        !m.correction &&
         same &&
         prior &&
         m.intensity >= 0.25 &&
@@ -438,7 +504,14 @@ export class Reactions {
     this.until = t + this.attack + m.hold_ms;
     this.release = Math.max(650, m.release_ms);
     this.attitude = m.attitude;
-    if (!same || m.gesture === "recoil")
+    if (
+      !m.correction &&
+      (!same ||
+        m.gesture === "recoil" ||
+        (m.gesture !== "none" &&
+          this.gesture === "none" &&
+          m.reason?.startsWith("confirmed ")))
+    )
       this.beat(m.gesture, t, m.gesture === "slow_blink" ? 1 : 0.8);
     return true;
   }
@@ -454,6 +527,7 @@ export class Reactions {
       return;
     this.phase = "speaking";
     this.secondary = "";
+    this.nuance = this.decision = this.labels = this.timing = "";
     this.layer = undefined;
     this.active = false;
     this.contact = 0;
@@ -496,6 +570,7 @@ export class Reactions {
   }
   end(t = performance.now()) {
     this.secondary = "";
+    this.nuance = this.decision = this.labels = this.timing = "";
     this.clip = undefined;
     this.phase = "thinking";
     this.finalAt = -Infinity;
@@ -510,12 +585,14 @@ export class Reactions {
     if (!this.enabled || this.phase === "idle") return;
     const speaking = this.phase === "speaking";
     const gain = speaking ? this.settings.speak : this.settings.listen,
+      // Higher face gains must not reverse eye contact or exaggerate head motion.
+      motionGain = Math.min(gain, 1.3),
       age = t - this.onset;
     const contact = (this.contact =
       this.active && (this.phase === "listening" || this.phase === "armed")
         ? smooth(clamp(age / 130)) *
           (1 - smooth(clamp((t - this.lastVoice - 610) / 490))) *
-          gain
+          motionGain
         : 0);
     const follow = contact * smooth(clamp((age - 85) / 200)) * head;
     if (!p.yaw) o.yaw = (o.yaw || 0) * (1 - 0.76 * follow);
@@ -544,7 +621,13 @@ export class Reactions {
       const fade = 1 - smooth(clamp((t - this.until) / this.release));
       for (const key in this.pose) this.pose[key] *= fade;
     }
-    const apply = (w: Weights, k: number, side = 1, headGain = k) => {
+    const apply = (
+      w: Weights,
+      k: number,
+      side = 1,
+      headGain = k,
+      boost = 0,
+    ) => {
       for (const key in w) {
         if (
           !w[key] ||
@@ -553,6 +636,15 @@ export class Reactions {
         )
           continue;
         let v = w[key] * k;
+        // Ease the extra drive into the remaining range, not a hard plateau.
+        if (
+          boost > 0 &&
+          /brow_|^cheek_|^lid_|^upper_lid_|^lip_corner_/.test(key)
+        ) {
+          const room = 1 - (o[key] || 0) - v;
+          if (room > 0) v += room * Math.tanh((w[key] * boost) / room);
+          else v = Math.max(0, 1 - (o[key] || 0));
+        }
         if (key === "roll" || key === "pitch" || key === "yaw") {
           if (p[key]) continue;
           v = w[key] * headGain * head * (key === "roll" ? side : 1);
@@ -591,7 +683,13 @@ export class Reactions {
     const elapsed = t - this.gAt;
     // Surprise leads the concern rather than fighting it on the same brows.
     const recoil = name === "recoil" ? recoilPulse(elapsed) : 0;
-    apply(this.pose, gain * (1 - recoil));
+    apply(
+      this.pose,
+      motionGain * (1 - recoil),
+      1,
+      motionGain * (1 - recoil),
+      (gain - motionGain) * (1 - recoil),
+    );
     if (name === "none") return;
     const duration = gestureDuration(name),
       u = elapsed / duration;
@@ -599,7 +697,7 @@ export class Reactions {
       this.gesture = "none";
       return;
     }
-    const level = this.gLevel * gain;
+    const level = this.gLevel * motionGain;
     const k =
       level *
       (name === "recoil"

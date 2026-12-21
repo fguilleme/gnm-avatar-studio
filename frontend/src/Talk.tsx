@@ -480,6 +480,7 @@ export default function Talk({
             capable.current = m.reaction_protocol === 1;
             rx.server = m.reaction_engine !== "off";
             rx.engine = m.reaction_engine || "acoustic only";
+            rx.semanticGesturesOnly = rx.engine.startsWith("Horizon");
             canPreview.current = m.preview_hz === 16000;
             V(m.voices);
             if (m.voices.length && !m.voices.includes(selectedVoice.current)) {
