@@ -66,11 +66,69 @@ for (const dir of library) {
   assert.equal(issues.numErrors + issues.numWarnings, 0);
 }
 const { styles, cards, groom } = await import("./src/hair.ts");
-assert.equal(new Set(styles).size, 17);
+assert.equal(new Set(styles).size, 18);
 const grid = Array.from({ length: 33 }, () => Array(64).fill(96));
 const points = (params) =>
   cards(grid, { ...groom, style: "long", ...params }, true).attributes.position
     .array;
+// Dedicated fringes reach the forehead, independent of the legacy curtains.
+assert(styles.includes("softBob"));
+for (const mobile of [true, false]) {
+  const make = (o) =>
+    cards(grid, { ...groom, style: "softBob", fringe: 100, ...o }, mobile);
+  const bare = make({ fringe: 0 });
+  const stats = (options) => {
+    const g = make(options),
+      { position: p, color: c, uv, flex } = g.attributes;
+    assert(p.count > bare.attributes.position.count);
+    if (!options.density)
+      assert.deepEqual(
+        p.array.subarray(0, bare.attributes.position.array.length),
+        bare.attributes.position.array,
+      );
+    assert(g.index.array.every((k) => k < p.count));
+    assert(p.array.every(Number.isFinite));
+    assert(g.index.count / 3 < (mobile ? 43000 : 96000));
+    const ends = [];
+    let cover = 0;
+    for (let i = bare.attributes.position.count; i < p.count; i += 2) {
+      const x = (p.getX(i) + p.getX(i + 1)) / 2,
+        y = (p.getY(i) + p.getY(i + 1)) / 2;
+      if (uv.getY(i) === 1) assert.equal(flex.getX(i), 0);
+      if (uv.getY(i) === 0) ends.push([x, y]);
+      if (
+        Math.abs(x) < 0.018 &&
+        y < 0.032 &&
+        p.getZ(i) > 0.082 &&
+        c.getW(i) > 0.28
+      )
+        cover++;
+    }
+    assert(ends.length > 20);
+    return {
+      cover,
+      x: ends.reduce((a, b) => a + b[0], 0) / ends.length,
+      y: ends.reduce((a, b) => a + b[1], 0) / ends.length,
+    };
+  };
+  const full = stats({ fringeMode: "full", bangs: 108 });
+  assert(full.cover > 12, "fringe should cover centre forehead");
+  assert(stats({ fringeMode: "full", bangs: 52 }).y > full.y + 0.012);
+  assert(stats({ fringeMode: "swept", fringeDirection: -50 }).x < -0.023);
+  assert(stats({ fringeMode: "swept", fringeDirection: 50 }).x > 0.023);
+  stats({
+    fringeMode: "full",
+    density: 120,
+    length: 145,
+    sides: 150,
+    back: 150,
+    ear: 100,
+    wave: 22,
+    wavelength: 35,
+    radius: 16,
+    frequency: 9,
+  });
+}
 // Do not accept a small cap that stops above both ears. Measure opaque
 // coverage on both sides, not just the transparent tips of the longest cards.
 for (const mobile of [true, false]) {

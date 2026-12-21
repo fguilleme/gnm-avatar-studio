@@ -1,13 +1,17 @@
 import { useState } from "react";
 import { groom, type Groom } from "./hair";
 const sections: Record<string, [keyof Groom, string, number, number][]> = {
+  "Fringe tuning": [
+    ["bangs", "Bangs length", 15, 155],
+    ["fringe", "Bangs coverage", 0, 100],
+    ["fringeDirection", "Fringe direction", -65, 65],
+  ],
   Length: [
     ["length", "Overall length", 40, 145],
     ["front", "Front length", 55, 140],
     ["sides", "Side length", 45, 150],
     ["back", "Back length", 40, 150],
     ["crown", "Crown length", 65, 155],
-    ["bangs", "Bangs length", 15, 155],
   ],
   Volume: [
     ["volume", "Global volume", 35, 170],
@@ -35,8 +39,6 @@ const sections: Record<string, [keyof Groom, string, number, number][]> = {
     ["temple", "Temple recession", -25, 45],
     ["part", "Parting position", -80, 80],
     ["direction", "Parting direction", -40, 80],
-    ["fringe", "Bangs coverage", 0, 100],
-    ["fringeDirection", "Fringe direction", -65, 65],
     ["sweep", "Side sweep", -65, 65],
     ["ear", "Ear coverage", 0, 100],
     ["asym", "Asymmetry", -60, 60],
@@ -83,6 +85,47 @@ export function HairStudio({
   const family = h.style === "auto" ? style : h.style;
   return (
     <div className="identity">
+      <label>
+        Fringe
+        <select
+          aria-label="Fringe"
+          disabled={family === "bald" || family === "buzz"}
+          value={
+            !h.fringe
+              ? "none"
+              : h.fringeMode === "swept"
+                ? h.fringeDirection > 0
+                  ? "right"
+                  : "left"
+                : h.fringeMode || "curtain"
+          }
+          onChange={(e) => {
+            const mode = e.target.value;
+            if (mode === "none") return on({ fringe: 0 });
+            if (mode === "full" || mode === "curtain")
+              return on({
+                fringeMode: mode,
+                fringe: 100,
+                bangs: 108,
+                fringeDirection: 0,
+              });
+            const side = mode === "left" ? -1 : 1;
+            on({
+              fringeMode: "swept",
+              fringe: 95,
+              bangs: 108,
+              fringeDirection: 50 * side,
+              part: -55 * side,
+            });
+          }}
+        >
+          <option value="none">None</option>
+          <option value="curtain">Curtain</option>
+          <option value="full">Full bangs</option>
+          <option value="left">Side sweep · left</option>
+          <option value="right">Side sweep · right</option>
+        </select>
+      </label>
       <label className="check">
         <input type="checkbox" checked={fine} onChange={() => F(!fine)} /> Fine
         adjustment
@@ -97,7 +140,9 @@ export function HairStudio({
               onChange={(e) => {
                 const [w, r, frequency] = curl[e.target.value];
                 on({
-                  wave: w - (/wavy/i.test(family) ? 10 : 0),
+                  wave:
+                    w -
+                    (family === "softBob" ? 6 : /wavy/i.test(family) ? 10 : 0),
                   radius: r - (family.endsWith("Curly") ? 8 : 0),
                   frequency,
                 });
@@ -157,7 +202,12 @@ export function HairStudio({
       >
         Save look
       </button>{" "}
-      <button disabled={!saved} onClick={() => saved && on(JSON.parse(saved))}>
+      <button
+        disabled={!saved}
+        onClick={() =>
+          saved && on({ fringeMode: groom.fringeMode, ...JSON.parse(saved) })
+        }
+      >
         Load look
       </button>
     </div>

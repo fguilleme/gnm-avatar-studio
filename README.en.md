@@ -142,6 +142,8 @@ On a fresh Pod, run the installer in the root terminal without `sudo` to preserv
 
 With an empty library, Hazel is ready to talk on first launch. Edit her short copper hair and makeup in **Hair Studio** and **Makeup**. Existing avatars are never replaced. To add her after updating, run `python3 app/deploy/sample.py --add` from the installation directory. If Hazel is in the trash, restore her in Studio.
 
+In **Hair Studio**, use **Estimate from photo** to re-estimate an existing avatar’s haircut. If both ends are visible near the shoulders and hair sweeps across the forehead, Studio may suggest **Soft layered bob**. You can also select this cut manually. Use **Fringe** for **Full bangs**, curtains or a side sweep towards the left or right of the image. **Fringe tuning** adjusts length, coverage and direction. Settings are per avatar in this browser; the original GLB is unchanged.
+
 [Editable avatar and portrait](examples/hazel/) · [Styled GLB with hair and makeup](examples/Hazel.glb)
 
 ![Hazel: source portrait and two views of the 3D avatar](docs/hazel.jpg)

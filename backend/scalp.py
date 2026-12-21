@@ -117,6 +117,33 @@ def infer(rgb, seg):
         direction=round(25 + flow * 48),
         volume=round(np.clip(94 + 35 * (width - 1.25), 74, 135)),
     )
+    # Compare outer forehead patches: a side sweep can miss the centre entirely.
+    left, right = [
+        share((X * side > 0.15) & (X * side < 0.46) & (Y > -0.01) & (Y < 0.17))
+        for side in (-1, 1)
+    ]
+    cropped = bool(y.max() >= len(hair) - 3)
+    ends = []
+    for side in (-1, 1):
+        fall = Y[hair & (X * side > 0.42) & (X * side < 1.2)]
+        if fall.size > 0.045 * w * height:
+            ends.append(np.percentile(fall, 98))
+    shoulder = bool(
+        not cropped
+        and len(ends) == 2
+        and min(ends) > 1.08
+        and max(ends) < 1.46
+        and abs(ends[0] - ends[1]) < 0.21
+    )
+    if max(left, right) > 0.38 and abs(left - right) > 0.24 and fringe < 0.6:
+        side = -1 if left > right else 1
+        settings.update(
+            fringeMode="swept",
+            fringeDirection=50 * side,
+            part=-55 * side,
+            fringe=round(min(96, 65 + max(left, right) * 40)),
+            bangs=108,
+        )
     texture = "curly" if curl > 0.54 else "wavy" if curl > 0.27 else "straight"
     return dict(
         length_class=length,
@@ -125,7 +152,8 @@ def infer(rgb, seg):
         texture=texture,
         turn_score=round(curl, 3),
         evidence="visible mask + gradient directions; inferred geometry",
-        cropped=bool(y.max() >= len(hair) - 3),
+        cropped=cropped,
+        shoulder_length=shoulder,
     )
 
 
@@ -139,5 +167,13 @@ def suggestion(rgb, seg):
         "medium": ["medium", "wavy", "mediumCurly"],
         "short": ["crop", "shortWavy", "shortCurly"],
     }[size][["straight", "wavy", "curly"].index(data["texture"])]
+    settings = data["settings"]
+    if (
+        data["shoulder_length"]
+        and settings.get("fringeMode") == "swept"
+        and data["texture"] != "curly"
+    ):
+        style = "softBob"
+        settings.update(wavelength=150, volume=min(104, settings["volume"]))
     data["style"] = style
     return data

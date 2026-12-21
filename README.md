@@ -120,6 +120,8 @@ Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variab
 
 Sur une bibliothèque vide, Hazel est prête à parler dès la première ouverture. Sa coupe courte rousse et son maquillage restent modifiables dans **Hair Studio** et **Makeup**. Les avatars existants ne sont pas remplacés. Pour l’ajouter après une mise à jour, depuis le dossier d’installation : `python3 app/deploy/sample.py --add`. Si Hazel est dans la corbeille, restaurez-la depuis Studio.
 
+Dans **Hair Studio**, utilisez **Estimate from photo** pour réestimer la coupe d’un avatar existant. Si les deux pointes sont visibles près des épaules et qu’une mèche traverse le front, Studio peut proposer **Soft layered bob**. Vous pouvez aussi choisir ce carré manuellement. **Fringe** propose une frange droite (**Full bangs**), rideau ou balayée à gauche ou à droite de l’image. **Fringe tuning** ajuste longueur, couverture et direction. Ces réglages restent propres à cet avatar dans ce navigateur ; le GLB d’origine ne change pas.
+
 [Avatar éditable et portrait](examples/hazel/) · [GLB avec coiffure et maquillage](examples/Hazel.glb)
 
 ![Hazel : portrait source et deux vues de l’avatar 3D](docs/hazel.jpg)

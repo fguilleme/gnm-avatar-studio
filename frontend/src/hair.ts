@@ -9,6 +9,7 @@ export const labels: Record<string, string> = {
   shortCurly: "Short curly",
   bob: "Bob",
   lob: "Long bob",
+  softBob: "Soft layered bob",
   medium: "Medium straight",
   wavy: "Medium wavy",
   mediumCurly: "Medium curly",
@@ -47,6 +48,7 @@ export const groom = {
   lineWidth: 0,
   part: 0,
   direction: 25,
+  fringeMode: "curtain",
   fringe: 0,
   fringeDirection: 0,
   sweep: 0,
@@ -74,6 +76,21 @@ export const groom = {
   volume: 100,
 };
 export type Groom = typeof groom;
+export const softBobLook: Partial<Groom> = {
+  style: "softBob",
+  length: 100,
+  sides: 100,
+  part: 55,
+  ear: 96,
+  volume: 97,
+  wave: 0,
+  wavelength: 150,
+  radius: 0,
+  fringeMode: "swept",
+  fringe: 95,
+  bangs: 108,
+  fringeDirection: -50,
+};
 const tau = 2 * Math.PI,
   { sin, cos } = Math;
 function seeded() {
@@ -97,10 +114,12 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     tied = ["pony", "bun", "tied"].includes(style),
     buzz = style === "buzz",
     short = buzz || style === "crop" || style.startsWith("short"),
-    bob = style === "bob" || style === "lob";
+    softBob = style === "softBob",
+    bob = softBob || style === "bob" || style === "lob",
+    explicit = h.fringeMode === "full" || h.fringeMode === "swept";
   const curly = style.endsWith("Curly"),
     wavy = style.endsWith("Wavy") || style === "wavy";
-  const wave = Math.max(0, (wavy ? 10 : 0) + h.wave),
+  const wave = Math.max(0, (softBob ? 6 : wavy ? 10 : 0) + h.wave),
     radius = Math.max(0, (curly ? 8 : 0) + h.radius);
   const color = new T.Color(h.color || "#59351f"),
     root = h.root ? new T.Color(h.root) : color.clone().multiplyScalar(0.69),
@@ -120,6 +139,16 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
       cos(a) * sin(t),
     ).multiplyScalar(r);
   }
+  // Leave room for cheek sections and bangs even at maximum curl/density.
+  const maxFallSteps = softBob
+    ? mobile
+      ? 48
+      : 68
+    : mobile
+      ? explicit
+        ? 60
+        : 78
+      : 88;
   function ribbon(
     path: (t: number) => T.Vector3,
     width: number,
@@ -139,7 +168,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             ? 15
             : 19
           : Math.min(
-              fall ? (mobile ? 78 : 88) : mobile ? 36 : 40,
+              fall ? maxFallSteps : mobile ? 36 : 40,
               Math.ceil((fall ? 24 : 17) + cycles * (mobile ? 7 : 7.6)),
             );
     const previous = new T.Vector3();
@@ -207,7 +236,15 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         (baseLayer
           ? 0.55 + 0.45 * Math.min(1, t * 5)
           : 0.065 + 0.935 * T.MathUtils.smoothstep(t, 0, 0.19)) *
-        (1 - (baseLayer ? 0.34 : 0.91) * t ** (fall ? 4 : 3));
+        (1 -
+          (baseLayer
+            ? 0.34
+            : fringe && explicit
+              ? 0.48
+              : softBob && fall
+                ? 0.42
+                : 0.91) *
+            t ** (fall ? 4 : 3));
       // Taper optical coverage separately from width. The scalp guides point
       // towards the hairline, the little hairs grow in the opposite direction.
       const fine = width < 2;
@@ -217,7 +254,18 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         fine ? 0.56 : hairlineRoot ? 0.29 : 0.12,
       );
       const tipFade =
-        1 - T.MathUtils.smoothstep(t, baseLayer ? 0.82 : fall ? 0.8 : 0.68, 1);
+        1 -
+        T.MathUtils.smoothstep(
+          t,
+          (fringe && explicit) || (softBob && fall)
+            ? 0.85
+            : baseLayer
+              ? 0.82
+              : fall
+                ? 0.8
+                : 0.68,
+          1,
+        );
       const coverage =
         rootFade * tipFade * (fine ? 0.68 : lane === 3 && !fringe ? 0.76 : 1);
       const bendWeight =
@@ -361,7 +409,8 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         p.z += -lateral * side + cos(a) * out;
         return p;
       }
-      const bangs = f > 0.69 && h.fringe > 0 && rand() < h.fringe / 100;
+      const bangs =
+        !explicit && f > 0.69 && h.fringe > 0 && rand() < h.fringe / 100;
       const arc = clamp(
         line *
           (1 +
@@ -478,9 +527,11 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             ? 93
             : style === "lob"
               ? 135
-              : style.startsWith("long")
-                ? 218
-                : 157;
+              : softBob
+                ? 171
+                : style.startsWith("long")
+                  ? 218
+                  : 157;
       const len =
         drop *
         h.length *
@@ -515,6 +566,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             (12 * ear + T.MathUtils.smoothstep(-p.y, 130, 245) * 18) *
             Math.abs(side);
           p.z -= back * T.MathUtils.smoothstep(-p.y, 80, 224) * 30;
+          if (softBob) p.z += back * tail ** 2 * 36;
           return p;
         },
         7.5 + rand() * 5,
@@ -546,7 +598,15 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             0.07 * sin(phase) +
             0.001 * (h.front - 100),
           length =
-            (short ? 0 : style === "pixie" ? 25 : bob ? 65 : 136) *
+            (short
+              ? 0
+              : style === "pixie"
+                ? 25
+                : softBob
+                  ? 152
+                  : bob
+                    ? 65
+                    : 136) *
             h.length *
             h.sides *
             0.0001 *
@@ -698,6 +758,102 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         false,
         0,
         false,
+        false,
+        true,
+      );
+    }
+  }
+  // Overlapping cheek-length sections. Keep the roots on the fitted scalp,
+  // then roll the loose ends inwards without following the jaw into the neck.
+  if (softBob) {
+    const count = Math.round(n * 0.56);
+    for (const sign of [-1, 1])
+      for (let i = 0; i < count; i++) {
+        const v = 1 - ((i + rand()) / count) ** 1.25,
+          start = 0.25 + 0.57 * v,
+          part = h.part * 0.006 + sign * (0.03 + 0.09 * rand()),
+          end = sign * (1.6 - 0.93 * v + 0.004 * (90 - h.ear)),
+          lift = (8 + 14 * rand()) * volume * h.sideVolume * 0.01,
+          length =
+            (174 - 20 * v * v + 17 * (rand() - 0.5)) *
+            h.length *
+            h.sides *
+            0.0001,
+          phase = v * 8 + sign + 0.52 * rand();
+        ribbon(
+          (t) => {
+            const s = clamp(t, 0, 1) * (135 + length),
+              u = Math.min(1, s / 135),
+              fall = Math.max(0, s - 135) / length,
+              angle = part + (end - part) * (1 - (1 - u) ** 1.7),
+              theta = start + (1.54 - start) * u ** 1.5,
+              p = point(
+                angle,
+                theta,
+                0.6 + lift * (smooth(u, 0, 1) + 0.57 * sin(Math.PI * u)),
+              ),
+              bend =
+                wave *
+                sin(phase + (tau * fall * 140) / h.wavelength) *
+                smooth(fall, 0, 0.4);
+            // Let the inner edge turn towards the cheek, not jut out in profile.
+            const frame = smooth(v, 0.56, 1) * smooth(u, 0.64, 1);
+            p.x +=
+              sign *
+              (smooth(u, 0.5, 1) * (2 + 11 * sin(Math.PI * fall)) +
+                bend -
+                (17 + 7 * v) * fall ** 3 * h.tips * 0.01 -
+                frame * (8 + 5 * sin(Math.PI * fall)));
+            p.y -= fall * length;
+            p.z += bend * 0.8 - smooth(fall, 0, 0.8) * (12 + 12 * v);
+            return p;
+          },
+          i % 4 === 0 ? 4 : 11 + rand() * 4,
+          0.68 + 0.53 * rand(),
+          true,
+          1,
+        );
+      }
+  }
+  // Add independent front guides last. Changing bang density must not
+  // resample the cut underneath, including its part and hairline.
+  if (explicit && !buzz && h.fringe > 0) {
+    const sweep = h.fringeMode === "swept",
+      sign = h.fringeDirection > 0 ? 1 : -1,
+      count = Math.round((n * 1.25 * h.fringe) / 100);
+    for (let i = 0; i < count; i++) {
+      const v = (i + rand()) / count,
+        side = v * 2 - 1,
+        start = 0.38 + 0.25 * rand(),
+        root = sweep
+          ? -sign * 0.15 + h.part * 0.004 + 0.13 * side
+          : 0.41 * side + h.part * 0.002,
+        end = sweep
+          ? sign * (0.57 + 0.59 * v + 0.003 * Math.abs(h.fringeDirection))
+          : 0.75 * side + 0.003 * h.fringeDirection,
+        reach =
+          (sweep ? 1.6 + 0.21 * v : 1.55 + 0.085 * side ** 4) +
+          0.0058 * (h.bangs - 108) +
+          0.032 * sin(v * 32) +
+          0.064 * (rand() - 0.5),
+        rise = fit * (sweep ? 3 + 14 * rand() : 7 + 10 * rand()) * volume,
+        phase = rand() * tau;
+      ribbon(
+        (t) => {
+          const u = clamp(t, 0, 1),
+            flow = sweep ? u ** (1.69 - 1.04 * v) : u,
+            angle = root + (end - root) * flow + 0.025 * sin(phase + u * 4) * u,
+            theta =
+              start +
+              (reach - start) * u -
+              (sweep ? 0.14 * v * sin(Math.PI * u) : 0),
+            lift = 0.65 + rise * (smooth(u, 0, 0.65) - 0.56 * u ** 5);
+          return point(angle, theta, lift);
+        },
+        i % 4 === 0 ? 3 : 7 + rand() * 3,
+        0.68 + 0.49 * rand(),
+        false,
+        0,
         false,
         true,
       );

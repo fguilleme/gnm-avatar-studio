@@ -27,7 +27,7 @@ import {
 import { url, View } from "./Stage";
 import { conversation, states, initial, Pose, presets } from "./motion";
 import { Avatar, api, fullscreen } from "./main";
-import { styles, labels, groom, type Groom } from "./hair";
+import { styles, labels, groom, softBobLook, type Groom } from "./hair";
 import { downloadGroom } from "./export";
 import { rigs, lighting } from "./light";
 import { speech } from "./speech";
@@ -487,7 +487,10 @@ export default function Studio({
               <select
                 aria-label="Hairstyle"
                 value={v.hair.style}
-                onChange={(e) => hair({ style: e.target.value })}
+                onChange={(e) => {
+                  const style = e.target.value;
+                  hair(style === "softBob" ? softBobLook : { style });
+                }}
               >
                 <option value="auto">Auto · {current.hair_fit.style}</option>
                 {styles.map((s) => (

@@ -107,6 +107,18 @@ def check(browser, base):
     expect(lips).to_have_value("0")
     page.get_by_text("Hair Studio", exact=True).click()
     expect(style).to_have_value("bob")
+    style.select_option("softBob")
+    fringe = page.get_by_label("Fringe", exact=True)
+    expect(fringe).to_have_value("left")
+    fringe.select_option("full")
+    page.reload()
+    page.wait_for_selector(ready)
+    page.get_by_text("Hair Studio", exact=True).click()
+    expect(style).to_have_value("softBob")
+    expect(fringe).to_have_value("full")
+    for value in ("right", "curtain", "none"):
+        fringe.select_option(value)
+        expect(fringe).to_have_value(value)
     page.close()
     player = browser.new_page(
         viewport={"width": 390, "height": 844},
