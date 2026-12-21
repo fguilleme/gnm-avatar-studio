@@ -13,6 +13,7 @@ export class VoiceGate {
   private quiet = 0;
   private floor = 0.002;
   level = 0;
+  patience = 1300;
   resume() {
     this.prior = [];
     this.recording = [];
@@ -54,7 +55,7 @@ export class VoiceGate {
       return { kind: "start", frames: this.recording.slice() };
     }
     this.recording.push(block);
-    if (this.quiet < 1300 && this.recording.length < 275)
+    if (this.quiet < this.patience && this.recording.length < 275)
       return { kind: "voice" };
     this.locked = true;
     const wav = monoWav(this.recording, this.recording.length * 6400, 16000);

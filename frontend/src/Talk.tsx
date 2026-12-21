@@ -4,6 +4,8 @@ import { configure, type Actor, type Track } from "./Lab";
 import { speech } from "./speech";
 import { Mic } from "lucide-react";
 import { VoiceGate } from "./handsfree";
+import { readPlan, type Plan } from "./reactions";
+import { ReactionSettings } from "./ReactionSettings";
 import { PcmStream } from "./pcm";
 type Mood = { emotion: string; intensity: number };
 function facialMood({ emotion: k, intensity }: Mood) {
@@ -35,6 +37,7 @@ function touchControl(e: React.TouchEvent<HTMLElement>) {
 }
 const params = new URLSearchParams(location.search);
 export default function Talk({
+  rx,
   id,
   setPose,
   list,
@@ -42,6 +45,7 @@ export default function Talk({
   view,
   update,
 }: Actor & {
+  rx: import("./reactions").Reactions;
   list: Avatar[];
   choose: (id: string) => void;
   view: View;
@@ -55,6 +59,7 @@ export default function Talk({
     epoch = useRef(0),
     meter = useRef<HTMLMeterElement>(null),
     releaseMeter = useRef<(() => void) | null>(null),
+    capable = useRef(false),
     canPreview = useRef(false),
     loop = useRef<{ stop: () => void; resume: () => void } | null>(null),
     opening = useRef(false),
@@ -65,7 +70,8 @@ export default function Talk({
     pcm = useRef(new PcmStream()),
     generating = useRef(false),
     hasFullReply = useRef(false),
-    queue = useRef<{ d: Track; b: Blob; meta?: Mood }[]>([]),
+    current = useRef<{ d: Track; plan?: Plan; started: boolean } | null>(null),
+    queue = useRef<{ d: Track; b: Blob; meta?: Mood; plan?: Plan }[]>([]),
     mood = useRef({ emotion: "neutral", intensity: 0.38 });
   const [online, O] = useState(false),
     [auto, setAuto] = useState(false),
@@ -189,6 +195,11 @@ export default function Talk({
       ].includes(type)
     )
       floor.current++;
+    if (type === "user.message" || type === "user.speech.started") {
+      rx.begin(floor.current, type === "user.message");
+      if (capable.current && rx.enabled) data = { ...data, reactions: true };
+    }
+    if (type === "user.speech.ended") rx.finish();
     const lookup = type === "user.message" || type === "user.speech.ended";
     socket.current.send(
       JSON.stringify({
@@ -211,6 +222,7 @@ export default function Talk({
     if (uid.current) send("playback", { utterance_id: uid.current, status });
   }
   function clear() {
+    rx.clear();
     epoch.current++;
     hasFullReply.current = false;
     loop.current?.stop();
@@ -238,6 +250,7 @@ export default function Talk({
     speech.stop();
     URL.revokeObjectURL(url.current);
     queue.current = [];
+    current.current = null;
     pcm.current.reset();
     generating.current = false;
     playing.current = false;
@@ -251,7 +264,10 @@ export default function Talk({
   function finishReply() {
     if (generating.current || playing.current || queue.current.length) return;
     if (loop.current) loop.current.resume();
-    else state("idle");
+    else {
+      rx.clear();
+      state("idle");
+    }
   }
   async function handsFree() {
     if (loop.current) return interrupt();
@@ -276,6 +292,7 @@ export default function Talk({
       if (!current() || !stream) return;
       if (document.hidden || context?.state !== "running")
         return fail("Listening paused. Restart hands-free mode.");
+      rx.arm();
       gate.resume();
       listening = true;
       const track = stream.getAudioTracks()[0];
@@ -343,10 +360,15 @@ export default function Talk({
         channelCountMode: "explicit",
       });
       node.onprocessorerror = () => fail("Microphone interrupted. Try again.");
-      node.port.onmessage = ({ data }: { data: ArrayBuffer }) => {
+      node.port.onmessage = ({ data }) => {
         const ws = socket.current;
         if (!current() || !listening || track.muted || ws?.readyState !== 1)
           return;
+        if (!(data instanceof ArrayBuffer)) {
+          rx.level(data.level);
+          return;
+        }
+        gate.patience = rx.enabled ? rx.settings.patience : 1300;
         const result = gate.feed(data);
         if (meter.current)
           meter.current.value = Math.min(1, Math.sqrt(gate.level * 4));
@@ -377,9 +399,14 @@ export default function Talk({
           ws.send(result.wav);
           return;
         }
-        if (canPreview.current && ws.bufferedAmount < 64000) {
-          for (const frame of result.kind === "start" ? result.frames : [data])
-            ws.send(frame);
+        if (canPreview.current) {
+          for (const frame of result.kind === "start"
+            ? result.frames
+            : [data]) {
+            const ok = ws.bufferedAmount < 64000;
+            rx.sent(frame.byteLength, ok);
+            if (ok) ws.send(frame);
+          }
         }
       };
       context.createMediaStreamSource(stream).connect(node);
@@ -392,15 +419,19 @@ export default function Talk({
   }
   function next() {
     if (playing.current || !queue.current.length) return;
-    const { d, b, meta } = queue.current.shift()!,
+    const { d, b, meta, plan } = queue.current.shift()!,
       a = sound.current!;
-    if (meta) mood.current = facialMood(meta);
+    if (plan && rx.enabled) mood.current = { emotion: "neutral", intensity: 0 };
+    else if (meta) mood.current = facialMood(meta);
+    current.current = { d, plan, started: false };
     playing.current = true;
     uid.current = d.utterance_id;
     URL.revokeObjectURL(url.current);
     a.src = url.current = URL.createObjectURL(b);
-    speech.attach(d);
-    speech.bind(d.utterance_id, a);
+    if (!rx.enabled) {
+      speech.attach(d);
+      speech.bind(d.utterance_id, a);
+    }
     // A timeline describes only one normalized audio clip, not the reply.
     if (!hasFullReply.current) C(d.spoken_text);
     const e = epoch.current;
@@ -446,6 +477,9 @@ export default function Talk({
         turn = m.turn;
         switch (m.type) {
           case "conversation.started":
+            capable.current = m.reaction_protocol === 1;
+            rx.server = m.reaction_engine !== "off";
+            rx.engine = m.reaction_engine || "acoustic only";
             canPreview.current = m.preview_hz === 16000;
             V(m.voices);
             if (m.voices.length && !m.voices.includes(selectedVoice.current)) {
@@ -458,6 +492,9 @@ export default function Talk({
           case "user.speech.started":
             // Capture readiness comes from the recorder, not the WebSocket ack.
             break;
+          case "listener.reaction":
+            rx.receive(m);
+            break;
           case "transcription.partial":
             if (
               rec.current?.state === "recording" ||
@@ -466,6 +503,7 @@ export default function Talk({
               C(m.text);
             break;
           case "transcription.completed":
+            rx.confirmed();
             C(m.text);
             break;
           case "assistant.thinking":
@@ -531,10 +569,16 @@ export default function Talk({
             }
             break;
           }
-          case "assistant.audio.completed":
-            generating.current = false;
-            finishReply();
+          case "assistant.audio.completed": {
+            const n = epoch.current;
+            void chain.then(() => {
+              if (!done && n === epoch.current) {
+                generating.current = false;
+                finishReply();
+              }
+            });
             break;
+          }
           case "assistant.audio.ready": {
             if (seen.has(m.utterance_id)) break;
             seen.add(m.utterance_id);
@@ -549,7 +593,12 @@ export default function Talk({
                   m.segment,
                   d.duration,
                 );
-                queue.current.push({ d, b, meta: m.performance });
+                queue.current.push({
+                  d,
+                  b,
+                  meta: m.performance,
+                  plan: readPlan(m, d.duration),
+                });
                 next();
               } catch {
                 interrupt();
@@ -573,8 +622,14 @@ export default function Talk({
                   d.utterance_id !== m.utterance_id
                 )
                   return;
-                queue.current.push({ d, b });
+                queue.current.push({
+                  d,
+                  b,
+                  meta: m.performance,
+                  plan: readPlan(m, d.duration),
+                });
                 next();
+                if (m.segment + 1 === m.total) generating.current = false;
               })
               .catch(() => {
                 if (n === epoch.current) {
@@ -590,8 +645,8 @@ export default function Talk({
             // committed audio before arming the same capture again.
             if (
               m.scope === "web_turn" ||
-              (m.message?.startsWith("Web search unavailable") ||
-                m.message?.startsWith("Recherche Web indisponible"))
+              m.message?.startsWith("Web search unavailable") ||
+              m.message?.startsWith("Recherche Web indisponible")
             ) {
               pcm.current.reset();
               generating.current = false;
@@ -653,6 +708,7 @@ export default function Talk({
   async function mic() {
     if (rec.current) {
       if (rec.current.state !== "recording") return;
+      rx.finish();
       rec.current.stop();
       R(false);
       state("thinking");
@@ -715,6 +771,7 @@ export default function Talk({
           context?.audioWorklet &&
           context.sampleRate >= 16000
         );
+        rx.arm();
         send("user.speech.started", preview ? { stream: true } : {});
         state("listening");
         P(track.muted ? "Microphone muted" : "Speak now");
@@ -752,10 +809,16 @@ export default function Talk({
                     epoch.current === e &&
                     rec.current === r &&
                     r.state === "recording" &&
-                    ws?.readyState === 1 &&
-                    ws.bufferedAmount < 64000
-                  )
-                    ws.send(data);
+                    ws?.readyState === 1
+                  ) {
+                    if (!(data instanceof ArrayBuffer)) {
+                      rx.level(data.level);
+                      return;
+                    }
+                    const ok = ws.bufferedAmount < 64000;
+                    rx.sent(data.byteLength, ok);
+                    if (ok) ws.send(data);
+                  }
                 };
                 src.connect(node);
               })
@@ -763,6 +826,7 @@ export default function Talk({
                 /* MediaRecorder remains available. */
               });
           const samples = new Float32Array(analyser.fftSize);
+          let meterAt = performance.now();
           const update = () => {
             if (
               e !== epoch.current ||
@@ -773,6 +837,14 @@ export default function Talk({
             analyser.getFloatTimeDomainData(samples);
             let energy = 0;
             for (const x of samples) energy += x * x;
+            const now = performance.now();
+            if (!node)
+              rx.level(
+                Math.sqrt(energy / samples.length),
+                now,
+                Math.min(40, now - meterAt),
+              );
+            meterAt = now;
             if (meter.current)
               meter.current.value = Math.min(
                 1,
@@ -994,14 +1066,31 @@ export default function Talk({
               />{" "}
               Captions
             </label>
+            <ReactionSettings rx={rx} id={id} />
           </div>
         </details>
       </div>
       <audio
         ref={sound}
         onPlaying={() => {
+          const item = current.current;
+          if (!item || item.d.utterance_id !== uid.current) return;
           B(false);
-          state("speaking");
+          if (!item.started) {
+            item.started = true;
+            if (rx.enabled) {
+              try {
+                speech.attach(item.d);
+                speech.bind(item.d.utterance_id, sound.current!);
+                rx.play(item.plan, sound.current!);
+              } catch {
+                interrupt();
+                P("Could not sync audio");
+                return;
+              }
+            }
+            state("speaking");
+          }
           playback("playing");
         }}
         onError={() => {
@@ -1013,6 +1102,9 @@ export default function Talk({
         }}
         onPause={() => playback("paused")}
         onEnded={() => {
+          if (!current.current?.started) return;
+          current.current = null;
+          rx.end();
           playback("ended");
           uid.current = "";
           playing.current = false;

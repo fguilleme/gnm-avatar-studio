@@ -234,6 +234,7 @@ export class Motion {
       look: number;
     },
     cueGain = 1,
+    adaptive = false,
   ) {
     const r = this.rand,
       dt = Math.max(0, Math.min(90, t - this.lastTime));
@@ -261,6 +262,7 @@ export class Motion {
       this.last = p;
     }
     this.interpolate(t);
+    const quiet = adaptive && p.state === "listening";
     const o = this.out;
     for (const k in o) o[k] = 0;
     Object.assign(o, this.base);
@@ -302,7 +304,10 @@ export class Motion {
         t + this.length + 450 + r() * (p.state === "speaking" ? 1350 : 4250);
     }
     const u = clamp((t - this.gestureAt) / this.length),
-      pulse = Math.sin(u * Math.PI) ** 2;
+      pulse =
+        adaptive && (quiet || p.state === "speaking")
+          ? 0
+          : Math.sin(u * Math.PI) ** 2;
     this.breath += dt / this.period;
     if (this.breath > 1) {
       this.breath -= 1;
@@ -314,7 +319,7 @@ export class Motion {
     const listening = p.state === "listening";
     const elapsed = t - this.smileAt;
     const smile =
-      listening && p.emotion === "attentive"
+      !adaptive && listening && p.emotion === "attentive"
         ? smooth(clamp(elapsed / 460)) *
           (1 - smooth(clamp((elapsed - 1250) / 1500)))
         : 0;
@@ -343,9 +348,11 @@ export class Motion {
         breath * 0.29 -
         this.pitch) *
       ease(170);
-    const tilt = listening
-      ? this.direction * (3.3 + 0.4 * breath)
-      : -aside * 1.6;
+    const tilt = quiet
+      ? 0
+      : listening
+        ? this.direction * (3.3 + 0.4 * breath)
+        : -aside * 1.6;
     this.tilt +=
       (tilt * gain +
         this.sign * (listening ? 0.35 : 0.95) * pulse -
@@ -414,6 +421,10 @@ export class Motion {
         o[tension] =
           clamp((o[tension] || 0) + micro * 0.35 + this.cheek * amount * 0.07) *
           open;
+      if (adaptive && (quiet || p.state === "thinking")) {
+        if (!(lip in p.weights)) o[lip] = 0;
+        if (!(cheek in p.weights)) o[cheek] = 0;
+      }
       if (!p.lx && !p.rx)
         o[s + "x"] = limit(
           o[s + "x"] + this.x * amount - 0.038 * h.yaw * (1 - amount) + h.look,
@@ -424,6 +435,11 @@ export class Motion {
         );
     }
     o.breath = breath * amount;
+    if (adaptive && gain === 0) {
+      o.yaw = p.yaw;
+      o.pitch = p.pitch;
+      o.roll = p.roll;
+    }
     return o;
   }
 }

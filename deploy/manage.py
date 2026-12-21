@@ -28,6 +28,7 @@ PY = APP / ".venv/bin/python"
 LOOP = "127.0.0.1"
 ROUTER = "https://openrouter.ai/api/v1"
 DEFAULT = "qwen/qwen3-30b-a3b-instruct-2507"
+JEV_DEFAULT = "jev-1.16.0"
 
 
 def defaults():
@@ -62,6 +63,9 @@ def defaults():
         tts_key=env.get("GNM_TTS_KEY", ""),
         tts_style=env.get("GNM_TTS_STYLE", "default"),
         tts_parallel=int(env.get("GNM_TTS_PARALLEL", "2")),
+        reactions=env.get("GNM_REACTIONS", "local"),
+        jev_model=env.get("GNM_JEV_MODEL", JEV_DEFAULT),
+        typesafe_key=env.get("TYPESAFE_API_KEY", ""),
         url=url,
         key=key,
         model=model,
@@ -123,6 +127,9 @@ def load_settings(data):
     c = json.loads(data)
     c.setdefault("tts_style", "default")
     c.setdefault("tts_parallel", 2)
+    c.setdefault("reactions", "local")
+    c.setdefault("jev_model", JEV_DEFAULT)
+    c.setdefault("typesafe_key", "")
     for name in (
         "gguf",
         "hf_url",
@@ -179,6 +186,26 @@ def validate_url(url, suffix):
 
 
 def validate(c):
+    if c.get("reactions", "local") not in ("off", "local", "typesafe"):
+        sys.exit("reactions must be off, local or typesafe")
+    if (
+        not isinstance(c.get("jev_model", JEV_DEFAULT), str)
+        or not c.get("jev_model", JEV_DEFAULT)
+        or not c.get("jev_model", JEV_DEFAULT).isprintable()
+        or any(ch.isspace() for ch in c.get("jev_model", JEV_DEFAULT))
+        or len(c.get("jev_model", JEV_DEFAULT)) > 128
+    ):
+        sys.exit("Invalid Jev model")
+    if not isinstance(c.get("typesafe_key", ""), str):
+        sys.exit("Invalid TypeSafe API key")
+    if c.get("typesafe_key", "") and (
+        not c["typesafe_key"].isascii()
+        or not c["typesafe_key"].isprintable()
+        or any(ch.isspace() for ch in c["typesafe_key"])
+    ):
+        sys.exit("Invalid TypeSafe API key")
+    if c.get("reactions", "local") == "typesafe" and not c.get("typesafe_key"):
+        sys.exit("Configure TypeSafe API key for typesafe reactions")
     if type(c.get("tts_parallel", 2)) is not int or c.get("tts_parallel", 2) not in (
         1,
         2,
@@ -277,6 +304,17 @@ def environment(c):
         GNM_WHISPER_DEVICE=c["whisper_device"],
         GNM_WHISPER_LANGUAGE=c["language"],
     )
+    return env
+
+
+def reaction_environment(c):
+    """Return reaction settings for the Studio backend only."""
+    env = {
+        "GNM_REACTIONS": c.get("reactions", "local"),
+        "GNM_JEV_MODEL": c.get("jev_model", JEV_DEFAULT),
+    }
+    if env["GNM_REACTIONS"] == "typesafe":
+        env["TYPESAFE_API_KEY"] = c.get("typesafe_key", "")
     return env
 
 
@@ -516,6 +554,7 @@ def supervise(c):
             GNM_PERSONA=c["persona"],
             HF_HUB_OFFLINE="1",
         )
+        extra.update(reaction_environment(c))
         if c["tts_url"]:
             extra.update(tts_environment(c))
         else:

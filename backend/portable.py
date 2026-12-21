@@ -1,16 +1,161 @@
 """Isolate the optional agent and serialize local Whisper inference."""
 
 import asyncio
-import subprocess
-import numpy as np
-import os
-import tempfile
+import itertools
 import json
+import os
+import subprocess
+import tempfile
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
+from queue import Empty, PriorityQueue
 
+import numpy as np
+
+# Keep one native worker, but order work before it enters the executor. A
+# canceled asyncio task cannot interrupt decode() already running in the
+# worker, so final work must be able to jump queued preview work.
 worker = ThreadPoolExecutor(1, thread_name_prefix="studio-whisper")
+_native_queue = PriorityQueue()
+_native_sequence = itertools.count()
+_dispatch_lock = threading.Lock()
+_dispatching = False
+_metrics_lock = threading.Lock()
+_metrics = {
+    "preview_submitted": 0,
+    "final_submitted": 0,
+    "preview_canceled": 0,
+    "final_queue_wait_ms": 0.0,
+    "final_queue_wait_max_ms": 0.0,
+}
+
+
+class _NativeRequest:
+    def __init__(self, fn, args, loop, future, kind):
+        self.fn = fn
+        self.args = args
+        self.loop = loop
+        self.future = future
+        self.kind = kind
+        self.enqueued_at = time.monotonic()
+        self.canceled = threading.Event()
+        self.started = False
+        self.canceled_recorded = False
+
+
+def native_metrics():
+    """Return queue metrics without exposing audio or transcription text."""
+    with _metrics_lock:
+        return dict(_metrics)
+
+
+def _record_submission(kind):
+    with _metrics_lock:
+        _metrics[f"{kind}_submitted"] += 1
+
+
+def _record_canceled(request):
+    if request.kind != "preview":
+        return
+    with _metrics_lock:
+        if request.canceled_recorded:
+            return
+        request.canceled_recorded = True
+        _metrics["preview_canceled"] += 1
+
+
+def _record_start(request):
+    if request.kind != "final":
+        return
+    wait_ms = (time.monotonic() - request.enqueued_at) * 1000.0
+    with _metrics_lock:
+        _metrics["final_queue_wait_ms"] = wait_ms
+        _metrics["final_queue_wait_max_ms"] = max(
+            _metrics["final_queue_wait_max_ms"], wait_ms
+        )
+
+
+def _finish_request(request, result=None, error=None):
+    if request.future.done():
+        return
+    if error is None:
+        request.future.set_result(result)
+    else:
+        request.future.set_exception(error)
+
+
+def _notify_request(request, result=None, error=None):
+    try:
+        request.loop.call_soon_threadsafe(_finish_request, request, result, error)
+    except RuntimeError:
+        # The event loop is already gone; there is no consumer left to notify.
+        pass
+
+
+def _drain_native_queue():
+    global _dispatching
+    while True:
+        with _dispatch_lock:
+            try:
+                _priority, _sequence, request = _native_queue.get_nowait()
+            except Empty:
+                _dispatching = False
+                return
+        try:
+            if request.canceled.is_set():
+                _record_canceled(request)
+                _notify_request(request, error=asyncio.CancelledError())
+                continue
+            request.started = True
+            _record_start(request)
+            try:
+                result = request.fn(*request.args)
+            except BaseException as exc:
+                _notify_request(request, error=exc)
+            else:
+                _notify_request(request, result=result)
+        finally:
+            _native_queue.task_done()
+
+
+def _enqueue(request, priority):
+    global _dispatching
+    with _dispatch_lock:
+        _native_queue.put((priority, next(_native_sequence), request))
+        if not _dispatching:
+            _dispatching = True
+            try:
+                worker.submit(_drain_native_queue)
+            except BaseException:
+                _dispatching = False
+                raise
+
+
+async def _recognize(fn, blob, *, priority):
+    if priority == "final":
+        queue_priority, kind = 0, "final"
+    elif priority == "preview":
+        queue_priority, kind = 10, "preview"
+    else:
+        raise ValueError("priority must be 'final' or 'preview'")
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+    request = _NativeRequest(fn, (blob,), loop, future, kind)
+    _record_submission(kind)
+    _enqueue(request, queue_priority)
+    try:
+        return await future
+    except asyncio.CancelledError:
+        request.canceled.set()
+        _record_canceled(request)
+        raise
+
+
+def whisper_path():
+    return os.getenv("GNM_WHISPER_MODEL") or os.environ["GNM_PREVIEW_WHISPER_MODEL"]
 
 
 @lru_cache(maxsize=1)
@@ -19,7 +164,7 @@ def whisper():
 
     device = os.environ.get("GNM_WHISPER_DEVICE", "cpu")
     return WhisperModel(
-        os.environ["GNM_WHISPER_MODEL"],
+        whisper_path(),
         device=device,
         compute_type="int8" if device == "cpu" else "float16",
         cpu_threads=4,
@@ -39,7 +184,18 @@ def check_whisper():
         condition_on_previous_text=False,
     )
     list(segments)
-    print("Whisper inference OK:", os.environ["GNM_WHISPER_MODEL"], model.model.device)
+    print("Whisper inference OK:", whisper_path(), model.model.device)
+
+
+def _transcribe(audio):
+    segments, _ = whisper().transcribe(
+        audio,
+        language=os.environ.get("GNM_WHISPER_LANGUAGE") or None,
+        vad_filter=True,
+        beam_size=2,
+        condition_on_previous_text=False,
+    )
+    return "".join(s.text for s in segments).strip()
 
 
 def decode(blob):
@@ -72,18 +228,31 @@ def decode(blob):
         return ""
     if len(audio) > 16000 * 63:
         raise ValueError("Audio too long")
-    segments, _ = whisper().transcribe(
-        audio,
-        language=os.environ.get("GNM_WHISPER_LANGUAGE") or None,
-        vad_filter=True,
-        beam_size=2,
-        condition_on_previous_text=False,
-    )
-    return "".join(s.text for s in segments).strip()
+    return _transcribe(audio)
 
 
-async def recognize(blob):
-    return await asyncio.get_running_loop().run_in_executor(worker, decode, blob)
+def decode_pcm(blob, rate=16000):
+    """Decode native signed 16-bit PCM without spawning FFmpeg."""
+    if rate != 16000:
+        raise ValueError("PCM rate must be 16000")
+    if len(blob) % 2:
+        raise ValueError("PCM must contain complete 16-bit samples")
+    audio = np.frombuffer(blob, dtype="<i2").astype(np.float32) / 32768.0
+    if not len(audio):
+        return ""
+    if len(audio) > 16000 * 63:
+        raise ValueError("Audio too long")
+    return _transcribe(audio)
+
+
+async def recognize(blob, *, priority="final"):
+    return await _recognize(decode, blob, priority=priority)
+
+
+async def recognize_pcm(blob, rate=16000, *, priority="preview"):
+    if rate != 16000:
+        raise ValueError("PCM rate must be 16000")
+    return await _recognize(decode_pcm, blob, priority=priority)
 
 
 async def agent_reply(url, body):

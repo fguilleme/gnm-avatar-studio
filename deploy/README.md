@@ -2,6 +2,8 @@
 
 **Français** · [English](../README.en.md)
 
+[Réactions du Player, préparation du classifieur CPU, option Jev et retour au mode historique](../docs/reactions.md).
+
 Création d’avatars 3D à partir d’un portrait, édition de la coiffure et du maquillage, export GLB et Player conversationnel avec synchronisation labiale. Application indépendante, non affiliée à Google.
 
 ## Installation en une commande

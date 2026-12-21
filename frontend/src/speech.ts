@@ -121,7 +121,12 @@ export class Speech {
     this.track = undefined;
     this.measured = {};
   }
-  private sample(o: Weights, frames: Frame[], seconds: number) {
+  private sample(
+    o: Weights,
+    frames: Frame[],
+    seconds: number,
+    adaptive = false,
+  ) {
     const s = this.settings,
       t = (this.time = seconds + s.offset / 1000);
     let lo = 0,
@@ -155,7 +160,16 @@ export class Speech {
         s.coarticulation,
     );
     const mix = ease((t - at + ahead) / Math.max(0.00001, ahead + tail));
-    const close = a.family === "MBP" ? 1 - mix : b.family === "MBP" ? mix : 0;
+    const contact =
+      adaptive &&
+      (["MBP", "FV", "OU"].includes(cur.family) || cur.weights.lip_pucker_l);
+    const close = contact
+      ? 1
+      : a.family === "MBP"
+        ? 1 - mix
+        : b.family === "MBP"
+          ? mix
+          : 0;
     for (const k in o)
       if (oral.test(k))
         o[k] *= k.startsWith("lip_corner") ? 0.28 * (1 - close) : 0;
@@ -200,14 +214,14 @@ export class Speech {
     }
     this.track = t;
   }
-  apply(o: Weights) {
+  apply(o: Weights, adaptive = false) {
     if (
       this.sheet &&
       this.clock &&
       !this.clock.ended &&
       this.sheet.utterance_id === this.clip
     ) {
-      this.sample(o, this.sheet.visemes, this.clock.currentTime);
+      this.sample(o, this.sheet.visemes, this.clock.currentTime, adaptive);
       return;
     }
     if (!this.clock || this.clock.ended || this.track?.clip !== this.clip)

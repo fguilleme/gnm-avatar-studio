@@ -33,6 +33,7 @@ export const defaults: View = {
 };
 export const url = (id: string) => "/api/v1/avatars/" + id + "/";
 export function Stage(props: {
+  rx?: import("./reactions").Reactions;
   children?: React.ReactNode;
   id: string;
   pose: Pose;
@@ -102,6 +103,7 @@ export function Stage(props: {
       meshes: T.SkinnedMesh[] = [];
     let lastHairBuild = -Infinity;
     let skin: T.MeshStandardMaterial | undefined;
+    const closure = new T.Vector2();
     let original: T.Texture | undefined, pigment: T.CanvasTexture | undefined;
     let lastMakeup: Makeup | undefined,
       paintedAt = -Infinity;
@@ -168,7 +170,7 @@ export function Stage(props: {
             m.frustumCulled = false;
             meshes.push(m);
             const mat = m.material as T.MeshStandardMaterial;
-            tissue(mat);
+            tissue(mat, closure);
             if (mat.name === "Skin" && mat.map) {
               skin = mat;
               original = mat.map;
@@ -268,11 +270,13 @@ export function Stage(props: {
           // atlas while adjusting only its strength.
           const built = previous;
           if (
-            built && built !== view.hair &&
+            built &&
+            built !== view.hair &&
             (Object.keys(groom) as (keyof Groom)[]).every(
               (k) => k === "sway" || built[k] === view.hair[k],
             )
-          ) previous = view.hair;
+          )
+            previous = view.hair;
           if (
             previous !== view.hair &&
             (!previous || t - lastHairBuild >= 75)
@@ -297,15 +301,25 @@ export function Stage(props: {
             camera.lookAt(controls.target);
             controls.update();
           }
-          const o = motion.sample(
-            pose,
-            t,
-            Math.atan2(camera.position.x, camera.position.z - 0.045) * 2.1,
-            (camera.position.y - 0.28) * 4,
-            speech.head,
-            speech.settings.head,
-          );
-          speech.apply(o);
+          const rx = latest.current.rx;
+          const x =
+              Math.atan2(camera.position.x, camera.position.z - 0.045) * 2.1,
+            y = (camera.position.y - 0.28) * 4;
+          const o =
+            rx?.demo?.(x, y, speech.settings.head) ??
+            motion.sample(
+              pose,
+              t,
+              x,
+              y,
+              speech.head,
+              speech.settings.head,
+              rx?.enabled,
+            );
+          if (!rx?.demo) {
+            rx?.apply(o, pose, t, speech.settings.head);
+            speech.apply(o, rx?.enabled);
+          }
           // Fit-specific contact envelope. Scale both corners equally to preserve
           // asymmetry, not the jaw, the teeth, or the user's underlying mesh.
           const caps: number[] | undefined = head.userData.smileLimits;
@@ -343,7 +357,11 @@ export function Stage(props: {
             eye.bone.rotation.set((-y / norm) * 0.33, (x / norm) * 0.45, 0);
           }
           if (hairstyle) {
-            strands.step(t, head.quaternion, clamp(view.hair.sway / 100) * 1.65);
+            strands.step(
+              t,
+              head.quaternion,
+              clamp(view.hair.sway / 100) * 1.65,
+            );
             hairstyle.material.wireframe = view.wire;
           }
           for (const m of meshes) {
@@ -353,9 +371,27 @@ export function Stage(props: {
               v[i] = clamp(o[names[i]] || 0);
           }
           controls.update();
+          closure.set(clamp(o.eyes_closed_l || 0), clamp(o.eyes_closed_r || 0));
           renderer.render(scene, camera);
+          rx?.debugFrame?.(o);
           if (el.hasAttribute("data-probe"))
             Object.assign(el, {
+              reaction: rx && {
+                t: performance.now(),
+                phase: rx.phase,
+                active: rx.active,
+                turn: rx.turn,
+                revision: rx.revision,
+                attitude: rx.attitude,
+                gesture: rx.gesture,
+                contact: rx.contact,
+                brow: o.brow_lowerer_l || 0,
+                smile: o.lip_corner_puller_l || 0,
+                eye: o.upper_lid_raiser_l || 0,
+                engine: rx.engine,
+                reason: rx.reason,
+                drops: rx.dropped,
+              },
               sample: [
                 performance.now(),
                 speech.time,

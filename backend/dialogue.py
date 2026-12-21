@@ -1,26 +1,29 @@
 """Private, per-socket bridge to Ani Classic. No global command broadcasts."""
 
 import asyncio
-import subprocess
-import wave
-import uuid
 import io
-import numpy as np
-from concurrent.futures import ThreadPoolExecutor
 import json
-import re
-import time
 import os
-from contextlib import suppress, aclosing
-from . import polystrata, speech_api, web_lookup
+import re
+import subprocess
+import time
+import uuid
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing, suppress
 from typing import Literal
-from fastapi import WebSocketDisconnect, HTTPException
-from pydantic import Field, ValidationError
+
 import httpx
+import numpy as np
+from fastapi import HTTPException, WebSocketDisconnect
+from pydantic import Field, ValidationError
+
+from . import classifier, polystrata, reactions, speech_api, web_lookup
 from .alignment import spoken_form
 from .control import Strict
 from .live_audio import Preview
-from .speech_api import create, VOICES, stream_fr
+from .speaker import Ticket
+from .speech_api import VOICES, create, stream_fr
 
 
 class Performance(Strict):
@@ -46,6 +49,7 @@ class Command(Strict):
     seq: int = Field(gt=0)
     stream: bool = False
     recover: bool = False
+    reactions: bool = False
     type: Literal[
         "client.ready",
         "avatar.select",
@@ -286,25 +290,46 @@ async def conversation(ws):
     stream_enabled = False
     recovery_enabled = False
     tx = asyncio.Lock()
+    generation = 0
+    listener = engine = None
     preview = None
     audio_config = None
     async with httpx.AsyncClient(
         base_url="http://127.0.0.1:8787", trust_env=False, timeout=140
     ) as client:
 
-        async def send(kind, **data):
+        async def send(kind, *, guard=None, **data):
             nonlocal seq
             async with tx:
+                if guard is not None and guard != (turn, generation):
+                    return
                 seq += 1
                 await ws.send_json(dict(type=kind, seq=seq, turn=turn, **data))
 
+        def sender():
+            stamp = turn, generation
+
+            async def emit(kind, **data):
+                await send(kind, guard=stamp, **data)
+
+            return emit
+
+        def invalidate():
+            nonlocal generation, listener
+            generation += 1
+            if listener:
+                listener.close()
+            listener = None
+
         async def cancel():
-            nonlocal job, key, audio_config, preview
+            nonlocal job, key, audio_config, preview, engine
+            invalidate()
             if preview:
                 await preview.close()
                 preview = None
             pending.clear()
             audio_config = None
+            engine = None
             if job:
                 job.cancel()
                 with suppress(
@@ -317,10 +342,12 @@ async def conversation(ws):
                     await client.post("/api/cancel", json={"turn_key": key}, timeout=2)
                 key = None
 
-        async def run(c, audio):
-            nonlocal session, key
+        async def run(c, audio, send):
+            nonlocal session, key, listener
             start = time.perf_counter()
             stage = "Whisper" if audio else "Ani"
+            tickets = []
+            captured_turn = turn
             query = None
 
             def elapsed():
@@ -337,6 +364,9 @@ async def conversation(ws):
                     )
                 if not text:
                     raise ValueError("No speech")
+                if engine:
+                    listener = reactions.Listener(engine, send, c.language)
+                    listener.offer(text, 0.0, final=True)
                 poly = bool(polystrata.endpoint()) or c.provider == "polystrata"
                 stage = "PolyStrata" if poly else "Ani"
                 await send("assistant.thinking", provider=c.provider)
@@ -386,7 +416,9 @@ async def conversation(ws):
                 window = asyncio.BoundedSemaphore(speech_api.REMOTE_PARALLEL)
                 failure = None
 
-                async def prefetch(chunk, language, meta):
+                previous = ""
+
+                async def prefetch(chunk, language, meta, ticket):
                     nonlocal failure
                     await window.acquire()
                     async with speech_api.remote_slots:
@@ -394,7 +426,10 @@ async def conversation(ws):
                             return failure
                         try:
                             return await speech_api.prepare_remote(
-                                chunk, language, c.voice, meta.emotion
+                                chunk,
+                                language,
+                                c.voice,
+                                ticket.style() if ticket else meta.emotion,
                             )
                         except Exception as exc:
                             # Surface errors in order, never ahead of a valid clip.
@@ -402,7 +437,7 @@ async def conversation(ws):
                             return exc
 
                 async def enqueue(text, meta):
-                    nonlocal count, chars, legacy_total
+                    nonlocal count, chars, legacy_total, previous
                     chunks = speech_runs(text.strip(), c.language)
                     if not live:
                         legacy_total = len(chunks)
@@ -411,15 +446,27 @@ async def conversation(ws):
                         if chars > 4000 or count >= 64:
                             raise ValueError("Answer too long for speech")
                         request = None
+                        ticket = (
+                            Ticket(engine, language, chunk, previous, meta)
+                            if engine
+                            else None
+                        )
+                        if ticket:
+                            tickets.append(ticket)
+                            previous = ticket.text[-150:]
                         if speech_api.REMOTE_TTS:
-                            request = group.create_task(prefetch(chunk, language, meta))
-                        await phrases.put((count, chunk, language, meta, request))
+                            request = group.create_task(
+                                prefetch(chunk, language, meta, ticket)
+                            )
+                        await phrases.put(
+                            (count, chunk, language, meta, request, ticket)
+                        )
                         count += 1
 
                 async def synthesize():
                     nonlocal skipped
                     while (item := await phrases.get()) is not None:
-                        i, chunk, language, meta, request = item
+                        i, chunk, language, meta, request, ticket = item
                         if i == 0:
                             await send(
                                 "assistant.emotion",
@@ -427,6 +474,8 @@ async def conversation(ws):
                                 text=answer["reply"] if answer else chunk,
                             )
                         prepared = await request if request is not None else None
+                        if ticket:
+                            meta = meta.model_copy(update={"emotion": ticket.style()})
                         if isinstance(prepared, Exception):
                             if isinstance(
                                 prepared,
@@ -448,6 +497,8 @@ async def conversation(ws):
                                 prepared=prepared,
                             )
                             if clip is None:
+                                if ticket:
+                                    ticket.cancel()
                                 if request is not None:
                                     window.release()
                                 skipped += 1
@@ -477,9 +528,21 @@ async def conversation(ws):
                             tts_ms=clip["tts_ms"],
                             align_ms=clip["align_ms"],
                             **(
+                                dict(expression=ticket.plan(captured_turn, i, clip))
+                                if ticket
+                                else {}
+                            ),
+                            **(
                                 dict(timeline=clip, performance=meta.model_dump())
                                 if live
-                                else dict(total=legacy_total)
+                                else dict(
+                                    total=legacy_total,
+                                    **(
+                                        dict(performance=meta.model_dump())
+                                        if ticket
+                                        else {}
+                                    ),
+                                )
                             ),
                         )
                         if request is not None:
@@ -535,7 +598,7 @@ async def conversation(ws):
                                     break
                         if not answer:
                             raise ValueError("No final reply")
-                        if stream_enabled:
+                        if stream_enabled or engine:
                             await send(
                                 "assistant.response.completed",
                                 provider=c.provider,
@@ -551,7 +614,7 @@ async def conversation(ws):
                         await phrases.put(None)
                 except ExceptionGroup as errors:
                     raise errors.exceptions[0]
-                if live:
+                if live or engine:
                     await send(
                         "assistant.audio.completed",
                         total=count,
@@ -569,6 +632,9 @@ async def conversation(ws):
                         if type(exc) is ValueError
                         else stage + " unavailable",
                     )
+            finally:
+                for ticket in tickets:
+                    ticket.cancel()
 
         try:
             while True:
@@ -589,7 +655,7 @@ async def conversation(ws):
                     if not cfg or not 40 < len(blob) <= 6000000:
                         await send("conversation.error", message="Invalid capture")
                         continue
-                    job = asyncio.create_task(run(cfg, blob))
+                    job = asyncio.create_task(run(cfg, blob, sender()))
                     continue
                 raw = packet.get("text", "")
                 try:
@@ -611,6 +677,10 @@ async def conversation(ws):
                         voices=VOICES,
                         preview_hz=16000,
                         pcm_hz=24000,
+                        reaction_protocol=1,
+                        reaction_engine=getattr(
+                            classifier.get_classifier(), "engine", "off"
+                        ),
                     )
                 elif c.type == "interrupt":
                     await cancel()
@@ -628,13 +698,31 @@ async def conversation(ws):
                 elif c.type in ("user.message", "user.speech.started"):
                     await cancel()
                     turn += 1
+                    engine = classifier.get_classifier() if c.reactions else None
+                    emit = sender()
                     if c.type == "user.message":
-                        job = asyncio.create_task(run(c, None))
+                        job = asyncio.create_task(run(c, None, emit))
                     else:
                         if c.stream:
-                            preview = Preview(client, send)
+                            if engine:
+                                listener = reactions.Listener(engine, emit, c.language)
+
+                            async def partial(
+                                kind, callback=emit, target=listener, **data
+                            ):
+                                await callback(kind, **data)
+                                if target and kind == "transcription.partial":
+                                    target.offer(data["text"], data["audio_end"])
+
+                            preview = Preview(
+                                client,
+                                partial,
+                                fast=bool(engine)
+                                and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
+                            )
                         await send(c.type)
                 elif c.type == "user.speech.ended":
+                    invalidate()
                     if preview:
                         await preview.close()
                         preview = None

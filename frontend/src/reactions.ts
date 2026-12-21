@@ -1,0 +1,622 @@
+import { clamp, smooth, type Pose, type Weights } from "./motion.ts";
+import { faces, gestures } from "./expressions.ts";
+export const natural = {
+  enabled: true,
+  listen: 1,
+  speak: 1,
+  frequency: 1,
+  patience: 1300,
+};
+const range = (x: number, lo: number, hi: number) =>
+  Number.isFinite(x) && x >= lo && x <= hi;
+type Accent = {
+  attitude: string;
+  intensity: number;
+  start: number;
+  end: number;
+};
+export type Plan = {
+  turn: number;
+  segment: number;
+  utterance_id: string;
+  attitude: string;
+  intensity: number;
+  accents: Accent[];
+};
+const valid = (x: any) =>
+  x &&
+  typeof x.attitude === "string" &&
+  Object.hasOwn(faces, x.attitude) &&
+  range(x.intensity, 0, 1);
+export function readPlan(m: any, duration: number): Plan | undefined {
+  const p = m.expression;
+  if (
+    !valid(p) ||
+    p.turn !== m.turn ||
+    !Number.isSafeInteger(p.turn) ||
+    p.turn <= 0 ||
+    p.segment !== m.segment ||
+    !Number.isSafeInteger(p.segment) ||
+    !range(p.segment, 0, 63) ||
+    typeof p.utterance_id !== "string" ||
+    !p.utterance_id ||
+    p.utterance_id !== m.utterance_id ||
+    !Array.isArray(p.accents) ||
+    p.accents.length > 2 ||
+    !range(duration, 0, 46)
+  )
+    return;
+  let last = 0;
+  for (const a of p.accents) {
+    if (
+      !valid(a) ||
+      !range(a.start, last, duration) ||
+      !range(a.end, a.start, duration) ||
+      a.end === a.start
+    )
+      return;
+    last = a.end;
+  }
+  return p;
+}
+export const mix = (from: Weights, to: Weights, u: number, out: Weights) => {
+  for (const k in out) out[k] = 0;
+  for (const k in from) out[k] = from[k] * (1 - u);
+  for (const k in to) out[k] = (out[k] || 0) + to[k] * u;
+};
+const scaled = (w: Weights, n: number) =>
+  Object.fromEntries(Object.entries(w).map(([k, v]) => [k, v * n]));
+// Decision strength is not a second linear rig gain. Keep zero and full
+// scale fixed, but make the middle of the range legible on a phone. Keep
+// the original angles and let the measured articulation lead during speech.
+function facialTarget(name: string, strength: number, speaking = false) {
+  const drive = strength + (speaking ? 0.6 : 1) * strength * (1 - strength);
+  const target = scaled(faces[name], drive);
+  for (const axis of ["pitch", "yaw", "roll"])
+    if (target[axis]) target[axis] = faces[name][axis] * strength;
+  return target;
+}
+const lengths: Record<string, number> = {
+  blink_simple: 200,
+  blink_double: 480,
+  slow_blink: 420,
+  partial_blink: 160,
+  asymmetric_blink: 240,
+  double_nod: 840,
+  breath: 1440,
+  inhale: 840,
+  release: 940,
+  weight_shift: 1160,
+  recoil: 620,
+};
+export const gestureDuration = (name: string) =>
+  name.startsWith("microsaccade_") ? 140 : (lengths[name] ?? 620);
+export const paired = (name: string) =>
+  name === "blink_double" || name === "double_nod";
+const pulse = (x: number) => Math.sin(Math.PI * clamp(x)) ** 2;
+// Let the startled expression subside more slowly than it arrives.
+const recoilPulse = (ms: number) =>
+  ms <= 230
+    ? smooth(clamp(ms / 230))
+    : 1 - smooth(clamp((ms - 230) / (lengths.recoil - 230)));
+// Only combine compatible, already-observed decisions. Each mask describes
+// what can survive the change, never a second gesture, jaw or head rotation.
+const brows = /brow_/;
+const upper = /brow_|^lid_tightener_|^cheek_raiser_/;
+const warmth = /brow_|^lid_tightener_|^cheek_raiser_|^lip_corner_puller_/;
+const compatible: Record<string, Record<string, RegExp>> = {
+  relieved: { concerned: brows, compassion: upper, happy: warmth },
+  happy: { relieved: warmth, amused: warmth, surprised: brows },
+  amused: { happy: warmth, curious: brows },
+  curious: {
+    relieved: warmth,
+    happy: warmth,
+    concerned: brows,
+    compassion: upper,
+  },
+  concerned: { surprised: brows, compassion: upper, curious: brows },
+  compassion: { concerned: brows, curious: brows },
+  surprised: { curious: brows },
+};
+type Layer = { name: string; start: number; delta: Weights; prior: Weights };
+function layer(
+  primary: string,
+  target: Weights,
+  previous: string,
+  prior: Weights,
+  start: number,
+): Layer | undefined {
+  const mask = compatible[primary]?.[previous];
+  if (!mask) return;
+  const delta: Weights = {};
+  for (const k in prior) {
+    if (!mask.test(k) || !prior[k]) continue;
+    // Convex per-muscle blend, not a sum. The new intent stays dominant.
+    const share = k.startsWith("lip_") ? 0.18 : 0.3;
+    delta[k] = share * (prior[k] - (target[k] || 0));
+  }
+  if (Object.keys(delta).length) return { name: previous, start, delta, prior };
+}
+// All layer clocks are seconds, derived from render time or audio time.
+function addLayer(
+  out: Weights,
+  secondary: Layer | undefined,
+  t: number,
+  attack: number,
+) {
+  if (!secondary) return "";
+  const k = attack * (1 - smooth(clamp((t - secondary.start - 0.58) / 0.64)));
+  if (!k) return "";
+  for (const name in secondary.delta)
+    out[name] = (out[name] || 0) + k * secondary.delta[name];
+  return secondary.name;
+}
+type Cue = {
+  layer?: Layer;
+  start: number;
+  duration: number;
+  from: Weights;
+  to: Weights;
+  attitude: string;
+  intensity: number;
+};
+function sampleCue(cue: Cue, time: number, out: Weights) {
+  const u = smooth(clamp((time - cue.start) / cue.duration));
+  mix(cue.from, cue.to, u, out);
+  return addLayer(out, cue.layer, time, u);
+}
+export class Reactions {
+  settings = { ...natural };
+  server = true;
+  get enabled() {
+    return this.server && this.settings.enabled;
+  }
+  demo?: (x: number, y: number, head: number) => Weights;
+  debugFrame?: (o: Weights) => void;
+  active = false;
+  turn = 0;
+  revision = 0;
+  attitude = "attentive";
+  secondary = "";
+  private layer?: Layer;
+  gesture = "none";
+  reason = "";
+  engine = "";
+  latency = 0;
+  dropped = 0;
+  phase: "idle" | "armed" | "listening" | "thinking" | "speaking" = "idle";
+  private rand: () => number;
+  constructor(rand = Math.random) {
+    this.rand = rand;
+  }
+  setRandom(rand: () => number) {
+    this.rand = rand;
+  }
+  configure(id: string) {
+    this.clear();
+    this.settings = { ...natural };
+    this.server = true;
+    this.engine = "";
+    try {
+      const s = JSON.parse(localStorage.getItem("reactions:" + id) || "{}");
+      for (const k of ["listen", "speak", "frequency"] as const)
+        if (range(s[k], 0, 1.5)) this.settings[k] = s[k];
+      if (typeof s.enabled === "boolean") this.settings.enabled = s.enabled;
+      if (s.patience === 2100) this.settings.patience = 2100;
+    } catch {}
+  }
+  private from: Weights = {};
+  private target: Weights = {};
+  private pose: Weights = {};
+  private at = 0;
+  private until = 0;
+  private attack = 190;
+  private release = 530;
+  private lastVoice = -Infinity;
+  private onset = -Infinity;
+  private voiced = 0;
+  private floor = 0.002;
+  private energy = 0;
+  private accent = 0;
+  private gAt = -Infinity;
+  private gLevel = 0;
+  private side = 1;
+  private next = 0;
+  private cooldown = new Map<string, number>();
+  private bytes = 0;
+  private gap = -1;
+  private stamps = new Map<number, number>();
+  private finalAt = 0;
+  private clip?: {
+    clock: Pick<HTMLMediaElement, "currentTime" | "ended">;
+    plan: Plan;
+    cues: Cue[];
+  };
+  clear() {
+    this.secondary = "";
+    this.layer = undefined;
+    this.phase = "idle";
+    this.turn = 0;
+    this.revision = 0;
+    this.active = false;
+    this.lastVoice = this.onset = this.gAt = -Infinity;
+    this.next = this.voiced = this.energy = this.accent = this.until = 0;
+    this.cooldown.clear();
+    this.gesture = "none";
+    this.attitude = "attentive";
+    this.from = {};
+    this.target = {};
+    this.pose = {};
+    this.stamps.clear();
+    this.clip = undefined;
+    this.strength = this.contact = this.dropped = this.latency = 0;
+    this.reason = "";
+    this.floor = 0.002;
+  }
+  arm() {
+    this.clear();
+    this.phase = "armed";
+  }
+  begin(turn: number, typed = false) {
+    if (typed) this.clear();
+    this.turn = turn;
+    this.bytes = 0;
+    this.gap = -1;
+    this.stamps.clear();
+    this.revision = 0;
+    this.phase = "listening";
+    if (typed) this.finish();
+  }
+  finish(t = performance.now()) {
+    this.finalAt = t;
+    this.phase = "thinking";
+    this.revision = 0;
+    this.active = false;
+    this.until = Math.min(this.until, t + 400);
+  }
+  confirmed() {
+    if (this.phase === "thinking") this.finalAt = performance.now();
+  }
+  sent(n: number, ok: boolean, t = performance.now()) {
+    if (!ok) {
+      this.gap = this.bytes;
+      return;
+    }
+    this.bytes += n;
+    this.stamps.set(this.bytes, t);
+  }
+  private beat(name: string, t: number, level: number) {
+    if (
+      name === "none" ||
+      t < this.next ||
+      t < (this.cooldown.get(name) ?? 0) ||
+      this.settings.frequency <= 0
+    )
+      return;
+    this.gAt = t;
+    this.gesture = name;
+    this.side = this.rand() > 0.5 ? 1 : -1;
+    this.gLevel = level * (0.93 + 0.14 * this.rand());
+    this.next =
+      t + Math.max(gestureDuration(name), 590 / this.settings.frequency);
+    this.cooldown.set(name, t + 1650 / this.settings.frequency);
+  }
+  level(x: number, t = performance.now(), dt = 20) {
+    if (
+      !this.enabled ||
+      !["armed", "listening"].includes(this.phase) ||
+      !range(x, 0, 1)
+    )
+      return;
+    const gap = t - this.lastVoice;
+    if (
+      x >
+      Math.max(
+        this.active ? 0.005 : 0.009,
+        this.floor * (this.active ? 1.8 : 3),
+      )
+    ) {
+      if (gap > 320) {
+        this.voiced = 0;
+        this.accent = 0;
+      }
+      this.voiced += dt;
+      this.lastVoice = t;
+      if (x > this.energy * 1.35 && this.energy > 0.003) this.accent++;
+      this.energy = 0.84 * this.energy + 0.16 * x;
+      if (this.voiced >= 70 && !this.active) {
+        this.onset = t;
+        this.active = true;
+      }
+    } else {
+      if (!this.active)
+        this.floor = 0.96 * this.floor + 0.04 * Math.min(0.009, x);
+      if (this.active && gap > 160 && gap < 420 && this.voiced > 620) {
+        if (this.accent && this.attitude !== "concerned")
+          this.beat("nod", t, 0.48);
+        this.voiced = 0;
+      }
+      if (gap > 1000) this.active = false;
+    }
+  }
+  receive(m: any, t = performance.now()) {
+    const reject = (why: string) => {
+      this.reason = why;
+      this.dropped++;
+      return false;
+    };
+    if (
+      !this.enabled ||
+      m.turn !== this.turn ||
+      !Number.isSafeInteger(m.turn) ||
+      m.turn <= 0 ||
+      m.phase !== this.phase ||
+      !["listening", "thinking"].includes(m.phase) ||
+      !Number.isSafeInteger(m.revision) ||
+      m.revision <= this.revision
+    )
+      return reject("turn / phase / revision");
+    if (
+      !valid(m) ||
+      typeof m.gesture !== "string" ||
+      !Object.hasOwn(gestures, m.gesture) ||
+      !range(m.attack_ms, 120, 300) ||
+      !range(m.hold_ms, 300, 1000) ||
+      !range(m.release_ms, 300, 750) ||
+      !range(m.ttl_ms, 100, 1500) ||
+      !range(m.audio_end, 0, 62) ||
+      !range(m.latency_ms ?? 0, 0, m.ttl_ms) ||
+      !/^[\w. -]{1,36}$/.test(m.engine ?? "rules")
+    )
+      return reject("invalid");
+    if (m.phase === "listening") {
+      const n = Math.round(m.audio_end * 32000),
+        stamp = this.stamps.get(n);
+      if (
+        !this.active ||
+        stamp === undefined ||
+        t - stamp > m.ttl_ms ||
+        t - this.lastVoice > m.ttl_ms ||
+        (this.gap >= 0 && n > this.gap && n - this.gap <= 320000)
+      )
+        return reject("stale or missing PCM");
+    } else if (t - this.finalAt > m.ttl_ms || m.audio_end !== 0)
+      return reject("late final");
+    this.revision = m.revision;
+    this.reason = "";
+    this.engine = m.engine ?? "rules";
+    this.latency = m.latency_ms ?? 0;
+    const same = m.attitude === this.attitude && t < this.until;
+    if (!same || Math.abs(this.strength - m.intensity) > 0.05) {
+      const previous = this.target;
+      const settled = t - this.at >= this.attack;
+      this.at = t;
+      this.from = { ...this.pose };
+      this.target = facialTarget(m.attitude, m.intensity);
+      // Start immediately. A reversal needs more time to travel than a
+      // first response or a small correction of the same expression.
+      const changing =
+        this.strength > 0 &&
+        m.attitude !== this.attitude &&
+        t < this.until + this.release;
+      // Repeated partials must not keep an old interpretation alive forever.
+      // Use the previous *pure* target to avoid accumulating older layers.
+      const prior = this.layer;
+      this.layer = undefined;
+      if (
+        m.intensity >= 0.25 &&
+        changing &&
+        settled &&
+        this.strength >= 0.25 &&
+        t < this.until
+      ) {
+        this.layer = layer(
+          m.attitude,
+          this.target,
+          this.attitude,
+          previous,
+          t / 1000,
+        );
+      } else if (
+        same &&
+        prior &&
+        m.intensity >= 0.25 &&
+        t / 1000 < prior.start + 1.22
+      ) {
+        // Continue the existing decay from the visible pose, don't restart it.
+        this.layer = layer(
+          m.attitude,
+          this.target,
+          prior.name,
+          prior.prior,
+          prior.start,
+        );
+      }
+      this.strength = m.intensity;
+      this.attack = changing ? 330 : m.attack_ms;
+    }
+    this.until = t + this.attack + m.hold_ms;
+    this.release = Math.max(650, m.release_ms);
+    this.attitude = m.attitude;
+    if (!same || m.gesture === "recoil")
+      this.beat(m.gesture, t, m.gesture === "slow_blink" ? 1 : 0.8);
+    return true;
+  }
+  play(
+    plan: Plan | undefined,
+    clock: Pick<HTMLMediaElement, "currentTime" | "ended">,
+  ) {
+    if (
+      !this.enabled ||
+      (this.phase === "speaking" &&
+        this.clip?.plan.utterance_id === plan?.utterance_id)
+    )
+      return;
+    this.phase = "speaking";
+    this.secondary = "";
+    this.layer = undefined;
+    this.active = false;
+    this.contact = 0;
+    this.gAt = -Infinity;
+    this.gesture = "none";
+    this.clip = undefined;
+    if (!plan || plan.turn !== this.turn) return;
+    // Precompute each starting pose at its exact audio boundary, including
+    // unfinished blends. This remains deterministic on pause, replay or seek.
+    const leading = plan.accents[0]?.attitude === plan.attitude;
+    const cues: Cue[] = [
+      {
+        start: 0,
+        duration: 0.24,
+        from: { ...this.pose },
+        to: leading ? {} : facialTarget(plan.attitude, plan.intensity, true),
+        attitude: leading ? "neutral" : plan.attitude,
+        intensity: leading ? 0 : plan.intensity,
+      },
+    ];
+    for (const a of plan.accents) {
+      const from: Weights = {};
+      const prev = cues[cues.length - 1];
+      sampleCue(prev, a.start, from);
+      const to = facialTarget(a.attitude, a.intensity, true);
+      cues.push({
+        ...a,
+        from,
+        to,
+        layer:
+          a.intensity >= 0.25 &&
+          prev.intensity >= 0.25 &&
+          a.start - prev.start >= 0.12
+            ? layer(a.attitude, to, prev.attitude, prev.to, a.start)
+            : undefined,
+        duration: Math.max(0.16, Math.min(0.28, (a.end - a.start) * 0.8)),
+      });
+    }
+    this.clip = { clock, plan, cues };
+  }
+  end(t = performance.now()) {
+    this.secondary = "";
+    this.clip = undefined;
+    this.phase = "thinking";
+    this.finalAt = -Infinity;
+    this.from = { ...this.pose };
+    this.target = {};
+    this.at = this.until = t;
+    this.attack = 350;
+  }
+  strength = 0;
+  contact = 0;
+  apply(o: Weights, p: Pose, t: number, head: number) {
+    if (!this.enabled || this.phase === "idle") return;
+    const speaking = this.phase === "speaking";
+    const gain = speaking ? this.settings.speak : this.settings.listen,
+      age = t - this.onset;
+    const contact = (this.contact =
+      this.active && (this.phase === "listening" || this.phase === "armed")
+        ? smooth(clamp(age / 130)) *
+          (1 - smooth(clamp((t - this.lastVoice - 610) / 490))) *
+          gain
+        : 0);
+    const follow = contact * smooth(clamp((age - 85) / 200)) * head;
+    if (!p.yaw) o.yaw = (o.yaw || 0) * (1 - 0.76 * follow);
+    if (!p.roll) o.roll = (o.roll || 0) * (1 - 0.5 * follow);
+    for (const s of ["l", "r"]) {
+      if (!p.lx && !p.rx) o[s + "x"] = (o[s + "x"] || 0) * (1 - 0.72 * contact);
+      if (!p.ly && !p.ry) o[s + "y"] = (o[s + "y"] || 0) * (1 - 0.66 * contact);
+      const eye = "upper_lid_raiser_" + s;
+      if (!(eye in p.weights))
+        o[eye] =
+          (o[eye] || 0) + 0.105 * contact * (1 - (o["eyes_closed_" + s] || 0));
+    }
+    if (speaking) {
+      if (!this.clip || this.clip.clock.ended) return;
+      const { clock, cues } = this.clip,
+        sec = clock.currentTime;
+      let i = 0;
+      while (i + 1 < cues.length && sec >= cues[i + 1].start) i++;
+      this.attitude = cues[i].attitude;
+      this.strength = cues[i].intensity;
+      this.secondary = sampleCue(cues[i], sec, this.pose);
+    } else {
+      const u = smooth(clamp((t - this.at) / this.attack));
+      mix(this.from, this.target, u, this.pose);
+      this.secondary = addLayer(this.pose, this.layer, t / 1000, u);
+      const fade = 1 - smooth(clamp((t - this.until) / this.release));
+      for (const key in this.pose) this.pose[key] *= fade;
+    }
+    const apply = (w: Weights, k: number, side = 1, headGain = k) => {
+      for (const key in w) {
+        if (
+          !w[key] ||
+          key in p.weights ||
+          (speaking && /^(jaw|tongue|lip_(?!corner))/.test(key))
+        )
+          continue;
+        let v = w[key] * k;
+        if (key === "roll" || key === "pitch" || key === "yaw") {
+          if (p[key]) continue;
+          v = w[key] * headGain * head * (key === "roll" ? side : 1);
+        }
+        if (key.startsWith("eyes_closed")) {
+          const lid = "upper_lid_raiser_" + key.slice(-1);
+          const prior = o[key] || 0;
+          o[key] = Math.max(prior, clamp(v));
+          if (o[key] > prior && o[lid] && !(lid in p.weights))
+            o[lid] *= (1 - o[key]) / (1 - prior);
+        } else {
+          if (key.startsWith("upper_lid_raiser_"))
+            v *= 1 - (o["eyes_closed_" + key.slice(-1)] || 0);
+          o[key] = (o[key] || 0) + v;
+        }
+      }
+    };
+    // Let knitted brows displace the listening preset, and soften the
+    // wide-eyed contact reflex as cheeks rise or lids relax.
+    for (const s of ["l", "r"]) {
+      const brow = "outer_brow_raiser_" + s,
+        eye = "upper_lid_raiser_" + s;
+      if (o[brow] && !(brow in p.weights))
+        o[brow] *= 1 - clamp((this.pose["brow_lowerer_" + s] || 0) * gain * 2);
+      if (o[eye] && !(eye in p.weights))
+        o[eye] *=
+          1 -
+          clamp(
+            ((this.pose["cheek_raiser_" + s] || 0) +
+              (this.pose["eyes_closed_" + s] || 0)) *
+              gain *
+              2,
+          );
+    }
+    const name = this.gesture;
+    const elapsed = t - this.gAt;
+    // Surprise leads the concern rather than fighting it on the same brows.
+    const recoil = name === "recoil" ? recoilPulse(elapsed) : 0;
+    apply(this.pose, gain * (1 - recoil));
+    if (name === "none") return;
+    const duration = gestureDuration(name),
+      u = elapsed / duration;
+    if (u >= 1) {
+      this.gesture = "none";
+      return;
+    }
+    const level = this.gLevel * gain;
+    const k =
+      level *
+      (name === "recoil"
+        ? recoil
+        : paired(name)
+          ? u < 0.5
+            ? pulse(2 * u)
+            : 0.78 * pulse(2 * u - 1)
+          : pulse(u));
+    if (name === "eye_contact") {
+      for (const axis of ["lx", "ly", "rx", "ry"] as const)
+        if (!p[axis]) o[axis] = (o[axis] || 0) * (1 - clamp(k));
+    }
+    const followGain =
+      name === "head_anticipation"
+        ? level * pulse((elapsed - 80) / (duration - 80))
+        : k;
+    apply(gestures[name], k, this.side, followGain);
+  }
+}

@@ -252,6 +252,18 @@
   width: 100%;
   margin: 0 0 8px;
 }
+.talk-options select,
+.talk-options input[type="range"] {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  min-height: 32px;
+}
+.talk-options a {
+  color: #bef6cd;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
 .talk-model select {
   display: block;
   width: 100%;

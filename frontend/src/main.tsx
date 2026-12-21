@@ -1,4 +1,5 @@
 import { useEffect, useState, lazy, Suspense, useRef } from "react";
+import { Reactions } from "./reactions";
 import { createRoot } from "react-dom/client";
 import { Scenery } from "./Scenery";
 import { Image as Picture, Maximize, SlidersHorizontal } from "lucide-react";
@@ -25,6 +26,8 @@ if (window.top === window && location.pathname === "/index.html") {
 const player = location.pathname === "/player";
 const Talk=lazy(()=>import('./Talk'));
 const talking=player&&new URLSearchParams(location.search).get('talk')==='1';
+const demo=talking&&new URLSearchParams(location.search).get('demo')==='1';
+const ReactionDemo=lazy(()=>import('./ReactionDemo'));
 export type Avatar = {
   id: string;
   name: string;
@@ -51,6 +54,7 @@ export async function api(path: string, options?: RequestInit) {
   return data;
 }
 function App() {
+  const [rx] = useState(()=>new Reactions());
   const [id, select] = useState(""),
     [list, setList] = useState<Avatar[]>([]),
     [auth, setAuth] = useState(false),
@@ -60,6 +64,7 @@ function App() {
     [names, onNames] = useState<string[]>([]),
     [online, setOnline] = useState(false);
   function choose(i: string, source = list) {
+    if(i!==id&&talking)rx.configure(i);
     select(i);
     const avatar = source.find((item) => item.id === i);
     let hair = defaults.hair;
@@ -114,6 +119,7 @@ function App() {
         : await api("avatars");
       setList(a);
       const desired =
+        (demo&&a.find(x=>/hazel/i.test(x.name))?.id)||
         next ||
         new URLSearchParams(location.search).get("id") ||
         localStorage.getItem("current");
@@ -138,7 +144,7 @@ function App() {
     return () => window.removeEventListener("gnm-audio", bind);
   }, []);
   useEffect(() => {
-    if (auth) return;
+    if (auth||demo) return;
     let stopped = false,
       s: WebSocket,
       retry = 0,
@@ -227,7 +233,7 @@ function App() {
       </form>
     );
   const stage = (
-    <Stage {...{ id, pose, view, onNames }}>
+    <Stage rx={talking?rx:undefined} {...{ id, pose, view, onNames }}>
       {player && id && <Scenery key={id} id={id} />}
     </Stage>
   );
@@ -239,7 +245,7 @@ function App() {
       {player ? (
         <main className="player">
           {stage}
-          {talking&&id&&<Suspense><Talk key={id} {...{id,list,choose,setPose,view}} update={setView}/></Suspense>}
+          {talking&&id&&<Suspense>{demo?<ReactionDemo rx={rx} name={list.find(x=>x.id===id)?.name||id}/>:<Talk key={id} rx={rx} {...{id,list,choose,setPose,view}} update={setView}/>}</Suspense>}
           <nav className={talking?'inTalk':''}>
             {!talking&&<a href={'/player?talk=1&id='+id}>Conversation</a>}
             {id && <button aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}

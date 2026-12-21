@@ -1,11 +1,12 @@
 """Per-turn microphone preview. Final MediaRecorder file is always authoritative."""
 
 import asyncio
-import os
 import io
+import os
 import time
 import wave
 from contextlib import suppress
+
 import httpx
 import numpy as np
 
@@ -18,15 +19,33 @@ def as_wav(pcm: bytes, rate: int) -> bytes:
     return out.getvalue()
 
 
+def _setting(name, default, low, high):
+    try:
+        value = int(os.getenv("GNM_PREVIEW_" + name, ""))
+    except ValueError:
+        return default
+    return value if low <= value <= high else default
+
+
 class Preview:
     # One request per recording at a time; coalesce frames, never queue old windows.
-    def __init__(self, client, send):
+    _FAST_MAX_DELAY = 1.6
+
+    def __init__(self, client, send, fast=None):
+        profile = os.getenv("GNM_PREVIEW_PROFILE", "").strip().lower()
+        self.fast = profile == "fast" if fast is None else bool(fast)
+        self.first = _setting("FIRST_MS", 700, 600, 1500) / 1000
+        self.step = _setting("STEP_MS", 500, 400, 1500) / 1000
+        self.min_rms = _setting("RMS", 32, 8, 2048)
         self.client, self.send = client, send
         self.samples = bytearray()
         self.count = self.sent = 0
         self.last = 0.0
         self.task = None
         self.prior = ""
+        self._closed = False
+        self._fast_submitted = False
+        self._backoff = 0
 
     def feed(self, pcm):
         if (
@@ -38,6 +57,9 @@ class Preview:
         self.samples.extend(pcm)
         del self.samples[:-320000]
         self.count += len(pcm)
+        if self.fast:
+            self._feed_fast()
+            return
         if (
             self.count - self.sent < 32000
             or time.monotonic() - self.last < 0.92
@@ -55,33 +77,107 @@ class Preview:
         self.sent = self.count
         self.task = asyncio.create_task(self.decode())
 
-    async def decode(self):
-        try:
-            end = self.count / 32000
-            if os.getenv("GNM_WHISPER_MODEL"):
-                from .portable import recognize
+    def _fast_delay(self):
+        base = self.step if self._fast_submitted else self.first
+        return min(self._FAST_MAX_DELAY, base * (1.5**self._backoff))
 
-                text = await recognize(as_wav(bytes(self.samples), 16000))
+    def _energy_gate(self):
+        values = np.frombuffer(
+            self.samples[-min(32000, self.count - self.sent) :], dtype="<i2"
+        ).astype("i4")
+        if not len(values):
+            return False
+        peak = int(np.max(np.abs(values)))
+        if peak < 8:
+            return False
+        rms = float(np.sqrt(np.mean(values.astype(np.float64) ** 2)))
+        return rms >= self.min_rms
+
+    def _feed_fast(self):
+        self._maybe_fast_schedule()
+
+    def _maybe_fast_schedule(self):
+        if self._closed or self.task is not None:
+            return False
+        delay = self._fast_delay()
+        minimum = self.step if self._fast_submitted else self.first
+        if self.count - self.sent < int(32000 * minimum):
+            return False
+        now = time.monotonic()
+        if self._fast_submitted and now - self.last < delay:
+            return False
+        if not self._energy_gate():
+            return False
+        snapshot = bytes(self.samples)
+        end = self.count / 32000
+        self.last = now
+        self.sent = self.count
+        self._fast_submitted = True
+        self.task = asyncio.create_task(self.decode(snapshot, end, preview=True))
+        self.task.add_done_callback(self._fast_done)
+        return True
+
+    def _fast_done(self, task):
+        if self.task is task:
+            self.task = None
+        if self._closed:
+            return
+        try:
+            produced = task.result()
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            produced = False
+        slow = time.monotonic() - self.last > self._fast_delay() * 1.25
+        self._backoff = 0 if produced and not slow else min(self._backoff + 1, 3)
+        if self.count > self.sent:
+            self._maybe_fast_schedule()
+
+    async def decode(self, snapshot=None, end=None, preview=False):
+        try:
+            if snapshot is None:
+                snapshot = bytes(self.samples)
+                end = self.count / 32000
+            # A small local model can handle previews without changing final STT.
+            if os.getenv("GNM_WHISPER_MODEL") or (
+                self.fast and preview and os.getenv("GNM_PREVIEW_WHISPER_MODEL")
+            ):
+                from .portable import recognize, recognize_pcm
+
+                if self.fast and preview:
+                    text = await recognize_pcm(snapshot, 16000, priority="preview")
+                else:
+                    text = await recognize(as_wav(snapshot, 16000), priority="preview")
             else:
                 r = await self.client.post(
                     "/api/stt",
-                    content=as_wav(bytes(self.samples), 16000),
+                    content=as_wav(snapshot, 16000),
                     headers={"content-type": "audio/wav"},
                     timeout=5,
                 )
                 if r.status_code != 200:
-                    return
+                    return False
                 text = r.json()["text"].strip()
             if text and text != self.prior:
                 self.prior = text
                 await self.send(
                     "transcription.partial", text=text[-450:], audio_end=end
                 )
-        except (httpx.HTTPError, ValueError, KeyError, RuntimeError, OSError):
+                return True
+            return False
+        except (
+            httpx.HTTPError,
+            ValueError,
+            KeyError,
+            RuntimeError,
+            OSError,
+            ImportError,
+        ):
             # Preview is best effort. Never submit speculative text to the LLM.
-            return
+            return False
 
     async def close(self):
+        self._closed = True
         if self.task:
             self.task.cancel()
             with suppress(asyncio.CancelledError):

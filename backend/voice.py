@@ -35,6 +35,18 @@ FISH_OFFICIAL = "d8b0991f96b44e489422ca2ddf0bd31d"
 _fish_lock = Lock()
 QWEN = Path(os.environ.get("GNM_QWEN_HOME", Path.home() / "projects/qwentts.cpp"))
 SPEECH_URL = os.getenv("GNM_QWEN_URL", "http://127.0.0.1:15003") + "/v1/audio/speech"
+_QWEN_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LD_LIBRARY_PATH",
+    "CUDA_VISIBLE_DEVICES",
+    "NVIDIA_VISIBLE_DEVICES",
+    "SSL_CERT_FILE",
+    "XDG_CACHE_HOME",
+)
 STYLE = {
     "happy": "Speak warmly and cheerfully",
     "amused": "Sound gently amused",
@@ -47,6 +59,15 @@ STYLE = {
     "attentive": "Speak calmly",
     "neutral": "",
 }
+
+
+def qwen_environment():
+    """Keep Studio credentials and agent settings out of the Qwen child."""
+    env = {key: os.environ[key] for key in _QWEN_ENV_KEYS if key in os.environ}
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        filter(None, [str(QWEN / "build"), os.getenv("LD_LIBRARY_PATH")])
+    )
+    return env
 
 
 def french_request(text, voice, emotion, response_format, *, retry=False):
@@ -345,14 +366,7 @@ def render(text, language, voice, emotion):
             subprocess.run(
                 args,
                 input=text.encode(),
-                env={
-                    **os.environ,
-                    "LD_LIBRARY_PATH": os.pathsep.join(
-                        filter(
-                            None, [str(QWEN / "build"), os.getenv("LD_LIBRARY_PATH")]
-                        )
-                    ),
-                },
+                env=qwen_environment(),
                 timeout=100,
                 check=True,
                 stdout=subprocess.DEVNULL,

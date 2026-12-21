@@ -87,7 +87,28 @@ export function illuminate(scene: T.Scene, renderer: T.WebGLRenderer) {
     },
   };
 }
-export function tissue(mat: T.MeshStandardMaterial) {
+// Skin UDIM 1001 contains the lashes, not a separate set of hairs. During
+// closure the few texels above the upper rim stretch across the entire lid.
+// Compress that strip towards the moving rim in the shared GNM chart.
+// Nothing is baked into the texture; an open eye samples its original UVs.
+const lidUV = `
+uniform vec2 gnmClosure;
+vec3 gnmLidUV(vec2 uv) {
+  vec2 p = uv * 1024.0;
+  float blink = p.x > 512.0 ? gnmClosure.x : gnmClosure.y;
+  float x = abs(p.x - 512.0) - 75.0;
+  if (blink <= 0.0 || abs(x) >= 27.0 || p.y < 336.0 || p.y > 380.0) return vec3(uv, 0.0);
+  float rim = 360.0 + x*x * (x < 0.0 ? 0.027 : 0.013 + 0.00034*x);
+  float depth = max(0.0, rim - p.y);
+  float span = 1.0 - smoothstep(9.0, 26.0, abs(x));
+  float slide = min(3.2 * depth, 8.0) * (1.0 - smoothstep(3.0, 22.0, depth));
+  // Keep the soft shadow of the original fold above the moving ink.
+  float fold = smoothstep(1.0, 4.0, depth) * (1.0-smoothstep(9.0,16.0,depth));
+  return vec3(uv - vec2(0.0, slide * span * blink / 1024.0),
+             0.92 * fold * (1.0 - smoothstep(16.0,26.0,abs(x))) * smoothstep(0.12,0.83,blink));
+}`;
+
+export function tissue(mat: T.MeshStandardMaterial, closure: T.Vector2) {
   const skin = mat.name === "Skin";
   if (!skin && mat.name !== "Tongue") return;
   const c = document.createElement("canvas");
@@ -116,7 +137,18 @@ export function tissue(mat: T.MeshStandardMaterial) {
   if (!skin) return;
   mat.roughness = 0.74;
   mat.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader
+    s.uniforms.gnmClosure = { value: closure };
+    s.fragmentShader = (lidUV + "\n" + s.fragmentShader)
+      .replace(
+        "#include <map_fragment>",
+        `#ifdef USE_MAP
+          vec3 lid = gnmLidUV(vMapUv);
+          vec4 pigment = texture2D(map, lid.xy);
+          if (lid.z > 0.0) pigment.rgb = mix(pigment.rgb,
+              textureLod(map, vMapUv, log2(float(textureSize(map,0).x)/256.0)).rgb, lid.z);
+          diffuseColor *= pigment;
+         #endif`,
+      )
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
