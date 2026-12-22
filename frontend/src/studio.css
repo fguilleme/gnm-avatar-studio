@@ -708,12 +708,41 @@ form button {
 }
 
 .library-row,
+.rename-form,
 .trash-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
   align-items: center;
   gap: 6px;
 }
+.library-row .item div {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.library-row .item img { flex-shrink: 0; }
+.library .rename {
+  height: 44px;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+  border-color: transparent;
+}
+.library .rename:is(:hover, :focus-visible) { background: #283c34; }
+.rename-form {
+  grid-column: 1 / -1;
+  max-width: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.rename-form input {
+  min-width: 0;
+  height: 44px;
+  font-size: 16px;
+  cursor: text;
+}
+.rename-form button { margin: 0; height: 44px; }
+.rename-form button[type="submit"] { background: var(--accent); color: #17241b; }
+.rename-form p { grid-column: 1 / -1; margin: 0; }
 .library .discard {
   background: transparent;
   color: #c3a9ae;

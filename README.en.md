@@ -144,6 +144,8 @@ With an empty library, Hazel is ready to talk on first launch. Edit her short co
 
 In **Hair Studio**, use **Estimate from photo** to re-estimate an existing avatar’s haircut. If both ends are visible near the shoulders and hair sweeps across the forehead, Studio may suggest **Soft layered bob**. You can also select this cut manually. Use **Fringe** for **Full bangs**, curtains or a side sweep towards the left or right of the image. **Fringe tuning** adjusts length, coverage and direction. The original GLB is unchanged.
 
+In **Library**, click the pencil to rename an avatar (up to 50 characters). Save with ✓ or Enter, or cancel with × or Escape. Reload Studio or Player on other devices to see the new name. The avatar keeps its ID, appearance and conversations.
+
 To share hair, makeup and lighting across devices, open the browser with your edits and click **Save appearance to avatar** below **Hair Studio**. This saves the appearance on the server for everyone using that avatar. Reload Studio or Player on other devices. Unsaved edits stay local. If two devices edit the same appearance, reload after the conflict message and use **Restore local draft** to recover the last local preview before deciding whether to save it.
 
 [Editable avatar and portrait](examples/hazel/) · [Styled GLB with hair and makeup](examples/Hazel.glb)

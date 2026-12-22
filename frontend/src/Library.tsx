@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Trash2, RotateCcw, Trash } from "lucide-react";
+import { Check, Pencil, Trash2, RotateCcw, Trash, X } from "lucide-react";
 import { api, type Avatar } from "./main";
 import { url } from "./Stage";
 
@@ -11,6 +11,7 @@ export default function Library({
   choose,
   disabled,
   removed,
+  onRenamed,
   refresh,
 }: {
   list: Avatar[];
@@ -18,12 +19,42 @@ export default function Library({
   choose: (key: string) => void;
   disabled: boolean;
   removed: (key: string) => void;
+  onRenamed: (entry: Entry) => void;
   refresh: (key: string) => Promise<void>;
 }) {
   const [trash, setTrash] = useState<Entry[]>([]),
+    [editing, setEditing] = useState(""),
+    [draft, setDraft] = useState(""),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
-  const locked = pending || disabled;
+  const locked = pending || disabled || !!editing;
+
+  function cancelRename() {
+    setEditing("");
+    setError("");
+  }
+
+  async function rename(entry: Entry) {
+    const name = draft.trim();
+    if (!name || pending || disabled) return;
+    if (name === entry.name) return cancelRename();
+    setPending(true);
+    setError("");
+    try {
+      const saved: Entry = await api(`avatars/${entry.id}/name`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, previous_name: entry.name }),
+      });
+      onRenamed(saved);
+      setEditing("");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPending(false);
+    }
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     api("trash", { signal: controller.signal })
@@ -111,7 +142,7 @@ export default function Library({
             <button
               aria-label={a.name}
               title={a.name}
-              disabled={pending}
+              disabled={pending || !!editing}
               className={"item " + (id === a.id ? "active" : "")}
               onClick={() => choose(a.id)}
             >
@@ -122,6 +153,19 @@ export default function Library({
               </div>
             </button>
             <button
+              className="rename"
+              disabled={locked}
+              title="Rename"
+              aria-label={`Rename ${a.name}`}
+              onClick={() => {
+                setError("");
+                setDraft(a.name);
+                setEditing(a.id);
+              }}
+            >
+              <Pencil />
+            </button>
+            <button
               className="discard"
               disabled={locked}
               title="Move to trash"
@@ -130,9 +174,52 @@ export default function Library({
             >
               <Trash2 />
             </button>
+            {editing === a.id && (
+              <form
+                className="rename-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void rename(a);
+                }}
+              >
+                <input
+                  aria-label="Avatar name"
+                  autoFocus
+                  autoComplete="off"
+                  enterKeyHint="done"
+                  maxLength={50}
+                  disabled={pending}
+                  value={draft}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !e.nativeEvent.isComposing)
+                      cancelRename();
+                  }}
+                />
+                <button
+                  type="submit"
+                  title="Save name"
+                  aria-label="Save name"
+                  disabled={pending || disabled || !draft.trim()}
+                >
+                  <Check />
+                </button>
+                <button
+                  type="button"
+                  title="Cancel"
+                  aria-label="Cancel rename"
+                  disabled={pending}
+                  onClick={cancelRename}
+                >
+                  <X />
+                </button>
+                {error && <p role="alert">{error}</p>}
+              </form>
+            )}
           </div>
         ))}
-        {error && <p role="alert">{error}</p>}
+        {!editing && error && <p role="alert">{error}</p>}
         <details className="trash">
           <summary>Trash ({trash.length})</summary>
           {!trash.length && <p>The trash is empty.</p>}

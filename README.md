@@ -122,6 +122,8 @@ Sur une bibliothèque vide, Hazel est prête à parler dès la première ouvertu
 
 Dans **Hair Studio**, utilisez **Estimate from photo** pour réestimer la coupe d’un avatar existant. Si les deux pointes sont visibles près des épaules et qu’une mèche traverse le front, Studio peut proposer **Soft layered bob**. Vous pouvez aussi choisir ce carré manuellement. **Fringe** propose une frange droite (**Full bangs**), rideau ou balayée à gauche ou à droite de l’image. **Fringe tuning** ajuste longueur, couverture et direction. Le GLB d’origine reste intact.
 
+Dans **Library**, cliquez sur le crayon pour renommer un avatar (50 caractères maximum). Validez avec ✓ ou Entrée, annulez avec × ou Échap. Le nouveau nom apparaît dans Studio et le Player sur les autres appareils après rechargement. L’identifiant, l’apparence et les conversations sont conservés.
+
 Pour retrouver la coiffure, le maquillage et l’éclairage sur vos autres appareils, ouvrez le navigateur contenant vos réglages puis cliquez sur **Save appearance to avatar**, sous **Hair Studio**. Cette action enregistre l’apparence sur le serveur pour tous les utilisateurs de cet avatar. Rechargez Studio ou le Player sur les autres appareils. Sans ce clic, les essais restent locaux. Si deux appareils ont modifié l’apparence, rechargez après le message de conflit et utilisez **Restore local draft** pour retrouver le dernier essai local avant de choisir de le sauvegarder ou non.
 
 [Avatar éditable et portrait](examples/hazel/) · [GLB avec coiffure et maquillage](examples/Hazel.glb)

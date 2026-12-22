@@ -203,6 +203,7 @@ export default function Studio({
   names,
   online,
   removed,
+  onRenamed,
   onSaved,
   refresh,
 }: {
@@ -217,6 +218,7 @@ export default function Studio({
   names: string[];
   online: boolean;
   removed: (key: string) => void;
+  onRenamed: (entry: Pick<Avatar, "id" | "name">) => void;
   onSaved: (id: string, look: SharedLook) => void;
   refresh: (i?: string) => Promise<void>;
 }) {
@@ -465,7 +467,7 @@ export default function Studio({
         </section>
         {current && (
           <Morphology
-            key={id}
+            key={`morphology:${id}`}
             current={current}
             setView={setView}
             refresh={refresh}
@@ -589,10 +591,10 @@ export default function Studio({
           </section>
         )}
         {current && (
-          <LookControls key={id} avatar={current} view={v} setView={setView} onSaved={onSaved} />
+          <LookControls key={`look:${id}`} avatar={current} view={v} setView={setView} onSaved={onSaved} />
         )}
         <Library
-          {...{ list, id, choose, refresh }}
+          {...{ list, id, choose, refresh, onRenamed }}
           disabled={busy || caching}
           removed={(key) => {
             if (pinned === key) pin("");

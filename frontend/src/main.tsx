@@ -261,6 +261,8 @@ function App() {
               online,
               removed,
               refresh,
+              onRenamed: ({ id, name }: Pick<Avatar, "id" | "name">) => setList(items =>
+                items.map(a => a.id === id ? { ...a, name } : a)),
               onSaved: (key: string, look: SharedLook) => setList(items =>
                 items.map(a => a.id === key ? { ...a, look } : a)),
             }}

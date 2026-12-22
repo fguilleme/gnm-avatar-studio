@@ -9,8 +9,11 @@ import uuid
 from typing import Literal
 import io
 import shutil
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock
 from urllib.parse import urlsplit
+from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -156,7 +159,14 @@ def finished(d):
 def entries(folder):
     for d in sorted(folder.glob("*")):
         if re.fullmatch("[a-f0-9]{32}", d.name) and finished(d):
-            info = json.loads((appearance(d) / "info.json").read_text())
+            info = json.loads((d / "info.json").read_text())
+            cached = appearance(d)
+            if cached != d:
+                # Rebakes cache render statistics, not subsequent library edits.
+                rendered = json.loads((cached / "info.json").read_text())
+                if "name" in info:
+                    rendered["name"] = info["name"]
+                info = rendered
             if look := load_look(d):
                 info["look"] = look.model_dump()
             yield info
@@ -172,6 +182,46 @@ def directory(key):
     if not re.fullmatch("[a-f0-9]{32}", key):
         raise HTTPException(404)
     return store / key
+
+
+class AvatarName(BaseModel):
+    name: str
+    previous_name: str | None = None
+
+
+@app.put("/api/v1/avatars/{key}/name")
+def rename_avatar(key: str, change: AvatarName):
+    name = change.name.strip()
+    if not name or len(name) > 50 or not name.isprintable():
+        raise HTTPException(422, "Enter a name of 1 to 50 printable characters.")
+    with library_lock:
+        d = directory(key)
+        if not finished(d):
+            raise HTTPException(404, "Avatar not found")
+        status_file = d / "status.json"
+        if (
+            status_file.exists()
+            and json.loads(status_file.read_text())["progress"] != 100
+        ):
+            raise HTTPException(409, "Reconstruction in progress")
+        path = d / "info.json"
+        info = json.loads(path.read_text())
+        current = info.get("name")
+        if current != name:
+            if change.previous_name is not None and change.previous_name != current:
+                raise HTTPException(
+                    409, "Name changed elsewhere. Reload before saving."
+                )
+            info["name"] = name
+            with NamedTemporaryFile(dir=d, delete=False) as tmp:
+                temp = Path(tmp.name)
+                try:
+                    tmp.write(json.dumps(info).encode())
+                    tmp.flush()
+                    temp.replace(path)
+                finally:
+                    temp.unlink(missing_ok=True)
+        return {"id": key, "name": name}
 
 
 @app.put("/api/v1/avatars/{key}/look")
