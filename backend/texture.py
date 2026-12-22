@@ -67,6 +67,18 @@ def confidence_field(visible, incidence, hair, stretch, skin):
     )
 
 
+def fringe_tips(grey, hair, size_px):
+    # Horizontal closing isolates narrow vertical locks, unlike the round
+    # blackhat which also responds to an entire eyebrow. Restrict it to the
+    # immediate vicinity of hair in the source camera, not an atlas rectangle.
+    width = max(3, round(size_px * 0.55) | 1)
+    dark = cv2.morphologyEx(grey, cv2.MORPH_BLACKHAT, np.ones((1, width), np.uint8))
+    nearby = cv2.dilate(hair, np.ones((size_px, size_px), np.uint8))
+    return np.clip((dark.astype(np.float32) - 5) / 38, 0, 1) * np.clip(
+        (nearby - 0.08) / 0.25, 0, 1
+    )
+
+
 def projection_quality(uv, pixels):
     # Ratio of minor/major singular values of d(image)/d(atlas).
     du = uv[:, 1:] - uv[:, :1]
@@ -211,16 +223,24 @@ def bake(d, size=1024):
         0,
         1,
     )
+    upper_face = (height > 0.31) & (front > 0.04)
+    tips = fringe_tips(grey, semantic[:, :, 1], size_px)
+    # Remove only the narrow dark component at a fringe tip. Opening holes
+    # in the brow confidence mask would also erode the adjacent eyebrow.
+    tip_mask = upper_face * cv2.remap(tips, qfull, None, cv2.INTER_LINEAR)[inside]
     # Feather uncertain boundaries into the interior; a single high-scoring pixel
     # on the wrong side of a segmented strand must not seed the completion.
     candidates = np.zeros_like(inside, dtype=np.uint8)
     candidates[inside] = score > 0.28
     margin = cv2.distanceTransform(candidates, cv2.DIST_L2, 3)[inside]
     score *= np.where(
-        risk | (height > 0.335), np.clip(margin / (size * 0.012), 0, 1), 1
+        risk | (height > 0.335) | (upper_face & (width < 0.012)),
+        np.clip(margin / (size * 0.012), 0, 1),
+        1,
     )
     ok = score > 0.1
     source = raw[inside].astype(np.float32)
+    source += (tip_mask * (score > 0) * 38)[:, None]
     cheek = ok & group(
         "left_cheek_region",
         "right_cheek_region",
@@ -425,7 +445,9 @@ def fuse(d):
         )
 
     rgb, w = load(d)
-    mass = w**2 * 2
+    total = np.zeros_like(rgb)
+    mass = np.zeros_like(w)
+    support = np.zeros_like(w)
     confidence = w.copy()
     mask = np.array(Image.open(d / "coverage.png"))
     inside = mask.any(-1)
@@ -435,10 +457,18 @@ def fuse(d):
         common = (w > 0.6) & (p > 0.6)
         if common.sum() > 128:
             c += np.clip(np.median(rgb[common] - c[common], axis=0), -35, 35)
-        weight = p**2 * (1 - w)
+        # Do not normalize a lone, uncertain side sample to full opacity.
+        # Feather its support, not the skin pixels: a hard occlusion boundary
+        # should fade into the completed hero without blurring facial detail.
+        margin = cv2.distanceTransform((p > 0.38).astype(np.uint8), cv2.DIST_L2, 5)
+        t = np.clip(margin / (len(w) * 0.035), 0, 1)
+        weight = p**2 * t**2 * (3 - 2 * t)
+        total += (c - rgb) * weight[..., None]
         mass += weight
-        rgb += (c - rgb) * (weight / np.maximum(mass, 0.15))[..., None]
+        support = np.maximum(support, weight)
         confidence = np.maximum(confidence, p)
+    alpha = support * (1 - w)
+    rgb += total * (alpha / np.maximum(mass, 1e-8))[..., None]
     valid = confidence > 0.38
     mask[valid] = [90, 229, 182]
     for name, pixels in [
