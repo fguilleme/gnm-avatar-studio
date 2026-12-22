@@ -137,88 +137,89 @@ export default function Library({
         Library <small>{list.length}</small>
       </h3>
       <section className="library" aria-busy={pending}>
-        {list.map((a) => (
-          <div key={a.id} className="library-row">
-            <button
-              aria-label={a.name}
-              title={a.name}
-              disabled={pending || !!editing}
-              className={"item " + (id === a.id ? "active" : "")}
-              onClick={() => choose(a.id)}
-            >
-              <img alt="" src={url(a.id) + "portrait.png"} />
-              <div>
-                {a.name}
-                <small>V4 · {a.fit_seconds.toFixed(1)} s</small>
-              </div>
-            </button>
-            <button
-              className="rename"
-              disabled={locked}
-              title="Rename"
-              aria-label={`Rename ${a.name}`}
-              onClick={() => {
-                setError("");
-                setDraft(a.name);
-                setEditing(a.id);
-              }}
-            >
-              <Pencil />
-            </button>
-            <button
-              className="discard"
-              disabled={locked}
-              title="Move to trash"
-              aria-label={`Remove ${a.name}`}
-              onClick={() => change(a, "remove")}
-            >
-              <Trash2 />
-            </button>
-            {editing === a.id && (
-              <form
-                className="rename-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void rename(a);
+        <div className="library-list">
+          {list.map((a) => (
+            <div key={a.id} className="library-row">
+              <button
+                aria-label={a.name}
+                title={a.name}
+                disabled={pending || !!editing}
+                className={"item " + (id === a.id ? "active" : "")}
+                onClick={() => choose(a.id)}
+              >
+                <img alt="" src={url(a.id) + "portrait.png"} />
+                <div>
+                  {a.name}
+                </div>
+              </button>
+              <button
+                className="rename"
+                disabled={locked}
+                title="Rename"
+                aria-label={`Rename ${a.name}`}
+                onClick={() => {
+                  setError("");
+                  setDraft(a.name);
+                  setEditing(a.id);
                 }}
               >
-                <input
-                  aria-label="Avatar name"
-                  autoFocus
-                  autoComplete="off"
-                  enterKeyHint="done"
-                  maxLength={50}
-                  disabled={pending}
-                  value={draft}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" && !e.nativeEvent.isComposing)
-                      cancelRename();
+                <Pencil />
+              </button>
+              <button
+                className="discard"
+                disabled={locked}
+                title="Move to trash"
+                aria-label={`Remove ${a.name}`}
+                onClick={() => change(a, "remove")}
+              >
+                <Trash2 />
+              </button>
+              {editing === a.id && (
+                <form
+                  className="rename-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void rename(a);
                   }}
-                />
-                <button
-                  type="submit"
-                  title="Save name"
-                  aria-label="Save name"
-                  disabled={pending || disabled || !draft.trim()}
                 >
-                  <Check />
-                </button>
-                <button
-                  type="button"
-                  title="Cancel"
-                  aria-label="Cancel rename"
-                  disabled={pending}
-                  onClick={cancelRename}
-                >
-                  <X />
-                </button>
-                {error && <p role="alert">{error}</p>}
-              </form>
-            )}
-          </div>
-        ))}
+                  <input
+                    aria-label="Avatar name"
+                    autoFocus
+                    autoComplete="off"
+                    enterKeyHint="done"
+                    maxLength={50}
+                    disabled={pending}
+                    value={draft}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && !e.nativeEvent.isComposing)
+                        cancelRename();
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    title="Save name"
+                    aria-label="Save name"
+                    disabled={pending || disabled || !draft.trim()}
+                  >
+                    <Check />
+                  </button>
+                  <button
+                    type="button"
+                    title="Cancel"
+                    aria-label="Cancel rename"
+                    disabled={pending}
+                    onClick={cancelRename}
+                  >
+                    <X />
+                  </button>
+                  {error && <p role="alert">{error}</p>}
+                </form>
+              )}
+            </div>
+          ))}
+        </div>
         {!editing && error && <p role="alert">{error}</p>}
         <details className="trash">
           <summary>Trash ({trash.length})</summary>

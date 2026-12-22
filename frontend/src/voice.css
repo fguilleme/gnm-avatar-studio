@@ -102,19 +102,6 @@
   line-height: 1.6;
 }
 @media (max-width: 840px) {
-  .app:has(.lab[open]) {
-    grid-template-areas: "top" "stage" "right" "bottom" "left";
-    grid-template-rows: 54px 38dvh auto 124px auto;
-    overflow: visible;
-  }
-  .app:has(.lab[open]) main {
-    position: sticky;
-    top: 0;
-    z-index: 3;
-    height: 38dvh;
-    min-height: 0;
-    background: #101216;
-  }
   .lab textarea {
     font-size: 16px;
   }
@@ -264,44 +251,126 @@
   font-size: 19px;
   vertical-align: middle;
 }
+.talktop details[open] {
+  flex: none;
+  width: min(330px, 71%);
+  max-width: none;
+  background: #13181df7;
+  box-shadow: 0 10px 32px #0005;
+}
+@media (min-width: 650px) {
+  .talktop { width: min(94vw, 1540px); }
+}
 .talk-options {
-  max-height: min(45dvh, calc(100dvh - 220px));
+  max-height: min(59dvh, calc(100dvh - 245px));
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0 12px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: #536359 transparent;
+  border-radius: 0 0 16px 16px;
 }
-.talk-options > * {
-  display: block;
+.option-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 10px;
+}
+.option-group + .option-group { border-top: 1px solid #45524b; }
+.option-group h3 {
+  padding: 3px 0;
+  color: var(--accent);
+  font-size: 11px;
+  letter-spacing: 1.2px;
+}
+.option-group label {
+  display: grid;
+  grid-template-columns: minmax(76px, 35%) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 36px;
+}
+.option-group label:has(input[type="checkbox"]) {
+  display: flex;
+  cursor: pointer;
+  gap: 8px;
+}
+.option-group input[type="checkbox"] { width: 17px; height: 17px; margin: 0; }
+.option-group select,
+.option-group input[type="range"] {
+  min-width: 0;
+  margin: 0;
   width: 100%;
-  margin: 0 0 8px;
+  min-height: 38px;
 }
-.talk-options select,
-.talk-options input[type="range"] {
+.option-group select { padding: 6px; }
+.option-group a {
   display: block;
-  max-width: 100%;
-  width: 100%;
-  min-height: 32px;
-}
-.talk-options a {
+  padding-block: 12px;
+  text-align: center;
   color: #bef6cd;
-  overflow-wrap: anywhere;
-  line-height: 1.55;
 }
-.talk-model select {
-  display: block;
-  width: 100%;
-  margin-top: 5px;
-  min-height: 40px;
+.persona-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-.talk-model span {
+.persona-editor > .persona-title { margin-bottom: 4px; }
+.persona-title label { flex: 1; }
+.persona-title button {
+  width: auto;
+  min-height: 36px;
+  padding: 6px 9px;
+  color: var(--accent);
+}
+.persona-grip {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  touch-action: none;
+  user-select: none;
+  cursor: ns-resize;
+}
+.persona-grip::before {
+  content: "";
+  width: 52px;
+  height: 5px;
+  border-radius: 4px;
+  background: #91a39f;
+}
+.persona-grip:is(:focus-visible, :hover, :active)::before { background: var(--accent); }
+.persona-dialog {
+  width: min(94vw, 760px);
+  height: min(86dvh, 760px);
+  padding: 12px;
+  margin: auto;
+  border: 1px solid #536359;
+  border-radius: 16px;
+  background: #13181d;
+  color: inherit;
+  pointer-events: auto;
+}
+.persona-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.persona-dialog::backdrop { background: #080c10b8; }
+.persona-dialog .persona-title button { min-height: 44px; min-width: 76px; }
+.persona-dialog textarea { height: 100%; }
+.talk-model span,
+.reaction-status {
   display: block;
-  margin-top: 5px;
-  color: #bef6cd;
+  grid-column: 1 / -1;
+  color: #b7c8c0;
+  line-height: 1.4;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.talk-options input[type="range"] {
-  max-width: 100%;
+.talk-model button + span { margin-top: 6px; }
+@media (max-width: 355px) {
+  .option-group { padding-inline: 7px; }
+  .option-group label { font-size: 12px; }
+  .option-group select { padding-inline: 3px; }
 }
 .talk form {
   margin: 0 auto;
@@ -322,7 +391,7 @@
   margin: 0;
   min-height: 40px;
 }
-.talk button:first-child {
+.talk form button:first-child {
   background: #bef6cd;
   color: #152019;
 }
@@ -368,18 +437,19 @@
   display: block;
   width: 100%;
   box-sizing: border-box;
-  margin-top: 5px;
+  margin: 0;
   padding: 8px;
   font: inherit;
   font-size: 16px;
-  resize: vertical;
-  min-height: 84px;
+  line-height: 21px;
+  resize: none;
+  min-height: 0;
   color: #fff;
   background: #161b20;
   border: 1px solid #536359;
   border-radius: 8px;
 }
-.talk-model button {
+.talk-model > button {
   width: 100%;
   min-height: 40px;
 }

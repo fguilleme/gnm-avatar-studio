@@ -38,7 +38,7 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
         />{" "}
         Adaptive reactions
       </label>
-      <small aria-live="off">{status}</small>
+      <span className="reaction-status" aria-live="off">Reaction engine: {status}</span>
       {s.enabled && (
         <>
           <label>
@@ -99,8 +99,8 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
       <button type="button" onClick={() => save(natural)}>
         Reset reactions
       </button>
-      <a href={"/player?talk=1&demo=1&id=" + id}>
-        Expression studio · simulation
+      <a aria-label="Expression studio · simulation" href={"/player?talk=1&demo=1&id=" + id}>
+        Simulate reactions →
       </a>
     </>
   );

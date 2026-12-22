@@ -1,3 +1,5 @@
+import { PersonaEditor } from "./PersonaEditor";
+import { PanelJumps } from "./PanelJumps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { conversation, type State } from "./motion";
 import { configure, type Actor, type Track } from "./Lab";
@@ -173,7 +175,7 @@ export default function Talk({
       cancel();
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || panel.querySelector("dialog[open]")) return;
       if (panel.open) {
         panel.open = false;
         panel.querySelector("summary")?.focus({ preventScroll: true });
@@ -1007,229 +1009,230 @@ export default function Talk({
               Close <span aria-hidden="true">×</span>
             </span>
           </summary>
-          <div className="talk-options">
-            <select
-              aria-label="Avatar"
-              value={id}
-              onChange={(e) => {
-                interrupt();
-                choose(e.target.value);
-              }}
-            >
-              {list.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-            <label className="talk-model">
-              Conversation model
-              <select
-                aria-label="Conversation model"
-                disabled={!!models?.portable}
-                value={models?.portable ? "polystrata" : choice}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  interrupt();
-                  state("idle");
-                  setChoice(next);
-                  localStorage.setItem("llm:" + id, next);
-                  if (params.has("model")) {
-                    params.delete("model");
-                    const link = new URL(location.href);
-                    link.searchParams.delete("model");
-                    history.replaceState(history.state, "", link);
+          <PanelJumps panel="settings" />
+          <div className="talk-options" id="settings-scroll">
+            <div className="option-group" id="settings-Voice" tabIndex={-1}>
+              <label className="talk-model">
+                Avatar
+                <select
+                  aria-label="Avatar"
+                  value={id}
+                  onChange={(e) => {
+                    interrupt();
+                    choose(e.target.value);
+                  }}
+                >
+                  {list.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="talk-model">
+                Engine
+                <select
+                  aria-label="TTS engine"
+                  value={engine}
+                  disabled={!online || engines.length < 2}
+                  onChange={(e) => {
+                    interrupt();
+                    updateProfile({ engine: e.target.value });
+                  }}
+                >
+                  {engines.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.label}
+                    </option>
+                  ))}
+                </select>
+                {engine && engine !== "qwen" && engine !== "default" && (
+                  <span>
+                    Remote speech sends reply text to the provider. Charges may
+                    apply.
+                  </span>
+                )}
+              </label>
+              <label className="talk-model">
+                Voice
+                <select
+                  aria-label="Voice"
+                  value={selected.voice}
+                  disabled={!online}
+                  onChange={(e) =>
+                    updateProfile({
+                      engine,
+                      voices: { ...profile.voices, [engine]: e.target.value },
+                    })
                   }
-                }}
-              >
-                {!models?.portable && (
-                  <option value="ani">Ani · default</option>
-                )}
-                <option value="polystrata">
-                  {models?.portable || "PolyStrata"}
-                </option>
-                {!models?.portable && model && !models?.ani.includes(model) && (
-                  <option value={choice}>{model}</option>
-                )}
-                {models?.ani.map((name) => (
-                  <option key={name} value={"ani:" + name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              {provider === "polystrata" && (
-                <span>
-                  {models
-                    ? models.polystrata || "PolyStrata unavailable"
-                    : "Checking…"}
-                </span>
-              )}
-            </label>
-            <label className="talk-model">
-              Web search
-              <select
-                aria-label="Web search"
-                value={web}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  interrupt();
-                  setWeb(next);
-                  localStorage.setItem("web:" + id, next);
-                }}
-              >
-                <option value="auto">Automatic</option>
-                <option value="manual">On request</option>
-                <option value="off">Off in GNM</option>
-              </select>
-              <span>
-                {web === "auto"
-                  ? "Just ask a question. The Player searches the web when needed."
-                  : web === "manual"
-                    ? "Say “Search the web for” followed by a topic."
-                    : "Web search is off in GNM."}
-                {web !== "off" &&
-                  " Search terms are sent to external services."}
-                {provider === "ani" ? " Ani can still use its own tools." : ""}
-              </span>
-            </label>
-            <label className="talk-model">
-              TTS engine
-              <select
-                aria-label="TTS engine"
-                value={engine}
-                disabled={!online || engines.length < 2}
-                onChange={(e) => {
-                  interrupt();
-                  updateProfile({ engine: e.target.value });
-                }}
-              >
-                {engines.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.label}
-                  </option>
-                ))}
-              </select>
-              {engine && engine !== "qwen" && engine !== "default" && (
-                <span>
-                  Remote speech sends reply text to the provider. Charges may
-                  apply.
-                </span>
-              )}
-            </label>
-            <label className="talk-model">
-              Voice
-              <select
-                aria-label="Voice"
-                value={selected.voice}
-                disabled={!online}
-                onChange={(e) =>
-                  updateProfile({
-                    engine,
-                    voices: { ...profile.voices, [engine]: e.target.value },
-                  })
-                }
-              >
-                {voices.map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
-            </label>
-            <label className="talk-model">
-              Persona
-              <textarea
-                aria-label="Persona"
-                rows={4}
-                maxLength={1600}
-                placeholder="Name, role, speaking style…"
+                >
+                  {voices.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+              <PersonaEditor
                 value={profile.persona}
                 disabled={!protocol.current}
-                onChange={(e) => updateProfile({ persona: e.target.value })}
+                onChange={(persona) => updateProfile({ persona })}
               />
-              <span>
-                Applied from the next message. Leave blank for the default
-                persona.
-              </span>
-            </label>
-            <div className="talk-model">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={subtitles}
+                  onChange={(e) => U(e.target.checked)}
+                />{" "}
+                Captions
+              </label>
               <button
                 type="button"
-                disabled={!online || !protocol.current}
+                popoverTarget="decors"
                 onClick={() => {
-                  if (
-                    !window.confirm(
-                      "Start a new conversation for this avatar? Voice and persona will be kept. This does not delete server history.",
-                    )
-                  )
-                    return;
-                  interrupt();
-                  T("");
-                  selectConversation(true);
+                  if (settings.current) settings.current.open = false;
                 }}
               >
-                New conversation
+                Player background
               </button>
-              <span aria-live="polite">
-                {!saved
-                  ? "Browser storage unavailable. Changes may not persist."
-                  : protocol.current
-                    ? "This browser remembers the conversation ID and settings for this avatar."
-                    : "Session only"}
-              </span>
+              <label>
+                Angle
+                <input
+                  type="range"
+                  min={-60}
+                  max={60}
+                  value={view.angle}
+                  onChange={(e) =>
+                    update({
+                      ...view,
+                      angle: +e.target.value,
+                      reset: view.reset + 1,
+                    })
+                  }
+                />
+              </label>
             </div>
-            <label>
-              Head movement · {Math.round(headGain * 100)} %
-              <input
-                type="range"
-                aria-label="Head movement"
-                min={0}
-                max={1.75}
-                step={0.05}
-                value={headGain}
-                onChange={(e) => {
-                  const head = Number(e.target.value);
-                  setHeadGain(head);
-                  speech.settings = { ...speech.settings, head };
-                  localStorage.setItem(
-                    "speech:" + id,
-                    JSON.stringify(speech.settings),
-                  );
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              popoverTarget="decors"
-              onClick={() => {
-                if (settings.current) settings.current.open = false;
-              }}
-            >
-              Player background
-            </button>
-            <label>
-              Angle
-              <input
-                type="range"
-                min={-60}
-                max={60}
-                value={view.angle}
-                onChange={(e) =>
-                  update({
-                    ...view,
-                    angle: +e.target.value,
-                    reset: view.reset + 1,
-                  })
-                }
-              />
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={subtitles}
-                onChange={(e) => U(e.target.checked)}
-              />{" "}
-              Captions
-            </label>
-            <ReactionSettings rx={rx} id={id} />
+            <div className="option-group" id="settings-Motion" tabIndex={-1}>
+              <h3>Movement</h3>
+              <label>
+                Head {Math.round(headGain * 100)}%
+                <input
+                  type="range"
+                  aria-label="Head movement"
+                  min={0}
+                  max={1.75}
+                  step={0.05}
+                  value={headGain}
+                  onChange={(e) => {
+                    const head = Number(e.target.value);
+                    setHeadGain(head);
+                    speech.settings = { ...speech.settings, head };
+                    localStorage.setItem(
+                      "speech:" + id,
+                      JSON.stringify(speech.settings),
+                    );
+                  }}
+                />
+              </label>
+              <ReactionSettings rx={rx} id={id} />
+            </div>
+            <div className="option-group" id="settings-Chat" tabIndex={-1}>
+              <h3>Conversation</h3>
+              <label className="talk-model">
+                Model
+                <select
+                  aria-label="Conversation model"
+                  disabled={!!models?.portable}
+                  value={models?.portable ? "polystrata" : choice}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    interrupt();
+                    state("idle");
+                    setChoice(next);
+                    localStorage.setItem("llm:" + id, next);
+                    if (params.has("model")) {
+                      params.delete("model");
+                      const link = new URL(location.href);
+                      link.searchParams.delete("model");
+                      history.replaceState(history.state, "", link);
+                    }
+                  }}
+                >
+                  {!models?.portable && (
+                    <option value="ani">Ani · default</option>
+                  )}
+                  <option value="polystrata">
+                    {models?.portable || "PolyStrata"}
+                  </option>
+                  {!models?.portable && model && !models?.ani.includes(model) && (
+                    <option value={choice}>{model}</option>
+                  )}
+                  {models?.ani.map((name) => (
+                    <option key={name} value={"ani:" + name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                {provider === "polystrata" && (
+                  <span>
+                    {models
+                      ? models.polystrata || "PolyStrata unavailable"
+                      : "Checking…"}
+                  </span>
+                )}
+              </label>
+              <label className="talk-model">
+                Web search
+                <select
+                  aria-label="Web search"
+                  value={web}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    interrupt();
+                    setWeb(next);
+                    localStorage.setItem("web:" + id, next);
+                  }}
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="manual">On request</option>
+                  <option value="off">Off in GNM</option>
+                </select>
+                <span>
+                  {web === "auto"
+                    ? "Searches when needed."
+                    : web === "manual"
+                      ? "Say “Search the web for…”"
+                      : "Web search is off in GNM."}
+                  {web !== "off" &&
+                    " Search terms are sent to external services."}
+                  {provider === "ani" ? " Ani can still use its own tools." : ""}
+                </span>
+              </label>
+              <div className="talk-model">
+                <button
+                  type="button"
+                  disabled={!online || !protocol.current}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        "Start a new conversation for this avatar? Voice and persona will be kept. This does not delete server history.",
+                      )
+                    )
+                      return;
+                    interrupt();
+                    T("");
+                    selectConversation(true);
+                  }}
+                >
+                  New conversation
+                </button>
+                <span aria-live="polite">
+                  {!saved
+                    ? "Browser storage unavailable. Changes may not persist."
+                    : protocol.current
+                      ? "Chat ID and settings saved in this browser."
+                      : "Session only"}
+                </span>
+              </div>
+            </div>
           </div>
         </details>
       </div>
