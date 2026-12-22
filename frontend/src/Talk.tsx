@@ -88,7 +88,10 @@ export default function Talk({
     [auto, setAuto] = useState(false),
     [active, R] = useState(false),
     [text, T] = useState(""),
-    [caption, C] = useState(""),
+    [{ caption, fromUser }, setCaption] = useState({
+      caption: "",
+      fromUser: false,
+    }),
     [phase, P] = useState("Connecting…"),
     [missed, setMissed] = useState<string[]>([]),
     [fault, setFault] = useState(false),
@@ -111,6 +114,12 @@ export default function Talk({
     tts_engine: engine,
     persona: profile.persona,
   };
+  function showReply(caption: string) {
+    setCaption({ caption, fromUser: false });
+  }
+  function showInput(caption: string) {
+    setCaption({ caption, fromUser: true });
+  }
   function updateProfile(changes: Partial<Profile>) {
     const next = { ...profile, ...changes };
     setProfile(next);
@@ -311,7 +320,7 @@ export default function Talk({
   function interrupt() {
     clear();
     send("interrupt");
-    C("");
+    showReply("");
     state("idle");
   }
   function finishReply() {
@@ -431,7 +440,7 @@ export default function Talk({
           pcm.current.reset();
           setMissed([]);
           setSources([]);
-          C("");
+          showReply("");
           state("listening", true);
           P("Listening…");
           send("user.speech.started", { stream: canPreview.current });
@@ -486,7 +495,7 @@ export default function Talk({
       speech.bind(d.utterance_id, a);
     }
     // A timeline describes only one normalized audio clip, not the reply.
-    if (!hasFullReply.current) C(d.spoken_text);
+    if (!hasFullReply.current) showReply(d.spoken_text);
     const e = epoch.current;
     a.play().catch(() => {
       if (e === epoch.current) B(true);
@@ -558,11 +567,11 @@ export default function Talk({
               rec.current?.state === "recording" ||
               (loop.current && !generating.current)
             )
-              C(m.text);
+              showInput(m.text);
             break;
           case "transcription.completed":
             rx.confirmed();
-            C(m.text);
+            showInput(m.text);
             break;
           case "assistant.thinking":
             state("thinking");
@@ -572,7 +581,7 @@ export default function Talk({
             break;
           case "assistant.web.unavailable":
             setSources([]);
-            C(m.message);
+            showReply(m.message);
             break;
           case "assistant.web.sources":
             setSources(
@@ -585,7 +594,7 @@ export default function Talk({
           case "assistant.response.completed":
             if (typeof m.text === "string" && m.text.trim()) {
               hasFullReply.current = true;
-              C(m.text);
+              showReply(m.text);
             }
             break;
           case "assistant.response.started":
@@ -713,7 +722,7 @@ export default function Talk({
             ) {
               pcm.current.reset();
               generating.current = false;
-              C("I couldn’t finish the search. Please try again.");
+              showReply("I couldn’t finish the search. Please try again.");
               finishReply();
               break;
             }
@@ -724,7 +733,7 @@ export default function Talk({
                 m.message?.startsWith("Aucune parole reconnue"))
             ) {
               generating.current = false;
-              C("I didn’t catch that. Could you repeat it?");
+              showReply("I didn’t catch that. Could you repeat it?");
               finishReply();
               break;
             }
@@ -960,12 +969,14 @@ export default function Talk({
       P("Microphone unavailable. Check permissions.");
     }
   }
-  const previewing = active && (!auto || phase === "Listening…");
+  const previewing = fromUser && active && (!auto || phase === "Listening…");
   useLayoutEffect(() => {
     const el = captionText.current;
     if (!el || !sound.current) return;
-    el.scrollTop = previewing ? el.scrollHeight : 0;
-    if (previewing) return;
+    // A microphone transcript stays on its last line after capture stops.
+    // Only avatar replies have an audio clock or a text-only reading timer.
+    el.scrollTop = fromUser ? el.scrollHeight : 0;
+    if (fromUser) return;
     const scroller = followCaption(
       el,
       sound.current,
@@ -977,7 +988,7 @@ export default function Talk({
       scroller.dispose();
       follow.current = null;
     };
-  }, [caption, previewing, subtitles]);
+  }, [caption, fromUser, previewing, subtitles]);
   return (
     <div className="talk">
       <div className="talktop">
@@ -1323,7 +1334,7 @@ export default function Talk({
           if (!text.trim() || !online) return;
           interrupt();
           send("user.message", { text, provider, model });
-          C(text);
+          showInput(text);
           T("");
           state("thinking");
         }}

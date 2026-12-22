@@ -15,7 +15,13 @@ TEXT = (
 INIT = """
 window.WebSocket=class extends WebSocket {
  constructor(...args){super(...args);if(this.url.endsWith('/conversation'))window.testTalk=this}
- send(data){if(typeof data==='string' && ['client.ready','avatar.select','interrupt'].includes(JSON.parse(data).type)) super.send(data)}
+ send(data){
+   if (typeof data==='string') {
+     const type=JSON.parse(data).type;
+     if (['client.ready','avatar.select','interrupt'].includes(type)) super.send(data);
+     if (type==='user.speech.ended') window.endSent=true;
+   } else if(data instanceof Blob && window.endSent) window.wavSent=data.size;
+ }
 };
 window.reply=text=>testTalk.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({type:'assistant.response.completed',seq:++window.testSeq,turn:40,text})}));
 window.testSeq=10000;
@@ -28,7 +34,11 @@ window.AudioContext=class {
   state='running'; sampleRate=48000; audioWorklet={addModule:async()=>{}};
   async resume(){} async close(){} createMediaStreamSource(){return {connect(){}}}
 };
-window.AudioWorkletNode=class {port={close(){}}; disconnect(){}};
+window.AudioWorkletNode=class {port={close(){}}; constructor(){window.micPort=this.port} disconnect(){}};
+window.feedMic=value=>micPort.onmessage({data:new Int16Array(3200).fill(value).buffer});
+window.transcript=(type,text)=>testTalk.dispatchEvent(new MessageEvent('message',{
+  data:JSON.stringify({type,seq:++window.testSeq,turn:40,text})
+}));
 
 """
 
@@ -44,7 +54,7 @@ def capture(page, path, w, h):
     raise AssertionError(f"Hazel not painted: {path}")
 
 
-def check(browser, base):
+def check(browser, base, *, turn=False):
     p = browser.new_page(
         viewport={"width": 390, "height": 642},
         is_mobile=True,
@@ -62,6 +72,33 @@ def check(browser, base):
     p.get_by_label("Hands-free", exact=True).click()
     p.wait_for_selector("meter", state="attached")
     p.wait_for_timeout(350)
+    if turn:
+        # The microphone transcript must never run the reply reader, even if
+        # the model is slow or echoes exactly what the user said.
+        paragraph = p.locator(".talk p")
+        p.evaluate("feedMic(4096)")
+        p.evaluate("s=>transcript('transcription.partial',s)", TEXT[:-25])
+        p.wait_for_selector('.talk p[data-preview="true"]')
+        p.evaluate("for(let i=0;i<7;i++) feedMic(0)")
+        assert p.evaluate("window.wavSent > 44"), "turn not sent on end of speech"
+        p.wait_for_selector('.talk p[data-preview="false"]')
+        bottom = "e=>e.scrollHeight>e.clientHeight && e.scrollHeight-e.clientHeight-e.scrollTop<=1"
+        assert paragraph.evaluate(bottom), "partial rewound while transcribing"
+        p.evaluate("s=>transcript('transcription.completed',s)", TEXT)
+        p.wait_for_function(
+            "s=>document.querySelector('.talk p').textContent===s", arg=TEXT
+        )
+        assert paragraph.evaluate(bottom), "final transcript rewound to first line"
+        paragraph.evaluate("e=>e.scrollTop=0")
+        p.wait_for_timeout(3200)
+        assert paragraph.evaluate("e=>e.scrollTop===0"), "reply timer moved user transcript"
+        paragraph.evaluate("e=>e.scrollTop=e.scrollHeight")
+        p.evaluate("text=>reply(text)", TEXT)
+        p.wait_for_function("document.querySelector('.talk p').scrollTop===0")
+        print("PASS: sent WAV, transcript at end, manual scroll, identical reply reset")
+        p.close()
+        assert not errors, errors
+        return
     failures = []
     for w, h in [
         (390, 642),
@@ -194,6 +231,8 @@ if __name__ == "__main__":
             )
         )
         try:
-            check(browser, base)
+            check(browser, base, turn=True)
+            if not os.getenv("QA_TURN_ONLY"):
+                check(browser, base)
         finally:
             browser.close()
