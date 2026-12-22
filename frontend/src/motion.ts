@@ -197,6 +197,11 @@ export class Motion {
   private twice = false;
   private nextLook = 0;
   private nextGesture = 0;
+  private resting = false;
+  private listeningSide = 1;
+  private turn = 0;
+  private lean = 0;
+  private lift = 0;
   private gestureAt = -10000;
   private length = 1;
   private glanceX = 0;
@@ -235,6 +240,7 @@ export class Motion {
     },
     cueGain = 1,
     adaptive = false,
+    waiting = false,
   ) {
     const r = this.rand,
       dt = Math.max(0, Math.min(90, t - this.lastTime));
@@ -294,6 +300,17 @@ export class Motion {
         (phase < 0.37
           ? smooth(phase / 0.37)
           : 1 - smooth((phase - 0.37) / 0.63));
+    // Silent hands-free waiting is not yet a listening response. A look
+    // leads one relaxed weight shift, with independent ease back to centre.
+    const rest =
+      adaptive &&
+      p.idle &&
+      ((p.state === "idle" && p.emotion === "neutral") || (quiet && waiting));
+    if (rest !== this.resting) {
+      this.resting = rest;
+      this.gestureAt = -10000;
+      this.nextGesture = t + (rest ? 420 + 560 * r() : 180);
+    }
     if (t >= this.nextGesture) {
       this.gestureAt = t;
       this.length = 680 + r() * 970;
@@ -302,10 +319,34 @@ export class Motion {
       this.brow = raise * (0.45 + r() * 0.55);
       this.nextGesture =
         t + this.length + 450 + r() * (p.state === "speaking" ? 1350 : 4250);
+      if (rest) {
+        const glance = r() < 0.62;
+        this.length = 2050 + r() * 1550;
+        this.turn = this.sign * (glance ? 4.8 + r() * 2.4 : 1.6 + r() * 1.8);
+        this.lean = this.sign * (glance ? -2.6 - r() : 3.8 + r());
+        this.lift = (r() < 0.52 ? -1 : 1) * (1.1 + r() * 1.4);
+        this.brow = 0.17 + r() * 0.14;
+        this.nextGesture = t + this.length + 580 + r() * 2100;
+      } else if (quiet && !waiting) {
+        // Rebalance between phrases. Change sides with varying travel and
+        // dwell times, without borrowing pitch from the semantic nods.
+        this.listeningSide *= -1;
+        this.length = 1800 + r() * 1250;
+        this.turn = this.listeningSide * (3.4 + r() * 2.2);
+        this.lean = this.sign * (3.8 + r() * 2.8);
+        this.nextGesture = t + this.length + 250 + r() * 750;
+      }
     }
     const u = clamp((t - this.gestureAt) / this.length),
+      shift =
+        rest || (quiet && !waiting)
+          ? smooth(clamp(u / 0.32)) * (1 - smooth(clamp((u - 0.49) / 0.51)))
+          : 0,
+      glance = rest
+        ? smooth(clamp(u / 0.07)) * (1 - smooth(clamp((u - 0.17) / 0.23)))
+        : 0,
       pulse =
-        adaptive && (quiet || p.state === "speaking")
+        rest || (adaptive && (quiet || p.state === "speaking"))
           ? 0
           : Math.sin(u * Math.PI) ** 2;
     this.breath += dt / this.period;
@@ -338,23 +379,28 @@ export class Motion {
     this.yaw +=
       (this.glanceX * 10 +
         this.sign * pulse * (0.9 - 0.65 * reflect) +
-        aside * 4.8 * gain -
+        (aside * 4.8 + (p.yaw ? 0 : this.turn * shift)) * gain -
         this.yaw) *
       ease(300);
     this.pitch +=
       (this.glanceY * 5 +
-        reflect * 1.45 * gain -
+        (reflect * 1.45 + (rest ? this.lift * shift : 0)) * gain -
         this.amplitude * pulse * Math.sin(u * Math.PI * 1.6) +
         breath * 0.29 -
         this.pitch) *
       ease(170);
+    // Keep a soft, changing incline under eye contact. Never oscillate
+    // pitch on the listening clock: only a semantic beat should nod.
+    const attention = quiet && !waiting ? Math.sin(Math.PI * u) ** 2 : 0;
     const tilt = quiet
-      ? 0
+      ? waiting || p.roll
+        ? 0
+        : this.direction * (1.55 + 0.38 * breath)
       : listening
         ? this.direction * (3.3 + 0.4 * breath)
         : -aside * 1.6;
     this.tilt +=
-      (tilt * gain +
+      ((tilt + (p.roll ? 0 : this.lean * shift)) * gain +
         this.sign * (listening ? 0.35 : 0.95) * pulse -
         this.tilt) *
       ease(330);
@@ -377,7 +423,8 @@ export class Motion {
     this.x +=
       (limit(cameraX - 0.038 * o.yaw, 0.48) +
         this.glanceX +
-        aside * 0.37 -
+        aside * 0.37 +
+        this.turn * 0.037 * glance -
         this.x) *
       ease(58);
     this.y +=
@@ -393,7 +440,7 @@ export class Motion {
       const open = 1 - (o[shut] || 0);
       o[upper] = (o[upper] || 0) * open;
       const micro =
-        pulse *
+        (rest ? 0.7 * shift + 0.55 * glance : pulse + attention * 1.45) *
         amount *
         this.brow *
         (s === (this.sign > 0 ? "l" : "r") ? 1 : 0.41);

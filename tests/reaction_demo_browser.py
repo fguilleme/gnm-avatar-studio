@@ -10,6 +10,20 @@ from playwright.sync_api import expect
 from demo_browser import out, sandbox, sync_playwright
 
 
+def check_hud(p, hud):
+    p.wait_for_timeout(240)
+    layout = hud.evaluate("""e => {
+      const r=e.getBoundingClientRect(), a=document.querySelector('.talk-frame').getBoundingClientRect();
+      const s=getComputedStyle(e.querySelector('strong')||e);
+      return [parseFloat(s.fontSize), r.height, Math.abs(r.x+r.width/2-innerWidth/2),
+              a.top-r.bottom, e.scrollWidth-e.clientWidth, e.innerText];
+    }""")
+    print("HUD", layout)
+    font, height, offset, gap, overflow, text = layout
+    assert font >= 18 and height <= 72 and offset < 2 and gap >= 8 and overflow <= 1, layout
+    assert len(text.splitlines()) <= 2 and not any(k in text for k in ("Brow", "Smile", "#", "Queue", "none")), text
+
+
 def check(b, base):
     p = b.new_page(viewport={"width": 390, "height": 844})
     p.set_default_timeout(12000)
@@ -29,25 +43,75 @@ def check(b, base):
         p.wait_for_timeout(220)
         return p.evaluate("document.querySelector('canvas').reaction")
 
+    preview = p.get_by_label("Preview", exact=True)
+    timer = p.get_by_label("Time", exact=True)
+    p.screenshot(path=out / "opening.png")
+    assert preview.input_value() == "listening", preview.input_value()
+    assert timer.get_attribute("max") == "20000"
+    p.get_by_text("Play", exact=True).click()
+    p.wait_for_function("document.querySelector('[aria-label=Time]').valueAsNumber>700")
+    p.get_by_text("Freeze", exact=True).click()
+    expect(p.locator("output")).to_contain_text("Listening")
+    for t, gesture in [(2600, "single_nod"), (5100, "head_tilt"),
+                       (8300, "head_tilt"), (12500, "single_nod"), (16900, "nod")]:
+        frame = seek(t)
+        assert frame["phase"] == "listening" and frame["active"] and not frame["drops"], frame
+        assert frame["gesture"] == gesture, (t, frame)
+        angles = p.evaluate("document.querySelector('canvas').sample.slice(5,8)")
+        print(t, frame["attitude"], gesture, angles)
+        if gesture.endswith("nod"):
+            assert -10 < angles[1] < -4.5
+        if t == 8300:
+            assert frame["smile"] < 0.01
+        p.screenshot(path=out / f"listening-{t}.png")
+    p.set_viewport_size({"width": 390, "height": 642})
+    seek(2600)
+    p.screenshot(path=out / "listening-short.png")
+    assert p.evaluate("""() => {
+      const area = document.querySelector('.talk-frame').getBoundingClientRect();
+      const panel = document.querySelector('section').getBoundingClientRect();
+      return area.height > 260 && area.bottom <= panel.top && panel.bottom <= innerHeight;
+    }"""), "simulation panel overlaps portrait"
+    p.set_viewport_size({"width": 390, "height": 844})
+    frozen = timer.input_value()
+    p.wait_for_timeout(260)
+    assert timer.input_value() == frozen
+    assert seek(19880)["phase"] == "listening"
+    p.get_by_text("Play", exact=True).click()
+    p.wait_for_function("document.querySelector('[aria-label=Time]').valueAsNumber < 3000", timeout=2600)
+    p.get_by_text("Freeze", exact=True).click()
+    preview.select_option("face:attentive")
+    expect(p.get_by_text("Play", exact=True)).to_be_visible()
+    preview.select_option("listening")
+    expect(p.get_by_text("Freeze", exact=True)).to_be_visible()
+    preview.select_option("story")
     before = seek(5900)
     hud = p.locator("main.player > [data-reaction-debug]")
     assert hud.count() == 0
     debug = p.get_by_label("Diagnostics", exact=True)
     debug.check(timeout=2200)
     expect(hud).to_contain_text("concerned")
-    expect(hud).to_contain_text("simulation")
+    # During a gesture, its name replaces the engine to keep two short lines.
+    expect(hud).to_contain_text("listening · head tilt")
     assert hud.evaluate(
         "e => getComputedStyle(e).pointerEvents === 'none' && e.getBoundingClientRect().right <= innerWidth"
     )
     p.screenshot(path=out / "demo-debug.png")
+    check_hud(p, hud)
     assert before["brow"] > 0.36 and before["smile"] < 0.01, before
     assert seek(7620)["brow"] < 0.05  # recoil must not fight the knitted brow
     assert seek(8600)["brow"] > before["brow"]
+    expect(hud).to_contain_text("listening · simulation")
     assert 0.24 < seek(9700)["smile"] < 0.4
     assert seek(12600)["smile"] > 0.58
     expect(hud).to_contain_text("happy")
     expect(hud).to_contain_text("+ relieved")
     p.screenshot(path=out / "demo-blend.png")
+    check_hud(p, hud)
+    p.set_viewport_size({"width": 360, "height": 640})
+    check_hud(p, hud)
+    p.screenshot(path=out / "demo-blend-short.png")
+    p.set_viewport_size({"width": 390, "height": 844})
     assert seek(17800)["attitude"] == "curious"
     expect(hud).to_contain_text("+ relieved")
     seek(5900)
@@ -104,12 +168,13 @@ def check(b, base):
         assert changed[0] > 900 and changed[1] > 650, (face, changed)
 
     items = select.locator("option").evaluate_all("a=>a.map(e=>e.value)")
-    for key in items[1:]:
+    catalogue = [k for k in items if k.startswith(("face:", "gesture:"))]
+    for key in catalogue:
         select.select_option(key)
         p.wait_for_timeout(40)
     assert not errors and not websockets, (errors, websockets)
     print(
-        len(items) - 1,
+        len(catalogue),
         "catalogue entries; deterministic seek and playback; no sockets",
         flush=True,
     )
@@ -121,9 +186,20 @@ def check(b, base):
         preset = p.get_by_label("Presence", exact=False)
         if not i:
             debug.check()
+            expect(p.locator(".reaction-details")).to_contain_text("Brow")
             p.locator(".talktop summary").first.click()
             expect(hud).to_contain_text("idle")
             p.screenshot(path=out / "player-debug.png")
+            check_hud(p, hud)
+            p.set_viewport_size({"width": 390, "height": 642})
+            check_hud(p, hud)
+            shot = p.screenshot(path=out / "player-debug-short.png")
+            # The bundled avatar's copper hair must clear the readout.
+            pixels = np.asarray(Image.open(BytesIO(shot)).convert("RGB"), dtype=float)
+            bottom = round(hud.bounding_box()["y"] + hud.bounding_box()["height"])
+            strip = pixels[bottom:bottom + 7, 126:265]
+            assert (strip[:, :, 0] - strip[:, :, 2]).max() < 24
+            p.set_viewport_size({"width": 390, "height": 844})
             p.locator(".talktop summary").first.click()
             debug.uncheck()
             assert hud.count() == 0

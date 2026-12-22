@@ -108,12 +108,10 @@ function App() {
           })
         : await api("avatars");
       setList(a);
-      const desired =
-        (demo&&a.find(x=>/hazel/i.test(x.name))?.id)||
-        next ||
-        new URLSearchParams(location.search).get("id") ||
-        localStorage.getItem("current");
-      choose(a.find((x) => x.id === desired)?.id || a[0]?.id || "", a);
+      const current = localStorage.getItem("current");
+      const desired = next || new URLSearchParams(location.search).get("id") || current;
+      choose(a.find((x) => x.id === desired)?.id ||
+        (demo && a.find((x) => x.id === current)?.id) || a[0]?.id || "", a);
       setAuth(false);
       error("");
     } catch (e) {
@@ -235,7 +233,7 @@ function App() {
       {player ? (
         <main className="player">
           {stage}
-          {talking&&id&&<Suspense>{demo?<ReactionDemo rx={rx} name={list.find(x=>x.id===id)?.name||id}/>:<Talk key={id} rx={rx} {...{id,list,choose,setPose,view}} update={setView}/>}</Suspense>}
+          {talking&&id&&<Suspense>{demo?<ReactionDemo rx={rx} id={id} name={list.find(x=>x.id===id)?.name||id}/>:<Talk key={id} rx={rx} {...{id,list,choose,setPose,view}} update={setView}/>}</Suspense>}
           <nav className={talking?'inTalk':''}>
             {!talking&&<a href={'/player?talk=1&id='+id}>Conversation</a>}
             {id && <button aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}

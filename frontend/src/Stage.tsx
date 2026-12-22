@@ -41,6 +41,7 @@ export function Stage(props: {
   onNames: (n: string[]) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null),
+    talkFrame = useRef<HTMLDivElement>(null),
     latest = useRef(props);
   latest.current = props;
   const [error, setError] = useState(""),
@@ -78,19 +79,35 @@ export function Stage(props: {
     let density = Math.min(window.devicePixelRatio, 1.65),
       slow = 0,
       compact = innerWidth < 520;
+    const safeArea = talkFrame.current;
     const resize = () => {
       let w = el.clientWidth,
         h = el.clientHeight;
       if (!w || !h) return;
       camera.aspect = w / h;
       camera.zoom = Math.min(1, camera.aspect / 0.72);
-      camera.updateProjectionMatrix();
+      if (safeArea && safeArea.clientHeight) {
+        // Fit the neutral head (hair above the orbit target, jaw below it)
+        // once per viewport, not per line of dialogue. Keep the canvas full
+        // size so shoulders and scenery still extend behind the controls.
+        const bottom = safeArea.offsetTop + safeArea.clientHeight;
+        camera.zoom = Math.min(camera.zoom, safeArea.clientHeight / (0.76 * h));
+        // With the HUD up a short screen can require a downward shift.
+        // Bound both sides of the head rather than scaling it down again.
+        const topLimit = h / 2 - 0.42 * h * camera.zoom - safeArea.offsetTop;
+        const lift = Math.max(
+          Math.min(0, topLimit),
+          h / 2 + 0.34 * h * camera.zoom - bottom,
+        );
+        camera.setViewOffset(w, h, 0, lift, w, h);
+      } else camera.clearViewOffset();
       el.dataset.framed = String(camera.aspect / camera.zoom >= 0.719);
       renderer.setPixelRatio(density);
       renderer.setSize(w, h, false);
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
+    if (safeArea) ro.observe(safeArea);
     resize();
     const lights = illuminate(scene, renderer);
     let dead = false,
@@ -322,6 +339,7 @@ export function Stage(props: {
               speech.head,
               speech.settings.head,
               rx?.enabled,
+              rx?.phase === "armed" && !rx.active,
             );
           if (!rx?.demo) {
             rx?.apply(o, pose, t, speech.settings.head);
@@ -479,6 +497,9 @@ export function Stage(props: {
     >
       {props.children}
       <canvas ref={ref} />
+      {props.rx && (
+        <div ref={talkFrame} className="talk-frame" aria-hidden="true" />
+      )}
       {!ready && (
         <div className="empty">
           {error ? (

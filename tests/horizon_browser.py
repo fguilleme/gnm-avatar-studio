@@ -40,7 +40,7 @@ def run(b, base, good):
     p.get_by_label("Captions").uncheck()
     p.locator(".talktop summary").first.click()
     p.evaluate("""()=>{const c=document.querySelector('canvas');c.dataset.probe='';let last=0;
- function tick(){if(c.reaction&&c.reaction.t!==last){last=c.reaction.t;frames.push({...c.reaction})}requestAnimationFrame(tick)}tick()}""")
+ function tick(){if(c.reaction&&c.reaction.t!==last){last=c.reaction.t;frames.push({...c.reaction,pitch:c.sample[6]})}requestAnimationFrame(tick)}tick()}""")
     # WebKit can expose a fresh MediaDevices object after secure navigation.
     # Install only the audio fixture again, never the WebSocket wrapper.
     p.evaluate(
@@ -108,6 +108,14 @@ def run(b, base, good):
     )
     outcome = [x for x in live if x["t"] - start > length * 0.48]
     assert all(f["smile"] < 0.01 for f in live if f["t"] - start < length * 0.42)
+    # The server may request a blink. Verify the actual head rotation after
+    # the client has picked a beat, not merely the incoming reaction name.
+    if not REAL:
+        nods = [f for f in live if f["gesture"].endswith("nod")]
+        if good:
+            assert any(f["attitude"] == "relieved" and f["pitch"] < -1.5 for f in nods)
+        else:
+            assert not nods
     if good:
         assert any(f["attitude"] == "relieved" and f["smile"] > 0.08 for f in outcome)
     else:

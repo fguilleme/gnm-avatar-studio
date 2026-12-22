@@ -12,87 +12,101 @@ export function ReactionDebug({
   demo?: boolean;
 }) {
   const [host, mount] = useState<HTMLElement | null>(null);
-  const text = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLElement>(null);
+  const status = useRef<HTMLSpanElement>(null);
+  const details = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host) return;
     let next = 0;
     rx.debugFrame = (o) => {
       const now = performance.now();
-      if (now < next || !text.current) return;
+      if (now < next || !title.current || !status.current) return;
       next = now + 100;
       const engine = !rx.enabled
         ? "Historical"
-        : rx.engine === "rules"
-          ? "Local rules · fallback"
+        : demo
+          ? "simulation"
           : rx.engine || "Connecting";
-      const decision =
-        rx.enabled && rx.strength
-          ? `${rx.attitude} ${rx.strength.toFixed(2)}${rx.nuance ? " & " + rx.nuance : ""}${rx.secondary ? " + " + rx.secondary : ""}`
-          : "—";
-      const latency =
-        !demo && rx.phase !== "speaking" && rx.revision > 0
-          ? ` · ${Math.round(rx.latency)} ms`
-          : "";
-      const value = `${engine} · ${rx.phase} #${rx.turn}/${rx.revision}${latency}\n${decision} · ${rx.gesture} · ${rx.active ? "voice" : "quiet"}\nBrow ${(o.brow_lowerer_l || 0).toFixed(2)} · Smile ${(o.lip_corner_puller_l || 0).toFixed(2)}${rx.dropped ? `\n${rx.dropped} rejected · ${rx.reason || "earlier"}` : ""}`;
-      const detail =
-        rx.enabled && !demo && rx.phase !== "speaking"
-          ? [rx.decision, rx.labels, rx.timing].filter(Boolean).join("\n")
-          : "";
-      const output = detail ? value + "\n" + detail : value;
-      if (text.current.textContent !== output)
-        text.current.textContent = output;
+      const active = rx.enabled && rx.strength > 0 && rx.phase !== "idle";
+      const secondary = rx.nuance || rx.secondary;
+      const face = active
+        ? `${rx.attitude}${secondary ? " + " + secondary : ""} · ${Math.round(rx.strength * 100)}%`
+        : rx.phase;
+      const gesture =
+        rx.gesture === "none" ? "" : rx.gesture.replaceAll("_", " ");
+      const line = [active ? rx.phase : "", gesture || engine]
+        .filter(Boolean)
+        .join(" · ");
+      const heading = face.replaceAll("_", " ");
+      if (title.current.textContent !== heading)
+        title.current.textContent = heading;
+      if (status.current.textContent !== line)
+        status.current.textContent = line;
+      // Detailed numbers belong in Settings, not over the portrait.
+      if (details.current?.closest("details[open]")) {
+        const detail = [
+          `${engine} · ${rx.active ? "voice" : "quiet"} · #${rx.turn}/${rx.revision}`,
+          rx.decision,
+          rx.labels,
+          rx.revision > 0 && rx.phase !== "speaking"
+            ? [`${Math.round(rx.latency)} ms`, rx.timing]
+                .filter(Boolean)
+                .join(" · ")
+            : "",
+          `Brow ${(o.brow_lowerer_l || 0).toFixed(2)} · Smile ${(o.lip_corner_puller_l || 0).toFixed(2)}`,
+          rx.dropped
+            ? `${rx.dropped} rejected · ${rx.reason || "earlier"}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        if (details.current.textContent !== detail)
+          details.current.textContent = detail;
+      }
     };
     return () => {
       rx.debugFrame = undefined;
     };
   }, [host, rx, demo]);
   return (
-    <label
-      style={
-        demo
-          ? { display: "flex", alignItems: "center", gap: 3, cursor: "pointer" }
-          : undefined
-      }
-    >
-      <input
-        type="checkbox"
-        aria-label="Diagnostics"
-        checked={!!host}
-        onChange={(e) =>
-          mount(
-            e.target.checked
-              ? e.currentTarget.closest<HTMLElement>("main.player")
-              : null,
-          )
+    <>
+      <label
+        style={
+          demo
+            ? {
+                display: "flex",
+                alignItems: "center",
+                gap: 3,
+                cursor: "pointer",
+              }
+            : undefined
         }
-      />{" "}
-      {demo ? "Debug" : "Diagnostics"}
+      >
+        <input
+          type="checkbox"
+          aria-label="Diagnostics"
+          checked={!!host}
+          onChange={(e) =>
+            mount(
+              e.target.checked
+                ? e.currentTarget.closest<HTMLElement>("main.player")
+                : null,
+            )
+          }
+        />{" "}
+        {demo ? "Debug" : "Diagnostics"}
+      </label>
+      {host && !demo && (
+        <div ref={details} className="reaction-details" aria-live="off" />
+      )}
       {host &&
         createPortal(
-          <div
-            data-reaction-debug=""
-            ref={text}
-            aria-live="off"
-            style={{
-              position: "absolute",
-              pointerEvents: "none",
-              userSelect: "none",
-              left: "max(10px, env(safe-area-inset-left))",
-              top: demo
-                ? "max(62px, calc(env(safe-area-inset-top) + 52px))"
-                : "max(124px, calc(env(safe-area-inset-top) + 100px))",
-              zIndex: 3,
-              padding: "7px 10px",
-              maxWidth: "calc(100% - 24px)",
-              borderRadius: 10,
-              color: "#baf6d6",
-              background: "#0c151cda",
-              whiteSpace: "pre-wrap",
-              font: "11px/1.45 ui-monospace, monospace",
-            }}
-          />,
+          <div data-reaction-debug="" aria-live="off">
+            <strong ref={title} />
+            <span ref={status} />
+          </div>,
           host,
         )}
-    </label>
+    </>
   );
 }

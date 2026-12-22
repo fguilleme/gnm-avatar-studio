@@ -127,8 +127,31 @@
   width: min(94%, 560px);
   z-index: 4;
 }
+.player {
+  --talk-bottom: max(15px, env(safe-area-inset-bottom));
+  --caption-lines: 4;
+  --caption-line: 21px;
+  --caption-height: calc(var(--caption-lines) * var(--caption-line));
+}
+@media (max-height: 760px) {
+  .player {
+    --caption-lines: 3;
+  }
+}
+@media (max-height: 580px) {
+  .player {
+    --caption-lines: 2;
+  }
+}
 .talk {
-  bottom: max(15px, env(safe-area-inset-bottom));
+  bottom: var(--talk-bottom);
+}
+/* Reserve the composer, meter and caption panel even between replies. */
+.player:has(> .talk) .talk-frame {
+  position: absolute;
+  pointer-events: none;
+  inset: max(56px, env(safe-area-inset-top) + 44px) 0
+    calc(var(--talk-bottom) + 62px + 20px + 8px + 16px + var(--caption-height));
 }
 .talktop {
   position: fixed;

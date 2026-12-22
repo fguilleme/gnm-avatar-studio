@@ -101,6 +101,18 @@ const recoilPulse = (ms: number) =>
   ms <= 230
     ? smooth(clamp(ms / 230))
     : 1 - smooth(clamp((ms - 230) / (lengths.recoil - 230)));
+// Do not treat neutral polarity as agreement over a distress signal.
+const adverse = new Set([
+  "grief",
+  "sadness",
+  "fear",
+  "anger",
+  "disapproval",
+  "disappointment",
+  "remorse",
+  "nervousness",
+  "disgust",
+]);
 // Only combine compatible, already-observed decisions. Each mask describes
 // what can survive the change, never a second gesture, jaw or head rotation.
 const brows = /brow_/;
@@ -236,6 +248,9 @@ export class Reactions {
   private accent = 0;
   private gAt = -Infinity;
   private gLevel = 0;
+  private nodRelease = Infinity;
+  private factUntil = -Infinity;
+  private evidenceEnd = -Infinity;
   private side = 1;
   private next = 0;
   private cooldown = new Map<string, number>();
@@ -259,6 +274,7 @@ export class Reactions {
     this.lastVoice = this.onset = this.gAt = -Infinity;
     this.next = this.voiced = this.energy = this.accent = this.until = 0;
     this.cooldown.clear();
+    this.factUntil = -Infinity;
     this.gesture = "none";
     this.attitude = "attentive";
     this.from = {};
@@ -280,6 +296,7 @@ export class Reactions {
     this.bytes = 0;
     this.gap = -1;
     this.stamps.clear();
+    this.evidenceEnd = this.factUntil = -Infinity;
     this.revision = 0;
     this.phase = "listening";
     if (typed) this.finish();
@@ -303,20 +320,44 @@ export class Reactions {
     this.stamps.set(this.bytes, t);
   }
   private beat(name: string, t: number, level: number) {
+    const family = name.endsWith("nod") ? "nod" : name;
     if (
       name === "none" ||
       t < this.next ||
-      t < (this.cooldown.get(name) ?? 0) ||
+      t < (this.cooldown.get(family) ?? 0) ||
       this.settings.frequency <= 0
     )
       return;
     this.gAt = t;
+    this.nodRelease = Infinity;
     this.gesture = name;
-    this.side = this.rand() > 0.5 ? 1 : -1;
+    // Reinforce the questioning brow's tilt instead of cancelling it.
+    this.side =
+      name === "head_tilt" && this.attitude === "curious"
+        ? 1
+        : this.rand() > 0.5
+          ? 1
+          : -1;
     this.gLevel = level * (0.93 + 0.14 * this.rand());
     this.next =
       t + Math.max(gestureDuration(name), 590 / this.settings.frequency);
-    this.cooldown.set(name, t + 1650 / this.settings.frequency);
+    // A small acknowledgement and a double nod share one refractory period.
+    this.cooldown.set(
+      family,
+      t + (family === "nod" ? 3100 : 1650) / this.settings.frequency,
+    );
+  }
+  private acknowledge(t: number) {
+    const gap = t - this.lastVoice;
+    if (
+      this.phase !== "listening" ||
+      t > this.factUntil ||
+      gap < 170 ||
+      gap > 420
+    )
+      return;
+    this.factUntil = -Infinity;
+    this.beat("single_nod", t, 1.12);
   }
   level(x: number, t = performance.now(), dt = 20) {
     if (
@@ -348,6 +389,7 @@ export class Reactions {
     } else {
       if (!this.active)
         this.floor = 0.96 * this.floor + 0.04 * Math.min(0.009, x);
+      this.acknowledge(t);
       if (this.active && gap > 160 && gap < 420 && this.voiced > 620) {
         if (
           this.accent &&
@@ -425,6 +467,7 @@ export class Reactions {
     this.reason = "";
     this.engine = m.engine ?? "rules";
     this.latency = m.latency_ms ?? 0;
+    const previousDecision = this.decision;
     this.decision = m.reason ?? "";
     this.labels = (m.labels ?? []).slice(0, 3).join(" · ");
     this.timing = m.pair_ms
@@ -504,15 +547,69 @@ export class Reactions {
     this.until = t + this.attack + m.hold_ms;
     this.release = Math.max(650, m.release_ms);
     this.attitude = m.attitude;
+    this.factUntil = -Infinity;
+    let gesture = m.gesture;
+    let corrected = !!m.correction;
+    let promoted = false;
+    if (this.engine.startsWith("Horizon") && m.phase === "listening") {
+      // Compare independent PCM windows, not the number of UI updates.
+      const delta = m.audio_end - this.evidenceEnd;
+      const adjacent = delta > 0 && delta <= 1.25;
+      const reason = this.decision.replace(/^confirmed /, "");
+      const caution = m.labels?.some((v: string) => adverse.has(v));
+      this.evidenceEnd = corrected || caution ? -Infinity : m.audio_end;
+      promoted = adjacent && previousDecision === "tentative " + reason;
+      // A word repair can preserve a resolution on both windows. Never
+      // promote a reversed interpretation or the first optimistic partial.
+      const warm =
+        !caution &&
+        m.intensity >= 0.35 &&
+        ["current clause", "linked context", "resolution"].includes(reason) &&
+        ["happy", "amused", "relieved"].includes(m.attitude);
+      if (warm && (!corrected || (promoted && reason === "resolution"))) {
+        corrected = false;
+        gesture =
+          m.attitude === "relieved"
+            ? "single_nod"
+            : m.attitude === "amused" && this.settings.frequency > 1
+              ? "double_nod"
+              : "nod";
+      } else {
+        if (this.gesture.endsWith("nod"))
+          this.nodRelease = Math.min(t, this.nodRelease);
+        if (reason === "question" && m.attitude === "curious")
+          gesture = "head_tilt";
+        // A single stray neutral fragment during a pause is not a fact.
+        if (
+          !corrected &&
+          !caution &&
+          adjacent &&
+          previousDecision === "neutral fact" &&
+          reason === "neutral fact" &&
+          m.attitude === "attentive" &&
+          this.lastVoice - this.onset >= 1200
+        ) {
+          this.factUntil = Math.min(
+            t + 700,
+            this.stamps.get(Math.round(m.audio_end * 32000))! + m.ttl_ms,
+          );
+          this.acknowledge(t);
+        }
+      }
+    }
     if (
-      !m.correction &&
+      !corrected &&
       (!same ||
-        m.gesture === "recoil" ||
-        (m.gesture !== "none" &&
+        gesture === "recoil" ||
+        (gesture !== "none" &&
           this.gesture === "none" &&
-          m.reason?.startsWith("confirmed ")))
+          (promoted || m.reason?.startsWith("confirmed "))))
     )
-      this.beat(m.gesture, t, m.gesture === "slow_blink" ? 1 : 0.8);
+      this.beat(
+        gesture,
+        t,
+        gesture === "slow_blink" || gesture === "nod" ? 1 : 0.8,
+      );
     return true;
   }
   play(
@@ -594,9 +691,9 @@ export class Reactions {
           (1 - smooth(clamp((t - this.lastVoice - 610) / 490))) *
           motionGain
         : 0);
-    const follow = contact * smooth(clamp((age - 85) / 200)) * head;
-    if (!p.yaw) o.yaw = (o.yaw || 0) * (1 - 0.76 * follow);
-    if (!p.roll) o.roll = (o.roll || 0) * (1 - 0.5 * follow);
+    const follow = clamp(contact * smooth(clamp((age - 85) / 200)) * head);
+    if (!p.yaw) o.yaw = (o.yaw || 0) * (1 - 0.28 * follow);
+    if (!p.roll) o.roll = (o.roll || 0) * (1 - 0.32 * follow);
     for (const s of ["l", "r"]) {
       if (!p.lx && !p.rx) o[s + "x"] = (o[s + "x"] || 0) * (1 - 0.72 * contact);
       if (!p.ly && !p.ry) o[s + "y"] = (o[s + "y"] || 0) * (1 - 0.66 * contact);
@@ -693,11 +790,12 @@ export class Reactions {
     if (name === "none") return;
     const duration = gestureDuration(name),
       u = elapsed / duration;
-    if (u >= 1) {
+    const release = 1 - smooth(clamp((t - this.nodRelease) / 160));
+    if (u >= 1 || release === 0) {
       this.gesture = "none";
       return;
     }
-    const level = this.gLevel * motionGain;
+    const level = this.gLevel * motionGain * release;
     const k =
       level *
       (name === "recoil"
@@ -715,6 +813,20 @@ export class Reactions {
       name === "head_anticipation"
         ? level * pulse((elapsed - 80) / (duration - 80))
         : k;
-    apply(gestures[name], k, this.side, followGain);
+    // Make acknowledgements readable at phone size. Scale only the rotation,
+    // not the chin morph or the timing. Limit the peak before the envelope
+    // so even at maximum gain the dip never stalls against a hard stop.
+    const gesture = gestures[name];
+    const nodGain = name.endsWith("nod")
+      ? Math.min(
+          2.6,
+          10 /
+            Math.max(
+              1,
+              Math.abs(gesture.pitch * this.gLevel * motionGain * head),
+            ),
+        )
+      : 1;
+    apply(gesture, k, this.side, followGain * nodGain);
   }
 }

@@ -385,6 +385,64 @@ footer {
   inset: 0;
   z-index: 5;
 }
+.player:has(> .simulation) .talk-frame {
+  position: absolute;
+  pointer-events: none;
+  inset: max(42px, env(safe-area-inset-top)) 0
+    calc(max(12px, env(safe-area-inset-bottom)) + var(--simulation-height, 216px) + 8px);
+}
+/* Reserve a constant two-line readout. Changing a gesture must not move
+   the camera, block touch or obscure the portrait on short screens. */
+.player:has(> [data-reaction-debug]) {
+  --hud-top: max(112px, calc(env(safe-area-inset-top) + 99px));
+  --hud-height: 64px;
+}
+.player:has(> .simulation):has(> [data-reaction-debug]) {
+  --hud-top: max(68px, calc(env(safe-area-inset-top) + 60px));
+}
+.player:has(> [data-reaction-debug]) .surface .talk-frame {
+  top: calc(var(--hud-top) + var(--hud-height) + 8px);
+}
+.player > [data-reaction-debug] {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  top: var(--hud-top);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  width: min(94%, 410px);
+  height: var(--hud-height);
+  padding: 0 8px;
+  background: #0a131bf5;
+  border: 1px solid #587370;
+  border-radius: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  font-size: clamp(18px, 5vw, 22px);
+  line-height: 1.15;
+}
+[data-reaction-debug] > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+[data-reaction-debug] > span {
+  color: #9af4ce;
+  font-size: clamp(16px, 4vw, 18px);
+}
+.reaction-details {
+  margin: 6px 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font: 14px/1.45 ui-monospace, monospace;
+  color: #c1f5db;
+}
 .player nav {
   opacity: 0.4;
 }

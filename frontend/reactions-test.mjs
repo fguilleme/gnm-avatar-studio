@@ -10,6 +10,34 @@ function frame(t) {
   rx.apply(o, pose, t, 1);
   return { ...o };
 }
+// A relaxed turn should read at phone size without becoming a rhythmic nod.
+{
+  const rest = conversation(initial, "idle");
+  function rangeOfMotion(head, armed = false) {
+    const m = new Motion(() => 0.52),
+      samples = [];
+    const p = armed ? conversation(initial, "listening") : rest;
+    for (let t = 0; t <= 9000; t += 20)
+      samples.push({ ...m.sample(p, t, 0, 0, undefined, head, true, armed) });
+    const peak = (key) =>
+      Math.max(...samples.map((o) => Math.abs(o[key] || 0)));
+    for (let i = 1; i < samples.length; i++)
+      assert(Math.abs(samples[i].yaw - samples[i - 1].yaw) < 0.42);
+    return [
+      peak("yaw"),
+      peak("roll"),
+      peak("outer_brow_raiser_l"),
+      peak("lip_corner_puller_l"),
+    ];
+  }
+  const [yaw, roll, brow, smile] = rangeOfMotion(1);
+  console.log("idle peak", { yaw, roll, brow, smile });
+  assert(yaw > 3 && yaw < 8 && roll > 1.6 && brow > 0.14);
+  assert(rangeOfMotion(1, true)[0] > 2);
+  assert.equal(rangeOfMotion(1, true)[3], 0);
+  assert.equal(rangeOfMotion(0)[0], 0);
+  assert(rangeOfMotion(0.5)[0] < yaw * 0.65);
+}
 rx.arm();
 for (let t = 0; t < 1400; t += 20) {
   rx.level(0.001, t);
@@ -37,6 +65,162 @@ const msg = {
   ttl_ms: 900,
   intensity: 0.6,
 };
+// Listening has a posture, not a series of automatic yeses.
+{
+  const c = new Reactions(() => 0.6),
+    m = new Motion(() => 0.6);
+  c.arm();
+  c.begin(3);
+  c.semanticGesturesOnly = true;
+  const samples = [];
+  for (let t = 0; t <= 4200; t += 20) {
+    c.level(0.03, t);
+    const o = m.sample(pose, t, 0, 0, undefined, 1, true);
+    c.apply(o, pose, t, 1);
+    if (t > 600) samples.push({ ...o });
+  }
+  assert(
+    samples.some((o) => Math.abs(o.roll) > 1.25),
+    "attentive tilt",
+  );
+  assert(
+    samples.every((o) => Math.abs(o.pitch) < 1.25 && !o.lip_corner_puller_l),
+  );
+  assert.equal(c.gesture, "none");
+}
+// Even between semantic beats a long listening turn must not lock the head.
+{
+  const c = new Reactions(() => 0.6),
+    m = new Motion(() => 0.6);
+  c.arm();
+  c.begin(1);
+  c.semanticGesturesOnly = true;
+  const frames = [];
+  for (let t = 0; t <= 20000; t += 20) {
+    c.level(0.03, t);
+    const o = m.sample(pose, t, 0, 0, undefined, 1, true);
+    c.apply(o, pose, t, 1);
+    frames.push({ ...o });
+  }
+  for (let start = 0; start < frames.length - 250; start += 250) {
+    const part = frames.slice(start, start + 250);
+    const range = (k) =>
+      Math.max(...part.map((f) => f[k])) - Math.min(...part.map((f) => f[k]));
+    console.log("listening", start * 20, range("yaw"), range("roll"));
+    assert(range("yaw") > 2.2 && range("roll") > 1.3);
+    assert(part.every((f) => Math.abs(f.pitch) < 1.25));
+  }
+  assert.equal(c.gesture, "none");
+}
+// Same voice, different meaning: a positive reading must be confirmed,
+// and an ordinary acknowledgement requires both a fact and a pause.
+function hear(attitude, reason, extra = {}, frequency = 1) {
+  const c = new Reactions(() => 0.5);
+  c.arm();
+  c.begin(msg.turn);
+  c.semanticGesturesOnly = true;
+  c.settings.frequency = frequency;
+  for (let t = 0; t <= 1600; t += 20) c.level(0.03, t);
+  c.sent(51200, true, 1600);
+  const report = {
+    ...msg,
+    audio_end: 1.6,
+    engine: "Horizon",
+    attitude,
+    reason,
+    ...extra,
+  };
+  assert(c.receive(report, 1600));
+  const at = (t, head = 1) => {
+    const o = {};
+    c.apply(o, pose, t, head);
+    return o;
+  };
+  return { c, report, at };
+}
+{
+  const { c, report, at } = hear("happy", "confirmed current clause");
+  assert.equal(c.gesture, "nod");
+  assert(at(1890).pitch < -7 && at(1890).pitch > -9);
+  assert.equal(at(1890, 0.5).pitch, at(1890).pitch / 2);
+  assert(at(1910, 1.75).pitch >= -10);
+  const twice = hear("amused", "confirmed current clause", {}, 1.5);
+  const firstDip = twice.at(1810).pitch;
+  assert(firstDip < -6);
+  assert(!twice.at(2020).pitch);
+  assert(twice.at(2230).pitch > firstDip && twice.at(2230).pitch < -4);
+  assert(!at(1890, 0).pitch);
+  const mid = at(1890).pitch;
+  assert(
+    c.receive(
+      { ...report, revision: 2, attitude: "concerned", correction: true },
+      1890,
+    ),
+  );
+  assert.equal(at(1890).pitch, mid);
+  assert(!at(2070).pitch && c.gesture === "none");
+  assert.equal(
+    hear("relieved", "resolution", { gesture: "slow_blink" }).c.gesture,
+    "single_nod",
+  );
+  assert.equal(
+    hear("amused", "current clause", {}, 1.5).c.gesture,
+    "double_nod",
+  );
+  assert.equal(
+    hear("happy", "confirmed current clause", {}, 0).c.gesture,
+    "none",
+  );
+  function extend({ c, report }, update = {}) {
+    for (let t = 1620; t <= 2200; t += 20) c.level(0.03, t);
+    c.sent(19200, true, 2200);
+    assert(
+      c.receive({ ...report, ...update, audio_end: 2.2, revision: 2 }, 2200),
+    );
+  }
+  // ASR may correct a word while preserving the same semantic resolution.
+  const repair = hear("concerned", "tentative resolution", { intensity: 0.19 });
+  extend(repair, {
+    attitude: "relieved",
+    reason: "resolution",
+    correction: true,
+    intensity: 0.48,
+  });
+  assert.equal(repair.c.gesture, "single_nod");
+  const question = hear("curious", "tentative question", { intensity: 0.19 });
+  extend(question, { reason: "question", intensity: 0.42 });
+  assert.equal(question.c.gesture, "head_tilt");
+  const isolated = hear("attentive", "neutral fact");
+  isolated.c.level(0, 1800);
+  assert.equal(isolated.c.gesture, "none");
+  const fact = hear("attentive", "neutral fact", { intensity: 0.18 });
+  extend(fact);
+  assert.equal(fact.c.gesture, "none");
+  fact.c.level(0, 2400);
+  assert.equal(fact.c.gesture, "single_nod");
+  assert(fact.at(2700).pitch < -5);
+  const late = hear("attentive", "neutral fact");
+  extend(late);
+  for (let t = 2220; t <= 3200; t += 20) late.c.level(0.03, t);
+  late.c.level(0, 3400);
+  assert.equal(late.c.gesture, "none");
+  for (const [a, why, extra] of [
+    ["attentive", "pending negation"],
+    ["attentive", "ambiguous confirmation"],
+    ["attentive", "incomplete"],
+    ["attentive", "tentative current clause"],
+    ["happy", "current clause", { correction: true }],
+    ["concerned", "confirmed current clause"],
+    ["attentive", "neutral fact", { correction: true }],
+    ["curious", "confirmed question"],
+    ["attentive", "neutral fact", { labels: ["grief"] }],
+  ]) {
+    const { c, at } = hear(a, why, extra);
+    c.level(0, 1800);
+    assert(!c.gesture.includes("nod"), why);
+    if (a === "curious") assert(at(1900).roll > 2.6);
+  }
+}
 // Test the *composed* face with natural gains and no head movement. Modest
 // decisions are common on the first useful partial, not just in the gallery.
 function held(attitude, intensity, gain = 1, manual = {}) {
