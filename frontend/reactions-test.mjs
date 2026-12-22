@@ -543,3 +543,80 @@ for (const reason of [
   c.level(0, 1200);
   assert.equal(c.gesture, "none", reason);
 }
+
+// A media element may report ended one paint before the event, and the next
+// play() may start several paints later. No neutral frame or raw smile in between.
+for (const [listen, speak] of [
+  [1, 1],
+  [1.75, 1.55],
+  [2, 0.6],
+]) {
+  const r = new Reactions(),
+    voice = new Speech();
+  Object.assign(r.settings, { listen, speak });
+  const audio = { currentTime: 0.96, ended: false };
+  r.begin(1, true);
+  function start(segment) {
+    const utterance_id = `boundary-${segment}`;
+    r.play(
+      {
+        turn: 1,
+        segment,
+        utterance_id,
+        attitude: "happy",
+        intensity: 0.7,
+        accents: [],
+      },
+      audio,
+    );
+    voice.attach({
+      version: 1,
+      utterance_id,
+      visemes: [{ start: 0, end: 1, family: "REST", weights: {} }],
+    });
+    voice.bind(utterance_id, audio);
+  }
+  function paint(t) {
+    const o = {};
+    r.apply(o, initial, t, 1);
+    voice.apply(o, true);
+    return [o.cheek_raiser_l || 0, o.lip_corner_puller_l || 0];
+  }
+  start(0);
+  const prior = paint(1000);
+  assert(prior[0] > 0.2 && prior[1] > 0.06);
+  // Calibration can sample a few milliseconds past the last viseme before
+  // the media element itself is ended. It is still a speaking frame.
+  voice.settings.offset = 65;
+  const outside = paint(1008);
+  voice.settings.offset = 0;
+  audio.ended = true;
+  audio.currentTime = 1;
+  const tail = paint(1016);
+  r.end(1018);
+  voice.stop();
+  const gap = paint(1032);
+  audio.currentTime = 0.006;
+  audio.ended = false;
+  start(1);
+  const next = paint(1048);
+  for (const sample of [outside, tail, gap, next])
+    for (const i of [0, 1])
+      assert(
+        Math.abs(sample[i] - prior[i]) < 0.03,
+        `boundary flash ${prior} → ${sample}`,
+      );
+  audio.currentTime = 0.94;
+  const final = paint(2000);
+  r.end(2001);
+  voice.stop();
+  r.settle();
+  const early = paint(2016),
+    mid = paint(2130);
+  for (const i of [0, 1])
+    assert(early[i] > 0.9 * final[i] && mid[i] > 0 && mid[i] < early[i]);
+  assert.deepEqual(paint(2280), [0, 0]);
+  assert.equal(r.phase, "idle");
+  r.begin(2, true);
+  assert.deepEqual(paint(2300), [0, 0]);
+}

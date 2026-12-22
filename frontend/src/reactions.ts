@@ -1,4 +1,5 @@
 import { clamp, smooth, type Pose, type Weights } from "./motion.ts";
+import { speechCornerGain } from "./speech.ts";
 import { faces, gestures } from "./expressions.ts";
 export const natural = {
   enabled: true,
@@ -258,12 +259,14 @@ export class Reactions {
   private gap = -1;
   private stamps = new Map<number, number>();
   private finalAt = 0;
+  private releasingSpeech = false;
   private clip?: {
     clock: Pick<HTMLMediaElement, "currentTime" | "ended">;
     plan: Plan;
     cues: Cue[];
   };
   clear() {
+    this.releasingSpeech = false;
     this.secondary = "";
     this.nuance = this.decision = this.labels = this.timing = "";
     this.layer = undefined;
@@ -622,6 +625,7 @@ export class Reactions {
         this.clip?.plan.utterance_id === plan?.utterance_id)
     )
       return;
+    this.releasingSpeech = false;
     this.phase = "speaking";
     this.secondary = "";
     this.nuance = this.decision = this.labels = this.timing = "";
@@ -665,7 +669,14 @@ export class Reactions {
     }
     this.clip = { clock, plan, cues };
   }
+  // Normal playback drains gently. Explicit stops and avatar changes still
+  // use clear() immediately, with no delayed callback to affect the next turn.
+  settle() {
+    if (this.releasingSpeech) this.phase = "idle";
+    else this.clear();
+  }
   end(t = performance.now()) {
+    this.releasingSpeech = !!this.clip;
     this.secondary = "";
     this.nuance = this.decision = this.labels = this.timing = "";
     this.clip = undefined;
@@ -674,14 +685,23 @@ export class Reactions {
     this.from = { ...this.pose };
     this.target = {};
     this.at = this.until = t;
-    this.attack = 350;
+    // Finish before the hands-free mic rearms (280 ms).
+    this.attack = this.releasingSpeech ? 260 : 350;
   }
   strength = 0;
   contact = 0;
   apply(o: Weights, p: Pose, t: number, head: number) {
-    if (!this.enabled || this.phase === "idle") return;
+    if (!this.enabled || (this.phase === "idle" && !this.releasingSpeech))
+      return;
+    if (this.releasingSpeech && t >= this.at + this.attack) {
+      this.releasingSpeech = false;
+      this.pose = {};
+      if (this.phase === "idle") this.clear();
+      return;
+    }
     const speaking = this.phase === "speaking";
-    const gain = speaking ? this.settings.speak : this.settings.listen,
+    const voicePose = speaking || this.releasingSpeech;
+    const gain = voicePose ? this.settings.speak : this.settings.listen,
       // Higher face gains must not reverse eye contact or exaggerate head motion.
       motionGain = Math.min(gain, 1.3),
       age = t - this.onset;
@@ -703,7 +723,7 @@ export class Reactions {
           (o[eye] || 0) + 0.105 * contact * (1 - (o["eyes_closed_" + s] || 0));
     }
     if (speaking) {
-      if (!this.clip || this.clip.clock.ended) return;
+      if (!this.clip) return;
       const { clock, cues } = this.clip,
         sec = clock.currentTime;
       let i = 0;
@@ -729,7 +749,7 @@ export class Reactions {
         if (
           !w[key] ||
           key in p.weights ||
-          (speaking && /^(jaw|tongue|lip_(?!corner))/.test(key))
+          (voicePose && /^(jaw|tongue|lip_(?!corner))/.test(key))
         )
           continue;
         let v = w[key] * k;
@@ -742,6 +762,13 @@ export class Reactions {
           if (room > 0) v += room * Math.tanh((w[key] * boost) / room);
           else v = Math.max(0, 1 - (o[key] || 0));
         }
+        // The audio element can end one paint before its ended event. Until
+        // the next play(), Speech.apply no longer attenuates lip corners.
+        if (
+          (this.releasingSpeech || this.clip?.clock.ended) &&
+          key.startsWith("lip_corner")
+        )
+          v *= speechCornerGain;
         if (key === "roll" || key === "pitch" || key === "yaw") {
           if (p[key]) continue;
           v = w[key] * headGain * head * (key === "roll" ? side : 1);

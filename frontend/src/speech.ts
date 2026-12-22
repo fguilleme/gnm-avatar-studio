@@ -28,6 +28,7 @@ function ease(t: number) {
   t = Math.min(1, Math.max(0, t));
   return t * t * (3 - 2 * t);
 }
+export const speechCornerGain = 0.28;
 const oral = /^(jaw_|mouth_|tongue_|lip_|lips_|lower_lip_|upper_lip_|chin_)/;
 const channels = Array.from(new Set(Object.values(poses).flatMap(Object.keys)));
 export type Frame = {
@@ -138,6 +139,11 @@ export class Speech {
     }
     const cur = frames[lo - 1];
     if (!cur || t > cur.end) {
+      // Offset calibration may place the sample just outside the timeline.
+      // Preserve the same corner gain as an explicit REST, not a full grin.
+      if (adaptive)
+        for (const k in o)
+          if (k.startsWith("lip_corner")) o[k] *= speechCornerGain;
       this.frame = rest;
       return;
     }
@@ -172,7 +178,7 @@ export class Speech {
           : 0;
     for (const k in o)
       if (oral.test(k))
-        o[k] *= k.startsWith("lip_corner") ? 0.28 * (1 - close) : 0;
+        o[k] *= k.startsWith("lip_corner") ? speechCornerGain * (1 - close) : 0;
     for (const k of this.keys) {
       const gain =
         k === "jaw_drop"

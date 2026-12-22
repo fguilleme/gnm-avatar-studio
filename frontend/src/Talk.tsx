@@ -319,7 +319,7 @@ export default function Talk({
     follow.current?.finish();
     if (loop.current) loop.current.resume();
     else {
-      rx.clear();
+      rx.settle();
       state("idle");
     }
   }
