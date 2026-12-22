@@ -277,6 +277,22 @@ nav input[type="color"] {
   padding: 0;
   border: none;
 }
+.app main > .camera-toolbar {
+  --fade-out: 1s;
+  --fade-in: 140ms;
+  transition: opacity var(--fade-in) ease-out;
+}
+.app main > .camera-toolbar[data-idle]:not(:has(:focus-visible, :active)) {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--fade-out) ease-in-out, visibility 0s var(--fade-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app main > .camera-toolbar {
+    --fade-in: 0s;
+    --fade-out: 0s;
+  }
+}
 main article {
   position: absolute;
   inset: 5%;

@@ -192,6 +192,61 @@ function LookControls({ avatar, view, setView, onSaved }: {
   );
 }
 
+// Only the Studio camera controls fade. Never capture the canvas pointer:
+// OrbitControls owns drags, pinch gestures and wheel zoom.
+function useCameraToolbar(id: string) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const bar = ref.current!;
+    const canvas = bar.parentElement!.querySelector("canvas")!;
+    const events = new AbortController();
+    const { signal } = events;
+    let timer: number | undefined;
+    function show() {
+      window.clearTimeout(timer);
+      bar.removeAttribute("data-idle");
+      if (canvas.dataset.ready !== "true") return;
+      timer = window.setTimeout(() => bar.setAttribute("data-idle", ""), 4000);
+    }
+    const ready = new MutationObserver(show);
+    ready.observe(canvas, { attributes: true, attributeFilter: ["data-ready"] });
+    show();
+
+    let tap: { id: number; x: number; y: number } | undefined;
+    const cancel = () => {
+      tap = undefined;
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      tap = e.isPrimary && e.button === 0
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY }
+        : undefined;
+    }, { signal });
+    const moved = (e: PointerEvent) => {
+      if (tap && (tap.id !== e.pointerId || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8))
+        cancel();
+    };
+    canvas.addEventListener("pointermove", moved, { signal });
+    canvas.addEventListener("pointercancel", cancel, { signal });
+    canvas.addEventListener("pointerup", (e) => {
+      moved(e);
+      if (tap) show();
+      cancel();
+    }, { signal });
+    for (const event of ["pointerdown", "pointermove", "click", "input"])
+      bar.addEventListener(event, show, { signal });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") show();
+    }, { signal });
+    document.addEventListener("fullscreenchange", show, { signal });
+    return () => {
+      events.abort();
+      ready.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [id]);
+  return ref;
+}
+
 export default function Studio({
   stage,
   id,
@@ -223,6 +278,7 @@ export default function Studio({
   onSaved: (id: string, look: SharedLook) => void;
   refresh: (i?: string) => Promise<void>;
 }) {
+  const toolbar = useCameraToolbar(id);
   const [mode, setMode] = useState("refined"),
     [busy, setBusy] = useState(false),
     [status, message] = useState(""),
@@ -372,7 +428,7 @@ export default function Studio({
         <div className="tag">
           {current?.name} <small> / PBR</small>
         </div>
-        <nav>
+        <nav ref={toolbar} className="camera-toolbar" aria-label="Camera controls">
           <button title="Front" onClick={() => look(0)}>
             Front
           </button>
