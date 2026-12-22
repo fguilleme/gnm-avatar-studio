@@ -12,6 +12,8 @@ Création d’avatars 3D à partir d’un portrait, édition de la coiffure et d
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
+Pour la reconnaissance vocale sur GPU, voir [Whisper Large V3 Turbo sur GPU](#whisper-large-v3-turbo-sur-gpu) avant de lancer l’installation.
+
 **Mode automatique** : la commande ci-dessus reste inchangée (`--auto` est facultatif). **Mode personnalisé** : depuis un terminal interactif, lancez :
 
 ```sh
@@ -22,7 +24,7 @@ L’assistant affiche un récapitulatif avant confirmation. Les clés sont saisi
 
 - **LLM** : Qwen3 4B par défaut, dépôt Hugging Face public (`auteur/dépôt`), fichier GGUF existant (chemin absolu sur le serveur), OpenRouter ou API compatible Chat Completions. Pour Hugging Face, sélectionnez un GGUF de conversation dans la liste des fichiers et tailles. Le téléchargement est fixé à une révision et vérifié par SHA-256. Choisissez un fichier unique compatible avec la version de llama.cpp installée et la mémoire disponible. Pas de modèle fractionné, privé ou au format Safetensors. Le fichier existant est utilisé sur place.
 - **Conversation** : `direct` pour le flux texte sans agent ou `hermes` pour les modèles adaptés à un grand contexte (65 536 jetons en local, contre 8 192 en direct).
-- **Whisper** : `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, dépôt public CTranslate2 ou dossier CTranslate2 local. Le choix `cpu`/`cuda` est indépendant de la compilation des moteurs locaux.
+- **Whisper** : `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, dépôt public CTranslate2 ou dossier CTranslate2 local. Au choix du périphérique, `cpu` ou `cuda` conserve le modèle indiqué ; `turbo-cuda` et `turbo-vulkan` le remplacent par Turbo.
 - **Voix** : Qwen local, un fournisseur distant seul (sans installation de Qwen TTS) ou les deux. Seul le moteur vocal sélectionné reçoit le texte à lire. Une synthèse distante peut être facturée. Studio synchronise les lèvres localement sur le son reçu (45 s maximum par passage).
 
 ### Changer uniquement la voix
@@ -61,11 +63,34 @@ Après redémarrage, le Player affiche ces noms dans l’ordre pour Fish. La pre
 
 **Préchargement vocal.** En conversation, Studio lance jusqu’à deux requêtes TTS distantes simultanées par processus, dès que les passages sont disponibles. Chaque passage est reçu en entier, puis synchronisé et lu dans l’ordre du texte. Il n’y a pas de nouvelle tentative automatique pour une requête distante. Interrompre la conversation annule les requêtes côté Studio, mais le fournisseur peut facturer les passages déjà envoyés. Si votre abonnement impose une seule requête à la fois (erreur 429), ajoutez `"tts_parallel": 1` dans `config.json` puis redémarrez Studio. Qwen local reste séquentiel.
 
-### Tester Whisper ou changer de processeur
+### Whisper Large V3 Turbo sur GPU
 
-Depuis le dossier d’installation à jour, arrêtez Studio avec `./gnm stop`, puis lancez `./gnm whisper check` pour tester le réglage actuel, `./gnm whisper cuda` pour passer sur NVIDIA ou `./gnm whisper cpu` pour revenir au CPU. Relancez `./gnm start` même si le test échoue. Ces commandes ne modifient ni le modèle, ni le LLM, ni le TTS.
+**Première installation : choisissez une seule commande.** Sans option, Whisper utilise `small` sur CPU (int8). `GNM_ACCEL` ne règle que la compilation de llama.cpp et de Qwen TTS.
 
-Le passage à CUDA installe les bibliothèques nécessaires dans le venv du Studio. Le gestionnaire les rend accessibles au backend à chaque démarrage, sans export manuel. Le changement de processeur n’est enregistré qu’après une inférence réussie sur une seconde de silence, sans microphone. Ce test ne mesure pas la qualité de reconnaissance ni la mémoire disponible une fois les autres moteurs démarrés.
+**NVIDIA / CUDA** — faster-whisper `large-v3-turbo` sur GPU pour les aperçus et la transcription finale. Pilote NVIDIA compatible requis. Le gestionnaire installe cuBLAS 12 et cuDNN 9 dans l’environnement de Studio.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --turbo-cuda
+```
+
+**AMD / Vulkan, français** — whisper.cpp `large-v3-turbo` Q8_0 sur GPU pour les sous-titres provisoires et les réactions pendant l’écoute. La transcription finale utilise faster-whisper Turbo sur CPU. Deux modèles sont donc téléchargés. Si le processus Vulkan s’interrompt en cours d’utilisation, Studio passe les aperçus sur CPU et réessaie après 60 secondes.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --turbo-vulkan
+```
+
+Vulkan nécessite un pilote fonctionnel, l’accès au GPU, CMake ≥ 3.24 et les réactions activées dans le Player. L’installation avec APT ajoute `libvulkan-dev`, `glslc` et `spirv-headers`. Installez-les au préalable pour une mise à niveau ou avec `GNM_SKIP_APT=1`.
+
+**Installation existante :** après mise à jour du code, depuis le dossier contenant `./gnm`, exécutez `./gnm stop`, puis **une** des commandes suivantes. Relancez `./gnm start` même si le test échoue.
+
+| Commande | Effet |
+| --- | --- |
+| `./gnm whisper turbo-cuda` | Sélectionner Turbo sur NVIDIA. |
+| `./gnm whisper turbo-vulkan` | Sélectionner Turbo en français : aperçus Vulkan, transcription finale CPU. |
+| `./gnm whisper cpu` ou `./gnm whisper cuda` | Garder le modèle final et la langue, utiliser ce même moteur pour les aperçus. |
+| `./gnm whisper check` | Tester la configuration actuelle sans microphone, sans la modifier. |
+
+Le changement n’est enregistré qu’après une inférence réussie. En mode Vulkan, vérifiez les deux messages `Whisper inference OK` (CPU) et `Whisper preview inference OK` (Vulkan). Le test sur silence ne mesure ni la précision ni la mémoire disponible en conversation.
 
 ### Reconfiguration complète
 
@@ -91,6 +116,48 @@ Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variab
 **Horizon.** L’installation lance `./gnm prepare` : elle réutilise le cache, télécharge les fichiers manquants des deux modèles épinglés, vérifie les sept empreintes SHA-256 et préchauffe les modèles sur CPU. `./gnm start` ne télécharge aucun modèle Horizon. Vérifiez le moteur actif dans **Settings → Diagnostics**.
 
 **Mémoire sur RunPod.** Gardez le dossier d’installation sur un volume privé persistant, y compris `app/avatars/.conversations/player.sqlite3`. Le navigateur conserve l’identifiant du fil, la voix et le persona par avatar pour une origine précise. Si le nom d’hôte du Pod change, la base seule ne suffit pas à reprendre le fil. Utilisez une adresse HTTPS stable dès la première connexion.
+
+## Tips · Préparer un portrait studio et des vues de côté avec ChatGPT
+
+Une bonne photo de face peut suffire. Si vous avez aussi de vraies photos de côté, privilégiez-les : une IA doit imaginer les parties du visage qu’elle ne voit pas. **ChatGPT est facultatif** et cette étape n’est pas locale. N’envoyez une photo qu’avec l’accord de la personne. Pour tout garder sur votre serveur, passez directement à l’import dans Studio.
+
+### 1. Créer le portrait de face
+
+Joignez une photo nette à ChatGPT et copiez cette consigne :
+
+```text
+À partir de cette photo, crée un portrait photo professionnel en studio pour une reconstruction 3D.
+Conserve l’identité, l’âge, les proportions, les asymétries, le teint et la texture naturelle de la peau.
+Vue de face, appareil à hauteur des yeux, tête droite, regard vers l’objectif, expression neutre, lèvres jointes sans tension.
+Cadre la tête entière et le haut des épaules, avec une marge au-dessus du crâne et sous le menton.
+Fond gris uni, lumière douce et uniforme, sans ombre marquée, filtre beauté ni lissage.
+Dégage le front, les sourcils, les tempes et les oreilles. Une seule image, sans texte ni collage.
+```
+
+**Astuce pour un front dégagé.** Une frange ou son ombre peut rester visible dans la texture du front, même après un changement de coiffure. Si nécessaire, ajoutez cette consigne **avant** de créer les autres vues :
+
+```text
+Pour cette série uniquement, donne à la personne une coupe très courte, sans frange ni mèche sur le front.
+Garde l’implantation naturelle des cheveux et la forme du crâne. Ne modifie pas les sourcils.
+```
+
+### 2. Obtenir les deux côtés
+
+Une fois le portrait validé, utilisez **la même vue de face comme référence pour chaque côté**. Faites deux demandes séparées : la première ci-dessous, puis la même en remplaçant « gauche » par « droite ».
+
+```text
+Repars du portrait de face validé. Crée une seule vue de trois quarts, le nez orienté à environ 40° vers la gauche de l’image.
+Les deux yeux restent visibles. Ne change que l’angle de la tête : même personne, même coupe, même expression,
+même cadrage, même fond et même lumière. Ne retourne pas l’image en miroir.
+```
+
+Enregistrez chaque image dans un fichier distinct. Comparez le nez, les oreilles et la mâchoire à la photo d’origine. Si un côté ne ressemble plus à la personne, écartez-le plutôt que de forcer une reconstruction à trois vues.
+
+### 3. Importer dans GNM Avatar Studio
+
+1. Dans **Studio → Library**, choisissez **Refined · GNM** ou **High Fidelity · contour** avant de cliquer sur **Import portrait**. **Fast · GMR** accepte une seule photo.
+2. Sélectionnez les fichiers ensemble, **la face en premier** : `01-face.png`, `02-gauche.png`, `03-droite.png`. Studio accepte de 1 à 4 images de la même personne (JPEG, PNG ou WebP, 12 Mo maximum par fichier). Une planche de trois portraits ne compte pas comme trois vues.
+3. Vérifiez le front et les tempes avec **Front**, **¾** et **Side**. Dans **Look → Hair Studio**, recréez la coiffure souhaitée, frange comprise. Cliquez sur **Save appearance to avatar** pour la retrouver sur vos autres appareils.
 
 ## Hazel · Avatar de démonstration
 
@@ -137,8 +204,9 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 | `GNM_TTS_PARALLEL` | `tts_parallel` | Requêtes vocales distantes simultanées : `2` (défaut) ou `1`. |
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
-| `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` ; langue automatique par défaut, ou `fr`, `en`, `ru` |
+| `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` sur CPU, `large-v3-turbo` par défaut avec CUDA ou les aperçus Vulkan. Langue automatique, `fr`, `en` ou `ru` ; Vulkan exige `fr`. |
 | `GNM_WHISPER_DEVICE` | `whisper_device` | CPU int8 par défaut. `cuda` installe cuBLAS 12 et cuDNN 9 ; pilote NVIDIA compatible requis. |
+| `GNM_WHISPER_PREVIEW` | `whisper_preview` | `shared` (défaut) ou `vulkan` pour les aperçus français sur GPU avec transcription finale CPU. |
 | `GNM_ACCEL` | `accel` | `auto`, `cuda` ou `cpu` pour les moteurs natifs. Sans `nvcc` ou GPU NVIDIA visible, `auto` compile en CPU. Pas de ROCm automatique. |
 | `GNM_PORT` / `GNM_PROXY` | `port`, `proxy` | Port Studio et écoute toutes interfaces derrière terminaison TLS (cookie Secure) |
 | `GNM_DEMO` | `demo` | `0` pour ne pas installer Hazel |
@@ -164,6 +232,6 @@ Pour activer les deux moteurs lors de cette mise à jour, insérez `./gnm config
 
 ## Confidentialité et licences
 
-Usage mono-utilisateur : un jeton donne accès à toute la bibliothèque. Les portraits et GLB résident dans `app/avatars/`. Les réglages visuels par avatar et les fonds personnels sont conservés dans le navigateur. Whisper traite le microphone sur le serveur. Par défaut, Qwen TTS est local. Un TTS distant reçoit le texte à prononcer, pas le microphone ; chaque passage peut être facturé. Un LLM distant reçoit le texte, l’historique et, selon la question, des extraits de recherche. La recherche Web automatique peut envoyer des termes à des services externes, même en mode LLM local : choisissez **Settings → Web search → Off in GNM** pour l’éviter. Les téléchargements initiaux nécessitent un accès réseau.
+Usage mono-utilisateur : un jeton donne accès à toute la bibliothèque. Les portraits et GLB résident dans `app/avatars/`. Les brouillons et les fonds personnels restent dans le navigateur. **Save appearance to avatar** enregistre la coiffure, le maquillage et l’éclairage sur le serveur. Whisper traite le microphone sur le serveur. Par défaut, Qwen TTS est local. Un TTS distant reçoit le texte à prononcer, pas le microphone ; chaque passage peut être facturé. Un LLM distant reçoit le texte, l’historique et, selon la question, des extraits de recherche. La recherche Web automatique peut envoyer des termes à des services externes, même en mode LLM local : choisissez **Settings → Chat → Web search → Off in GNM** pour l’éviter. Les téléchargements initiaux nécessitent un accès réseau.
 
-Voir [NOTICE](../NOTICE) et [LICENSE](../LICENSE). Les modèles et dépendances tiers sont téléchargés séparément et restent soumis à leurs propres licences : [GNM](https://github.com/google/GNM), [Hermes](https://github.com/NousResearch/hermes-agent), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) et [Qwen3 TTS GGUF](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).
+Voir [NOTICE](../NOTICE) et [LICENSE](../LICENSE). Les modèles et dépendances tiers sont téléchargés séparément et restent soumis à leurs propres licences : [GNM](https://github.com/google/GNM), [Hermes](https://github.com/NousResearch/hermes-agent), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) et [Qwen3 TTS GGUF](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).
