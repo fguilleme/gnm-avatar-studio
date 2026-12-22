@@ -221,7 +221,7 @@ function App() {
       </form>
     );
   const stage = (
-    <Stage rx={talking?rx:undefined} {...{ id, pose, view, onNames }}>
+    <Stage player={player} rx={talking?rx:undefined} {...{ id, pose, view, onNames }}>
       {player && id && <Scenery key={id} id={id} />}
     </Stage>
   );

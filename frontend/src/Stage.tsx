@@ -3,6 +3,7 @@ import * as T from "three";
 import { bare, paint, worn, type Makeup } from "./makeup";
 import { loadRig } from "./loadRig";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { cameraReturn } from "./cameraReturn";
 import { Motion, Pose, clamp } from "./motion";
 import { createHair, groom, type Groom } from "./hair";
 import { HairMotion } from "./hairMotion";
@@ -33,6 +34,7 @@ export const defaults: View = {
 };
 export const url = (id: string) => "/api/v1/avatars/" + id + "/";
 export function Stage(props: {
+  player: boolean;
   rx?: import("./reactions").Reactions;
   children?: React.ReactNode;
   id: string;
@@ -72,7 +74,9 @@ export function Stage(props: {
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera(29, 1, 0.01, 4),
       controls = new OrbitControls(camera, el);
-    controls.enableDamping = true;
+    // Let only one source of inertia move the camera after release.
+    const spring = props.player ? cameraReturn(controls) : undefined;
+    controls.enableDamping = !props.player;
     controls.dampingFactor = 0.12;
     controls.minDistance = 0.19;
     controls.maxDistance = 1.6;
@@ -324,7 +328,9 @@ export function Stage(props: {
             );
             camera.lookAt(controls.target);
             controls.update();
+            spring?.captureHome();
           }
+          spring?.step(t);
           const rx = latest.current.rx;
           const x =
               Math.atan2(camera.position.x, camera.position.z - 0.045) * 2.1,
@@ -402,6 +408,12 @@ export function Stage(props: {
           rx?.debugFrame?.(o);
           if (el.hasAttribute("data-probe"))
             Object.assign(el, {
+              cameraView: [
+                controls.getAzimuthalAngle(),
+                controls.getPolarAngle(),
+                controls.getDistance(),
+                ...controls.target.toArray(),
+              ],
               reaction: rx && {
                 t: performance.now(),
                 phase: rx.phase,
@@ -480,6 +492,7 @@ export function Stage(props: {
       loading.abort();
       cancelAnimationFrame(frame);
       ro.disconnect();
+      spring?.dispose();
       controls.dispose();
       clearHair();
       if (pigment) original?.dispose();
@@ -487,7 +500,7 @@ export function Stage(props: {
       lights.dispose();
       renderer.dispose();
     };
-  }, [props.id, retry]);
+  }, [props.id, props.player, retry]);
   return (
     <div
       className="surface"
