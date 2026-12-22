@@ -19,6 +19,11 @@ if ./gnm status >/dev/null 2>&1; then
   exit 0
 fi
 setting() { python3 -c 'import json,sys; print(json.load(open("config.json")).get(sys.argv[1], ""))' "$1"; }
+if [[ $(setting whisper_preview) == vulkan && ${GNM_SKIP_APT:-0} != 1 ]]; then
+  sudo_cmd=()
+  if (( EUID != 0 )); then sudo_cmd=(sudo); fi
+  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libvulkan-dev glslc spirv-headers
+fi
 source app/deploy/bootstrap.sh
 if [[ $(setting hermes) == True ]]; then
   checkout hermes https://github.com/NousResearch/hermes-agent.git bfc3c81caa2837c53baa6930c3c9a458b1c0acc0

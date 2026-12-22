@@ -1,0 +1,138 @@
+"""Optional French Turbo previews. Native faults stay outside the ASGI process.
+
+One private socket per worker, no listener, no transcript or PCM on disk.
+All parent calls run on portable.worker (the serial ASR queue).
+"""
+
+import ctypes as ct
+import logging
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+MAX_PCM = 32000 * 10
+log = logging.getLogger("uvicorn.error")
+
+
+def _read(sock, size):
+    result = bytearray()
+    while len(result) < size:
+        part = sock.recv(size - len(result))
+        if not part:
+            raise EOFError
+        result.extend(part)
+    return bytes(result)
+
+
+def _receive(sock, limit):
+    size = int.from_bytes(_read(sock, 4), "big")
+    if size > limit:
+        raise ValueError("oversized worker packet")
+    return _read(sock, size)
+
+
+def _send(sock, data):
+    sock.sendall(len(data).to_bytes(4, "big") + data)
+
+
+def _serve(root):
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    lib = ct.CDLL(str(root / "vk.so"))
+    lib.start.argtypes = [ct.c_char_p, ct.c_int]
+    lib.start.restype = ct.c_int
+    lib.transcribe.argtypes = [ct.c_char_p, ct.c_int, ct.c_int, ct.c_int]
+    lib.transcribe.restype = ct.c_char_p
+    lib.finish.argtypes = []
+    lib.finish.restype = None
+    if not lib.start(bytes(root / "model.bin"), 1):
+        raise RuntimeError("Cannot initialize Vulkan Whisper")
+    try:
+        with socket.socket(fileno=0) as sock:
+            while True:
+                pcm = _receive(sock, MAX_PCM)
+                if not pcm or len(pcm) % 2:
+                    return
+                text = lib.transcribe(pcm, len(pcm) // 2, 0, 2)
+                if text is None:
+                    raise RuntimeError("Whisper decode failed")
+                _send(sock, text)
+    except EOFError:
+        return
+    finally:
+        lib.finish()
+
+
+class Decoder:
+    def __init__(self):
+        self.proc = None
+        self.sock = None
+        self.retry_at = 0.0
+
+    def _start(self, root):
+        if (
+            not root.is_absolute()
+            or not (root / "model.bin").is_file()
+            or not (root / "vk.so").is_file()
+        ):
+            raise FileNotFoundError("missing local Vulkan runtime")
+        env = {
+            k: os.environ[k]
+            for k in ("HOME", "PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "LANG")
+            if k in os.environ
+        }
+        self.sock, child = socket.socketpair()
+        with child:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(root)],
+                stdin=child,
+                stdout=subprocess.DEVNULL,
+                env=env,
+                cwd=root,
+            )
+
+    def close(self):
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait()
+            self.proc = None
+
+    def decode(self, pcm):
+        if len(pcm) % 2 or len(pcm) > MAX_PCM:
+            raise ValueError("invalid preview frame")
+        if not pcm:
+            return ""
+        if time.monotonic() < self.retry_at:
+            return None
+        try:
+            cold = self.proc is None
+            if cold:
+                self._start(Path(os.environ["GNM_PREVIEW_VULKAN_DIR"]))
+            self.sock.settimeout(6 if cold else 1.5)
+            _send(self.sock, bytes(pcm))
+            text = _receive(self.sock, 16384).decode("utf-8")
+            if cold:
+                log.info("Whisper Turbo preview worker ready, pid=%d", self.proc.pid)
+            return " ".join(text.split())
+        except (OSError, EOFError, ValueError, subprocess.SubprocessError) as error:
+            self.close()
+            self.retry_at = time.monotonic() + 60
+            log.warning(
+                "Whisper GPU unavailable (%s); CPU preview for 60 s",
+                type(error).__name__,
+            )
+            return None
+
+
+if __name__ == "__main__":
+    _serve(Path(sys.argv[1]))
+else:
+    decoder = Decoder()

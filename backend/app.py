@@ -32,7 +32,21 @@ async def lifespan(app):
     model = get_classifier()
     if getattr(model, "ready", None) is not None:
         await asyncio.wrap_future(model.ready)
-    yield
+    from . import portable
+
+    if not portable.vulkan_preview_enabled():
+        yield
+        return
+
+    from .whisper_vulkan import decoder
+
+    # Warm the same serial worker used for live PCM, without publishing any text.
+    loop = asyncio.get_running_loop()
+    try:
+        await loop.run_in_executor(portable.worker, decoder.decode, bytes(32000))
+        yield
+    finally:
+        await loop.run_in_executor(portable.worker, decoder.close)
 
 
 app = FastAPI(title="GNM Avatar Studio", version="1.0", lifespan=lifespan)

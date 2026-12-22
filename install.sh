@@ -3,10 +3,10 @@
 install_gnm() (
   set -eu
   umask 077
-  usage='Usage: sh install.sh [--auto|--custom] or curl ... | sh -s -- --custom'
+  usage='Usage: sh install.sh [--auto|--custom|--turbo-cuda|--turbo-vulkan] or curl ... | sh -s -- --custom'
   [ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
   case "${1:---auto}" in
-    --auto) ;;
+    --auto|--turbo-cuda|--turbo-vulkan) ;;
     --custom) ( : </dev/tty ) 2>/dev/null || { echo 'Custom setup requires an interactive terminal (SSH: use -t).' >&2; exit 2; } ;;
     --help|-h) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
@@ -24,6 +24,21 @@ install_gnm() (
     : > "$dest/.portable"
   fi
   cd "$dest"
+  case "${1:-}" in
+    --turbo-cuda|--turbo-vulkan)
+      if [ -f config.json ]; then
+        echo "Existing installation: update the checkout, then use ./gnm stop && ./gnm whisper ${1#--} and restart Studio." >&2
+        exit 2
+      fi
+      export GNM_WHISPER_MODEL=large-v3-turbo
+      if [ "$1" = --turbo-cuda ]; then
+        export GNM_WHISPER_DEVICE=cuda GNM_WHISPER_PREVIEW=shared
+      else
+        export GNM_WHISPER_DEVICE=cpu GNM_WHISPER_PREVIEW=vulkan GNM_WHISPER_LANGUAGE=fr
+      fi
+      set -- --auto
+      ;;
+  esac
   if [ "${GNM_SKIP_APT:-0}" != 1 ]; then
     command -v apt-get >/dev/null || { echo 'Use Ubuntu/Debian or install prerequisites and set GNM_SKIP_APT=1' >&2; exit 1; }
     sudo_cmd=''
@@ -38,6 +53,10 @@ install_gnm() (
     rmdir "$stage"
   fi
   if [ "${1:-}" = --custom ] && [ ! -f app/deploy/wizard.py ]; then
+    echo 'Update your existing app checkout first: git -C app pull --ff-only origin main' >&2
+    exit 1
+  fi
+  if [ "${GNM_WHISPER_PREVIEW:-}" = vulkan ] && [ ! -f app/deploy/whisper-vulkan.sh ]; then
     echo 'Update your existing app checkout first: git -C app pull --ff-only origin main' >&2
     exit 1
   fi

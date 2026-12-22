@@ -195,9 +195,28 @@ def choose(old, router, default_model):
             "Unknown Whisper preset; specify a CTranslate2 owner/repo or absolute path."
         )
     c["whisper"] = model
-    c["whisper_device"] = ask(
-        "Whisper device (cpu/cuda)", c["whisper_device"], ("cpu", "cuda")
+    print(
+        "cpu/cuda keep your model. turbo-cuda selects Turbo on NVIDIA. "
+        "turbo-vulkan selects French Turbo previews on Vulkan, Turbo final on CPU."
     )
+    current_device = (
+        "vulkan" if c.get("whisper_preview") == "vulkan" else c["whisper_device"]
+    )
+    options = ("cpu", "cuda", "turbo-cuda", "turbo-vulkan")
+    if current_device == "vulkan":
+        options += (
+            "vulkan",
+        )  # Keep a custom CPU model on a previously configured install.
+    mode = ask(
+        "Whisper device or preset (" + "/".join(options) + ")", current_device, options
+    )
+    if mode.startswith("turbo-"):
+        c["whisper"] = "large-v3-turbo"
+        mode = mode[6:]
+    c["whisper_preview"] = "vulkan" if mode == "vulkan" else "shared"
+    c["whisper_device"] = "cuda" if mode == "cuda" else "cpu"
+    if mode == "vulkan":
+        c["language"] = "fr"
     c = choose_tts(c)
     if c["url"] == "local" or not c["tts_url"] or c["tts_default"] == "qwen":
         c["accel"] = ask(
@@ -382,7 +401,16 @@ def confirm(c):
         c["model"],
         "Hermes" if c["hermes"] else "direct",
     )
-    print("Whisper:", c["whisper"], c["whisper_device"], "| Local build:", c["accel"])
+    print(
+        "Whisper:",
+        c["whisper"],
+        c["whisper_device"],
+        c["language"] or "auto",
+        "| Preview:",
+        c.get("whisper_preview", "shared"),
+        "| Local build:",
+        c["accel"],
+    )
     print(
         "TTS:",
         "local Qwen (default) +"

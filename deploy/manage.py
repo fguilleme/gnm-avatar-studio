@@ -30,6 +30,9 @@ ROUTER = "https://openrouter.ai/api/v1"
 DEFAULT = "qwen/qwen3-30b-a3b-instruct-2507"
 
 
+TURBO = "large-v3-turbo"
+
+
 def defaults():
     env = os.environ
     url = env.get("GNM_LLM_URL") or (
@@ -52,6 +55,9 @@ def defaults():
         if url == "local"
         else ""
     )
+    device = env.get("GNM_WHISPER_DEVICE", "cpu")
+    preview = env.get("GNM_WHISPER_PREVIEW", "shared")
+    default_model = TURBO if device == "cuda" or preview == "vulkan" else "small"
     return dict(
         gguf=env.get("GNM_GGUF", ""),
         hf_url="",
@@ -69,9 +75,10 @@ def defaults():
         model=model,
         persona=env.get("GNM_PERSONA", ""),
         hermes=env.get("GNM_HERMES", "1") == "1",
-        whisper=env.get("GNM_WHISPER_MODEL", "small"),
-        whisper_device=env.get("GNM_WHISPER_DEVICE", "cpu"),
-        language=env.get("GNM_WHISPER_LANGUAGE", ""),
+        whisper=env.get("GNM_WHISPER_MODEL", default_model),
+        whisper_preview=preview,
+        whisper_device=device,
+        language=env.get("GNM_WHISPER_LANGUAGE", "fr" if preview == "vulkan" else ""),
         accel=env.get("GNM_ACCEL", "auto"),
         port=int(env.get("GNM_PORT", "17821")),
         proxy=env.get("GNM_PROXY", "1" if env.get("RUNPOD_POD_ID") else "0") == "1",
@@ -127,6 +134,7 @@ def load_settings(data):
     c.setdefault("tts_style", "default")
     c.setdefault("tts_parallel", 2)
     c.setdefault("reactions", "horizon")
+    c.setdefault("whisper_preview", "shared")
     # Strip retired remote credentials before any subsequent config save.
     c.pop("typesafe_key", None)
     c.pop("jev_model", None)
@@ -247,6 +255,15 @@ def validate(c):
         "cuda",
     ):
         sys.exit("Invalid acceleration")
+    preview = c.get("whisper_preview", "shared")
+    if preview not in ("shared", "vulkan"):
+        sys.exit("Whisper preview must be shared or vulkan")
+    if preview == "vulkan" and (
+        c["language"] != "fr" or c["reactions"] == "off" or c["whisper_device"] != "cpu"
+    ):
+        sys.exit(
+            "Vulkan previews require fr, reactions enabled and CPU final recognition"
+        )
     if not all(type(c[k]) is bool for k in ("proxy", "demo", "hermes")):
         sys.exit("Invalid boolean setting")
     ports = [c[k] for k in ("port", "llm_port", "tts_port")]
@@ -324,6 +341,12 @@ def reaction_environment(c):
 
 def whisper_env(c, env):
     # Resolve before starting Python. Keep these libraries out of llama and Qwen.
+    if c.get("whisper_preview") == "vulkan":
+        return dict(
+            env,
+            GNM_PREVIEW_PROFILE="vulkan",
+            GNM_PREVIEW_VULKAN_DIR=str(HOME / "whisper-vulkan"),
+        )
     if c["whisper_device"] != "cuda":
         return env
     paths = []
@@ -349,22 +372,33 @@ def probe_whisper(c):
 
 
 def switch_whisper(c, device):
-    candidate = dict(c, whisper_device=device)
+    changes = {"whisper_device": device, "whisper_preview": "shared"}
+    if device == "turbo-cuda":
+        changes.update(whisper=TURBO, whisper_device="cuda")
+    elif device == "turbo-vulkan":
+        changes.update(
+            whisper=TURBO, whisper_device="cpu", whisper_preview="vulkan", language="fr"
+        )
+    candidate = dict(c, **changes)
     validate(candidate)
     before = CFG.read_bytes()
     probe_whisper(candidate)
     if before != CFG.read_bytes():
         sys.exit("Configuration changed during probe; retry.")
-    if device != c["whisper_device"]:
+    if candidate != c:
         atomic_write(CFG.with_suffix(".json.bak"), before)
         atomic_write(
             CFG,
             json.dumps(
-                dict(json.loads(before), whisper_device=device),
+                dict(json.loads(before), **changes),
                 ensure_ascii=False,
                 indent=2,
             ).encode(),
         )
+
+
+def install_whisper_vulkan():
+    sp.run(["bash", APP / "deploy/whisper-vulkan.sh"], cwd=HOME, check=True)
 
 
 def install_whisper_cuda():
@@ -424,6 +458,8 @@ def prepare(c):
         )
     if c["whisper_device"] == "cuda":
         install_whisper_cuda()
+    elif c.get("whisper_preview") == "vulkan":
+        install_whisper_vulkan()
     probe_whisper(c)
     prepare_reactions(c)
     if c["demo"] and not any((APP / "avatars").glob("*/info.json")):
@@ -655,14 +691,24 @@ def main(cmd):
         return
     if cmd == "needs-qwen":
         return print("yes" if needs_qwen(c) else "no")
-    if cmd in ("whisper cpu", "whisper cuda", "whisper check"):
+    if cmd in (
+        "whisper cpu",
+        "whisper cuda",
+        "whisper check",
+        "whisper turbo-cuda",
+        "whisper turbo-vulkan",
+    ):
         if pid:
             sys.exit("Stop Studio with ./gnm stop before checking or changing Whisper")
         try:
             if cmd == "whisper check":
                 return probe_whisper(c)
-            if cmd == "whisper cuda":
+            if cmd in ("whisper cuda", "whisper turbo-cuda"):
                 install_whisper_cuda()
+            elif cmd == "whisper turbo-vulkan":
+                if c["reactions"] == "off":
+                    sys.exit("Enable reactions before installing Vulkan previews.")
+                install_whisper_vulkan()
             return switch_whisper(c, cmd.split()[1])
         except sp.CalledProcessError:
             sys.exit("Whisper setup or inference failed; configuration unchanged.")
@@ -687,7 +733,7 @@ def main(cmd):
             time.sleep(0.5)
     if cmd not in ("start", "status"):
         sys.exit(
-            "Usage: gnm start|stop|status|token|prepare|configure [tts]|whisper check|cpu|cuda"
+            "Usage: gnm start|stop|status|token|prepare|configure [tts]|whisper check|cpu|cuda|turbo-cuda|turbo-vulkan"
         )
     if not alive() or not READY.is_file():
         sys.exit("Stopped or starting")
@@ -702,6 +748,8 @@ def main(cmd):
         "| Whisper",
         c["whisper"],
         c["whisper_device"],
+        "| Preview:",
+        c["whisper_preview"],
         "| TTS:",
         " + ".join(
             (["Qwen"] if needs_qwen(c) else [])
@@ -729,6 +777,8 @@ if __name__ == "__main__":
         ["whisper", "check"],
         ["whisper", "cpu"],
         ["whisper", "cuda"],
+        ["whisper", "turbo-cuda"],
+        ["whisper", "turbo-vulkan"],
     ):
         main(" ".join(args))
     else:

@@ -184,7 +184,20 @@ def check_whisper():
         condition_on_previous_text=False,
     )
     list(segments)
+    if model.model.device != os.getenv("GNM_WHISPER_DEVICE", "cpu"):
+        raise RuntimeError("Unexpected Whisper inference device")
     print("Whisper inference OK:", whisper_path(), model.model.device)
+    if vulkan_preview_enabled():
+        from .whisper_vulkan import decoder
+
+        try:
+            if decoder.decode(bytes(32000)) is None:
+                raise RuntimeError(
+                    "Vulkan preview probe failed; check the driver and GPU access"
+                )
+            print("Whisper preview inference OK: large-v3-turbo Q8_0 Vulkan fr")
+        finally:
+            decoder.close()
 
 
 def _transcribe(audio):
@@ -249,10 +262,40 @@ async def recognize(blob, *, priority="final"):
     return await _recognize(decode, blob, priority=priority)
 
 
+def vulkan_preview_enabled():
+    return bool(
+        os.getenv("GNM_PREVIEW_VULKAN_DIR")
+        and os.getenv("GNM_WHISPER_LANGUAGE") == "fr"
+        and (
+            (
+                os.getenv("GNM_WHISPER_MODEL")
+                and os.getenv("GNM_PREVIEW_PROFILE") == "vulkan"
+            )
+            or (
+                not os.getenv("GNM_WHISPER_MODEL")
+                and os.getenv("GNM_PREVIEW_WHISPER_MODEL")
+            )
+        )
+        and os.getenv("GNM_PREVIEW_PROFILE") != "classic"
+    )
+
+
+def _preview_pcm(blob):
+    from .whisper_vulkan import decoder
+
+    result = decoder.decode(blob)
+    return decode_pcm(blob) if result is None else result
+
+
 async def recognize_pcm(blob, rate=16000, *, priority="preview"):
     if rate != 16000:
         raise ValueError("PCM rate must be 16000")
-    return await _recognize(decode_pcm, blob, priority=priority)
+    fn = (
+        _preview_pcm
+        if priority == "preview" and vulkan_preview_enabled()
+        else decode_pcm
+    )
+    return await _recognize(fn, blob, priority=priority)
 
 
 async def agent_reply(url, body):
