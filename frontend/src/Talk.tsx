@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { conversation, type State } from "./motion";
 import { configure, type Actor, type Track } from "./Lab";
 import { speech } from "./speech";
@@ -13,6 +13,7 @@ import { Mic } from "lucide-react";
 import { VoiceGate } from "./handsfree";
 import { readPlan, type Plan } from "./reactions";
 import { ReactionSettings } from "./ReactionSettings";
+import { followCaption } from "./captions";
 import { PcmStream } from "./pcm";
 type Mood = { emotion: string; intensity: number };
 function facialMood({ emotion: k, intensity }: Mood) {
@@ -59,6 +60,8 @@ export default function Talk({
   update: (v: View) => void;
 }) {
   const settings = useRef<HTMLDetailsElement>(null),
+    captionText = useRef<HTMLParagraphElement>(null),
+    follow = useRef<ReturnType<typeof followCaption> | null>(null),
     sound = useRef<HTMLAudioElement>(null),
     socket = useRef<WebSocket | null>(null),
     floor = useRef(0),
@@ -77,6 +80,7 @@ export default function Talk({
     pcm = useRef(new PcmStream()),
     generating = useRef(false),
     hasFullReply = useRef(false),
+    awaitingVoice = useRef(false),
     current = useRef<{ d: Track; plan?: Plan; started: boolean } | null>(null),
     queue = useRef<{ d: Track; b: Blob; meta?: Mood; plan?: Plan }[]>([]),
     mood = useRef({ emotion: "neutral", intensity: 0.38 });
@@ -272,6 +276,7 @@ export default function Talk({
   function clear() {
     rx.clear();
     epoch.current++;
+    awaitingVoice.current = false;
     hasFullReply.current = false;
     loop.current?.stop();
     loop.current = null;
@@ -311,6 +316,7 @@ export default function Talk({
   }
   function finishReply() {
     if (generating.current || playing.current || queue.current.length) return;
+    follow.current?.finish();
     if (loop.current) loop.current.resume();
     else {
       rx.clear();
@@ -590,8 +596,10 @@ export default function Talk({
             mood.current = facialMood(m.performance);
             // Response metadata precedes the audio. Apply it on playback,
             // not while the listener is still waiting for synthesis.
-            if (m.text) P("Generating speech…");
-            else state("reacting");
+            if (m.text) {
+              awaitingVoice.current = true;
+              P("Generating speech…");
+            } else state("reacting");
             break;
           }
           case "assistant.audio.retry":
@@ -622,6 +630,7 @@ export default function Talk({
             break;
           }
           case "assistant.audio.completed": {
+            awaitingVoice.current = false;
             const n = epoch.current;
             void chain.then(() => {
               if (!done && n === epoch.current) {
@@ -632,6 +641,7 @@ export default function Talk({
             break;
           }
           case "assistant.audio.ready": {
+            awaitingVoice.current = false;
             if (seen.has(m.utterance_id)) break;
             seen.add(m.utterance_id);
             if (seen.size > 96) seen.delete(seen.values().next().value!);
@@ -693,6 +703,7 @@ export default function Talk({
             break;
           }
           case "conversation.error":
+            awaitingVoice.current = false;
             // A failed web turn is not a failed microphone. Finish any
             // committed audio before arming the same capture again.
             if (
@@ -950,6 +961,23 @@ export default function Talk({
     }
   }
   const previewing = active && (!auto || phase === "Listening…");
+  useLayoutEffect(() => {
+    const el = captionText.current;
+    if (!el || !sound.current) return;
+    el.scrollTop = previewing ? el.scrollHeight : 0;
+    if (previewing) return;
+    const scroller = followCaption(
+      el,
+      sound.current,
+      () => current.current?.d,
+      () => awaitingVoice.current,
+    );
+    follow.current = scroller;
+    return () => {
+      scroller.dispose();
+      follow.current = null;
+    };
+  }, [caption, previewing, subtitles]);
   return (
     <div className="talk">
       <div className="talktop">
@@ -1241,9 +1269,11 @@ export default function Talk({
         }}
       />
       {caption && subtitles && (
-        <p data-preview={previewing}>
-          {previewing ? "… " + caption.slice(-110) : caption}
-        </p>
+        <div className="caption-box">
+          <p ref={captionText} data-preview={previewing}>
+            {previewing ? "… " + caption.slice(-110) : caption}
+          </p>
+        </div>
       )}
       {sources.length > 0 && (
         <details className="web-sources">

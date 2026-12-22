@@ -164,7 +164,7 @@
 .talktop small,
 .talktop details,
 .talk form,
-.talk p {
+.talk .caption-box {
   color: #f5f7f6;
   background: #13181deb;
   padding: 10px 12px;
@@ -346,14 +346,19 @@
   color: #bef6cd;
   font-style: italic;
 }
+.talk .caption-box {
+  margin: 0 auto 8px;
+  padding: 7px 12px;
+}
 .talk p {
   overflow-wrap: anywhere;
-  margin: 0 auto 8px;
+  margin: 0;
   text-align: center;
-  max-height: 17dvh;
+  max-height: var(--caption-height);
   overflow: auto;
+  overscroll-behavior: contain;
   font-size: 15px;
-  line-height: 1.45;
+  line-height: var(--caption-line);
 }
 .inTalk {
   bottom: auto;
