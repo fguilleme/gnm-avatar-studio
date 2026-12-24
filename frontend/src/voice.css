@@ -294,7 +294,7 @@
   cursor: pointer;
   gap: 8px;
 }
-.option-group input[type="checkbox"] { width: 17px; height: 17px; margin: 0; }
+.option-group input[type="checkbox"] { flex: none; width: 17px; height: 17px; margin: 0; }
 .option-group select,
 .option-group input[type="range"] {
   min-width: 0;
@@ -357,7 +357,25 @@
 .persona-dialog::backdrop { background: #080c10b8; }
 .persona-dialog .persona-title button { min-height: 44px; min-width: 76px; }
 .persona-dialog textarea { height: 100%; }
-.talk-model span,
+.talk .turn-times {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid #43585d;
+  border-radius: 12px;
+  background: #10191e;
+  color: #e7eff5;
+  font: 13px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.talk .turn-times > div { margin: 4px 0; padding: 0; color: inherit; font: inherit; }
+.talk .turn-times b { color: #8af0cb; }
+.talk .turn-times table { width: 100%; margin: 6px 0; border-collapse: collapse; font-size: clamp(11px,4.35cqi,13px); }
+.talk .turn-times :is(th,td) { text-align: right; padding: 3px 0; border-bottom: 1px solid #ffffff19; }
+.talk .turn-times :is(th,td):first-child { text-align: left; }
+.talk .turn-times :is(th,td) + :is(th,td) { padding-left: 4px; }
+.talk .turn-times :is(th,.time-note) { color: #aec3d1; font-size: 11px; }
+.talk-model > span,
 .reaction-status {
   display: block;
   grid-column: 1 / -1;

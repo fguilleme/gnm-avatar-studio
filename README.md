@@ -2,7 +2,7 @@
 
 **Français** · [English](README.en.md)
 
-**Player — [écoute expressive et démonstration Hazel](docs/reactions.md)** : `/player?talk=1&demo=1` pour la simulation sans micro ; `/player?talk=1` pour parler. Horizon local par défaut (préparé automatiquement par l’installateur), MiniLM en option.
+**Player — [écoute expressive et démonstration avec l’avatar sélectionné](docs/reactions.md)** : `/player?talk=1&demo=1` pour la simulation sans micro ; `/player?talk=1` pour parler. Horizon local par défaut (préparé automatiquement par l’installateur), MiniLM en option.
 
 Création d’avatars 3D à partir d’un portrait, édition de la coiffure et du maquillage, export GLB et Player conversationnel avec synchronisation labiale. Application indépendante, non affiliée à Google.
 
@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/02d2cfcd-5dec-40bf-9e12-8b9aff50fa74
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
-Pour la reconnaissance vocale sur GPU, voir [Whisper Large V3 Turbo sur GPU](#whisper-large-v3-turbo-sur-gpu) avant de lancer l’installation.
+Pour la reconnaissance vocale sur GPU, voir [Whisper Large V3 sur GPU](#whisper-large-v3-sur-gpu) avant de lancer l’installation.
 
 **Mode automatique** : la commande ci-dessus reste inchangée (`--auto` est facultatif). **Mode personnalisé** : depuis un terminal interactif, lancez :
 
@@ -46,9 +46,11 @@ curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/in
 
 L’assistant affiche un récapitulatif avant confirmation. Les clés sont saisies sans écho. Les choix sont indépendants :
 
-- **LLM** : Qwen3 4B par défaut, dépôt Hugging Face public (`auteur/dépôt`), fichier GGUF existant (chemin absolu sur le serveur), OpenRouter ou API compatible Chat Completions. Pour Hugging Face, sélectionnez un GGUF de conversation dans la liste des fichiers et tailles. Le téléchargement est fixé à une révision et vérifié par SHA-256. Choisissez un fichier unique compatible avec la version de llama.cpp installée et la mémoire disponible. Pas de modèle fractionné, privé ou au format Safetensors. Le fichier existant est utilisé sur place.
+- **LLM 1–3** : llama.cpp avec Qwen3 4B par défaut, un GGUF public sur Hugging Face (révision et SHA-256 vérifiés) ou un fichier GGUF unique existant. **4–5** : OpenRouter ou API compatible Chat Completions.
+- **6 PolyStrata, 7 vLLM, 8 SGLang** : `local` installe et supervise le moteur sur `127.0.0.1:18081` par défaut, sans installer llama.cpp. PolyStrata propose Qwen4 35B A3B sur CUDA ou HIP (quatre quantifications, prévoir 25–37 Go de téléchargement hors dépendances). vLLM et SGLang ont chacun leur environnement Python CUDA distinct de Studio et utilisent un dépôt public Safetensors épinglé, par défaut `Qwen/Qwen3-4B-Instruct-2507`. Prévoir de la mémoire GPU pour Whisper et la voix en plus du LLM.
+- **Serveur existant** : choisissez `existing` dans le même menu, notamment pour vLLM ou SGLang sous ROCm. Saisissez l’URL de base avec `/v1` et l’identifiant exact du modèle chargé. Studio vérifie `/models` au démarrage sans lancer ni arrêter ce serveur. Les URL proposées utilisent les ports 8081, 8000 et 30000 respectivement ; adaptez-les au serveur. Hors boucle locale, HTTPS est obligatoire.
 - **Conversation** : `direct` pour le flux texte sans agent ou `hermes` pour les modèles adaptés à un grand contexte (65 536 jetons en local, contre 8 192 en direct).
-- **Whisper** : `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo`, dépôt public CTranslate2 ou dossier CTranslate2 local. Au choix du périphérique, `cpu` ou `cuda` conserve le modèle indiqué ; `turbo-cuda` et `turbo-vulkan` le remplacent par Turbo.
+- **Whisper** : `large-cuda` ou `large-vulkan` impose Large v3 complet. `cpu` et `cuda` permettent aussi de choisir un autre modèle CTranslate2, public ou local.
 - **Voix** : Qwen local, un fournisseur distant seul (sans installation de Qwen TTS) ou les deux. Seul le moteur vocal sélectionné reçoit le texte à lire. Une synthèse distante peut être facturée. Studio synchronise les lèvres localement sur le son reçu (45 s maximum par passage).
 
 ### Changer uniquement la voix
@@ -83,38 +85,32 @@ En mode non interactif, les URL de base natives sont `https://api.elevenlabs.io/
 GNM_TTS_VOICE=Selene,Clémence,Manon,Léa,Laura
 ```
 
-Après redémarrage, le Player affiche ces noms dans l’ordre pour Fish. La première voix est la voix Fish par défaut. Le Lip Sync Lab affiche ces voix uniquement en mode Fish seul. Le navigateur mémorise le choix par avatar. À la première utilisation, Studio cherche le titre exact dans Fish Official, puis dans votre espace, puis dans le catalogue public. Il conserve l’ID jusqu’au redémarrage. Pour lever une ambiguïté ou choisir un libellé personnalisé, utilisez `Ma voix=b347db033a6549378b48d00acb0d06cd` (Selene). Un ID seul reste valide. Utilisez uniquement des voix que vous avez le droit d’utiliser.
+Après redémarrage, le Player affiche ces noms dans l’ordre pour Fish. La première voix est la voix Fish par défaut. Le Lip Sync Lab affiche ces voix uniquement en mode Fish seul. Le serveur mémorise la voix du Player par moteur et par avatar. Le Lab conserve son propre choix dans le navigateur. À la première utilisation, Studio cherche le titre exact dans Fish Official, puis dans votre espace, puis dans le catalogue public. Il conserve l’ID jusqu’au redémarrage. Pour lever une ambiguïté ou choisir un libellé personnalisé, utilisez `Ma voix=b347db033a6549378b48d00acb0d06cd` (Selene). Un ID seul reste valide. Utilisez uniquement des voix que vous avez le droit d’utiliser.
 
 **Préchargement vocal.** En conversation, Studio lance jusqu’à deux requêtes TTS distantes simultanées par processus, dès que les passages sont disponibles. Chaque passage est reçu en entier, puis synchronisé et lu dans l’ordre du texte. Il n’y a pas de nouvelle tentative automatique pour une requête distante. Interrompre la conversation annule les requêtes côté Studio, mais le fournisseur peut facturer les passages déjà envoyés. Si votre abonnement impose une seule requête à la fois (erreur 429), ajoutez `"tts_parallel": 1` dans `config.json` puis redémarrez Studio. Qwen local reste séquentiel.
 
-### Whisper Large V3 Turbo sur GPU
+### Dialogue à faible latence (facultatif)
 
-**Première installation : choisissez une seule commande.** Sans option, Whisper utilise `small` sur CPU (int8). `GNM_ACCEL` ne règle que la compilation de llama.cpp et de Qwen TTS.
+Avec PolyStrata sans agent et une voix Qwen française ou Fish, **Player → Settings → Voice → Low latency · Hands-free** est cochée par défaut. Démarrez **Hands-free** pour ouvrir le microphone. La lecture précède la validation phonétique. Les balises Fish sont facultatives et la voix distante reste facturable. Aucune modification du moteur installé n’est nécessaire. L’anticipation de Whisper pendant le silence exige en plus le [profil Vulkan partagé](#whisper-large-v3-sur-gpu) : choisissez `large-vulkan`, pas `turbo-vulkan`.
 
-**NVIDIA / CUDA** — faster-whisper `large-v3-turbo` sur GPU pour les aperçus et la transcription finale. Pilote NVIDIA compatible requis. Le gestionnaire installe cuBLAS 12 et cuDNN 9 dans l’environnement de Studio.
+### Whisper Large V3 sur GPU
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --turbo-cuda
-```
+À la première installation, le mode automatique cherche un GPU NVIDIA (CUDA), puis un GPU AMD ou Intel (Vulkan, français). Sur ces parcours, **Whisper Large v3 complet** traite les aperçus et la transcription finale. Sans GPU compatible détecté, le mode automatique signale le passage à `small` sur CPU. `GNM_ACCEL` règle la compilation de llama.cpp et de Qwen TTS, pas Whisper.
 
-**AMD / Vulkan, français** — whisper.cpp `large-v3-turbo` Q8_0 sur GPU pour les sous-titres provisoires et les réactions pendant l’écoute. La transcription finale utilise faster-whisper Turbo sur CPU. Deux modèles sont donc téléchargés. Si le processus Vulkan s’interrompt en cours d’utilisation, Studio passe les aperçus sur CPU et réessaie après 60 secondes.
+Pour exiger le GPU dès l’installation, choisissez **une** commande :
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --turbo-vulkan
+# NVIDIA : faster-whisper, cuBLAS 12 et cuDNN 9 dans l’environnement Studio
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --large-cuda
+# Vulkan : whisper.cpp, français, décodeur partagé entre aperçu et résultat final
+curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --large-vulkan
 ```
 
-Vulkan nécessite un pilote fonctionnel, l’accès au GPU, CMake ≥ 3.24 et les réactions activées dans le Player. L’installation avec APT ajoute `libvulkan-dev`, `glslc` et `spirv-headers`. Installez-les au préalable pour une mise à niveau ou avec `GNM_SKIP_APT=1`.
+Un pilote fonctionnel et l’accès au GPU sont nécessaires. Pour Vulkan, prévoir CMake ≥ 3.24, `vulkan-tools`, `libvulkan-dev`, `glslc` et `spirv-headers` avant une mise à niveau ou avec `GNM_SKIP_APT=1`.
 
-**Installation existante :** après mise à jour du code, depuis le dossier contenant `./gnm`, exécutez `./gnm stop`, puis **une** des commandes suivantes. Relancez `./gnm start` même si le test échoue.
+**Installation existante** : la configuration est conservée. Après mise à jour des sources, arrêtez Studio avec `./gnm stop`, choisissez `./gnm whisper large-cuda` ou `./gnm whisper large-vulkan`, puis `./gnm whisper check` et `./gnm start`. Le changement est enregistré après un test d’inférence. Le test sur silence ne mesure ni la précision ni la mémoire disponible en conversation.
 
-| Commande | Effet |
-| --- | --- |
-| `./gnm whisper turbo-cuda` | Sélectionner Turbo sur NVIDIA. |
-| `./gnm whisper turbo-vulkan` | Sélectionner Turbo en français : aperçus Vulkan, transcription finale CPU. |
-| `./gnm whisper cpu` ou `./gnm whisper cuda` | Garder le modèle final et la langue, utiliser ce même moteur pour les aperçus. |
-| `./gnm whisper check` | Tester la configuration actuelle sans microphone, sans la modifier. |
-
-Le changement n’est enregistré qu’après une inférence réussie. En mode Vulkan, vérifiez les deux messages `Whisper inference OK` (CPU) et `Whisper preview inference OK` (Vulkan). Le test sur silence ne mesure ni la précision ni la mémoire disponible en conversation.
+Autres choix : `./gnm whisper cpu` ou `cuda` garde le modèle et la langue. Les anciens préréglages `turbo-cuda` et `turbo-vulkan` restent disponibles ; seul ce dernier réserve Vulkan à l’aperçu et utilise Turbo sur CPU pour le résultat final.
 
 ### Reconfiguration complète
 
@@ -127,19 +123,19 @@ Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l
 L’assistant conserve le jeton et la bibliothèque. Après confirmation, l’ancienne configuration est sauvegardée dans `config.json.bak` (privé comme `config.json`, mode `0600`). Pour revenir en arrière, arrêtez Studio, restaurez cette copie et relancez `bash app/deploy/setup.sh` sans `--custom`. Une relance automatique ne réinitialise pas vos choix.
 
 
-Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go libres pour la compilation et les caches et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
+Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel mi-long, Michèle et Mai Li dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go libres pour la compilation et les caches et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
 
-**Sans clé**, la conversation utilise Hermes, Qwen3 4B Instruct 2507 quantifié via llama.cpp, faster-whisper `small` et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
+**Sans clé**, la conversation utilise Hermes, Qwen3 4B Instruct 2507 quantifié via llama.cpp, Whisper Large v3 sur GPU compatible (sinon `small` sur CPU) et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
 
 - **RunPod** : choisissez une image Ubuntu **CUDA devel** avec `nvcc` et pilotes fonctionnels pour accélérer llama.cpp et Qwen TTS. Ajoutez **17821 aux ports HTTP** du Pod, pas aux ports TCP publics. Le script détecte `RUNPOD_POD_ID`, installe dans `/workspace/gnm-avatar-studio` et affiche l’URL `https://<POD_ID>-17821.proxy.runpod.net/`. Utilisez un volume privé persistant. Le proxy doit transmettre WebSocket et conserver le Host. [Documentation RunPod](https://docs.runpod.io/pods/configuration/expose-ports).
 - **Autre serveur** : installation dans `$HOME/gnm-avatar-studio`, écoute sur la boucle locale. Depuis le poste client : `ssh -N -L 17821:127.0.0.1:17821 utilisateur@serveur`. Ouvrez ensuite `http://127.0.0.1:17821/`. Pour un téléphone, utilisez un reverse proxy HTTPS avec WebSocket et `GNM_PROXY=1`, et bloquez les accès directs au port en clair.
 - **Accès** : le jeton privé s’affiche en terminal interactif. Sinon, lancez `./gnm token` dans le dossier d’installation. Saisissez-le dans **Studio access token**. `/player?talk=1` ouvre la conversation ; activez **Hands-free** (mains libres) et autorisez le micro. HTTPS ou une origine locale sûre est nécessaire pour le micro.
 
-Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Pour tester la conversation directe en flux continu, remplacez `| sh` par `| GNM_ACCEL=cuda GNM_HERMES=0 sh`. Cette option demande une compilation CUDA pour llama.cpp et Qwen TTS et contourne Hermes. Whisper reste sur CPU par défaut.
+Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Pour tester la conversation directe en flux continu, remplacez `| sh` par `| GNM_ACCEL=cuda GNM_HERMES=0 sh`. Cette option demande une compilation CUDA pour llama.cpp et Qwen TTS et contourne Hermes. La détection du GPU pour Whisper est indépendante de `nvcc`.
 
 **Horizon.** L’installation lance `./gnm prepare` : elle réutilise le cache, télécharge les fichiers manquants des deux modèles épinglés, vérifie les sept empreintes SHA-256 et préchauffe les modèles sur CPU. `./gnm start` ne télécharge aucun modèle Horizon. Vérifiez le moteur actif dans **Settings → Diagnostics**.
 
-**Mémoire sur RunPod.** Gardez le dossier d’installation sur un volume privé persistant, y compris `app/avatars/.conversations/player.sqlite3`. Le navigateur conserve l’identifiant du fil, la voix et le persona par avatar pour une origine précise. Si le nom d’hôte du Pod change, la base seule ne suffit pas à reprendre le fil. Utilisez une adresse HTTPS stable dès la première connexion.
+**Mémoire sur RunPod.** Gardez le dossier d’installation sur un volume privé persistant, y compris `app/avatars/.conversations/player.sqlite3`. Sauvegardez également `app/avatars/<id>/profile.json` : il contient le persona, les voix et les réglages du Player, partagés entre tous les utilisateurs du Studio. Pour migrer, ouvrez chaque avatar depuis son navigateur d’origine avant de le configurer ailleurs. Le navigateur conserve l’identifiant du fil par avatar pour une origine précise. Si le nom d’hôte du Pod change, la base seule ne suffit pas à reprendre le fil. Utilisez une adresse HTTPS stable dès la première connexion.
 
 ## Tips · Préparer un portrait studio et des vues de côté avec ChatGPT
 
@@ -183,9 +179,11 @@ Enregistrez chaque image dans un fichier distinct. Comparez le nez, les oreilles
 2. Sélectionnez les fichiers ensemble, **la face en premier** : `01-face.png`, `02-gauche.png`, `03-droite.png`. Studio accepte de 1 à 4 images de la même personne (JPEG, PNG ou WebP, 12 Mo maximum par fichier). Une planche de trois portraits ne compte pas comme trois vues.
 3. Vérifiez le front et les tempes avec **Front**, **¾** et **Side**. Dans **Look → Hair Studio**, recréez la coiffure souhaitée, frange comprise. Cliquez sur **Save appearance to avatar** pour la retrouver sur vos autres appareils.
 
-## Hazel · Avatar de démonstration
+## Avatars de démonstration
 
-Sur une bibliothèque vide, Hazel est prête à parler dès la première ouverture. Sa coupe courte rousse et son maquillage restent modifiables dans **Hair Studio** et **Makeup**. Les avatars existants ne sont pas remplacés. Pour l’ajouter après une mise à jour, depuis le dossier d’installation : `python3 app/deploy/sample.py --add`. Si Hazel est dans la corbeille, restaurez-la depuis Studio.
+[Hazel mi-long](examples/hazel/), [Michèle](examples/michele/) et [Mai Li](examples/mai-li/) sont installées dans une bibliothèque vide avec leurs portraits, données de reconstruction, textures, apparences, personas et réglages du Player. Les profils privilégient Fish ; si ce moteur est absent, le Player utilise une voix disponible. Aucune clé n’est incluse. Si Fish est configuré, la synthèse distante peut être facturée.
+
+Après mise à jour, `python3 app/deploy/sample.py --add` ajoute les exemples manquants sans écraser les avatars existants ni restaurer ceux de la corbeille. Pour une installation sans exemples, définir `GNM_DEMO=0`.
 
 Dans **Hair Studio**, utilisez **Estimate from photo** pour réestimer la coupe d’un avatar existant. Si les deux pointes sont visibles près des épaules et qu’une mèche traverse le front, Studio peut proposer **Soft layered bob**. Vous pouvez aussi choisir ce carré manuellement. **Fringe** propose une frange droite (**Full bangs**), rideau ou balayée à gauche ou à droite de l’image. **Fringe tuning** ajuste longueur, couverture et direction. Le GLB d’origine reste intact.
 
@@ -193,9 +191,7 @@ Dans **Library**, cliquez sur le crayon pour renommer un avatar (50 caractères 
 
 Pour retrouver la coiffure, le maquillage et l’éclairage sur vos autres appareils, ouvrez le navigateur contenant vos réglages puis cliquez sur **Save appearance to avatar**, sous **Portrait lighting**. Cette action enregistre l’apparence sur le serveur pour tous les utilisateurs de cet avatar. Rechargez Studio ou le Player sur les autres appareils. Sans ce clic, les essais restent locaux. Si deux appareils ont modifié l’apparence, rechargez après le message de conflit et utilisez **Restore local draft** pour retrouver le dernier essai local avant de choisir de le sauvegarder ou non.
 
-[Avatar éditable et portrait](examples/hazel/) · [GLB avec coiffure et maquillage](examples/Hazel.glb)
-
-![Hazel : portrait source et deux vues de l’avatar 3D](docs/hazel.jpg)
+[Hazel mi-long · GLB avec coiffure et maquillage](examples/Hazel.glb)
 
 ## Choisir un autre modèle au premier lancement
 
@@ -207,9 +203,9 @@ Placez `OPENROUTER_API_KEY` dans les secrets du Pod, puis utilisez la commande n
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | GNM_LLM_MODEL=qwen/qwen3-30b-a3b-instruct-2507 sh
 ```
 
-### PolyStrata, vLLM ou autre API compatible Chat Completions
+### Serveur existant sans assistant : PolyStrata, vLLM, SGLang ou autre API Chat Completions
 
-Fournissez un serveur **déjà démarré**, son URL de base (sans `/chat/completions`) et l’identifiant exact du modèle chargé. Injectez `GNM_LLM_KEY` comme secret si nécessaire. L’installateur ne déploie pas PolyStrata lui-même.
+Fournissez un serveur **déjà démarré**, son URL de base (sans `/chat/completions`) et l’identifiant exact du modèle chargé. Injectez `GNM_LLM_KEY` comme secret si nécessaire. Ces variables ne lancent pas d’installation du moteur. Pour une installation gérée par Studio, utilisez `--custom`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | GNM_LLM_URL=http://127.0.0.1:8081/v1 GNM_LLM_MODEL=mon-modele sh
@@ -221,7 +217,11 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 
 Dans **Settings → Voice**, choisissez l’avatar, puis **Engine**, **Voice** et **Persona** (rôle, ton, style, 1 600 caractères maximum). Le changement s’applique au prochain message écrit ou vocal. Le persona est envoyé au modèle, jamais au moteur de recherche comme instruction. N’y mettez pas de secret. Le Player mémorise une voix par moteur. Le Lab conserve le moteur par défaut du serveur.
 
-Le navigateur conserve les réglages et un identifiant aléatoire par avatar, pas la transcription. Le même navigateur et la même origine reprennent la conversation après reconnexion ou fermeture. Un autre navigateur ou une PWA avec stockage séparé démarre son propre fil. **New conversation** change l’identifiant pour cet avatar, sans modifier la voix ni le persona et sans effacer les archives du fournisseur. Changer de persona ne retire pas les anciens messages : démarrez un nouveau fil pour changer complètement de personnage.
+Ouvrez d’abord chaque avatar dans le navigateur où vous l’avez configuré. Si le serveur n’a pas encore de profil, le Player importe les anciennes préférences. Une fois le profil créé, c’est la version du serveur qui fait foi. Sur un autre appareil, ouvrez le même avatar ou rechargez le Player pour retrouver les réglages.
+
+Le serveur enregistre automatiquement le persona, le moteur et une voix par moteur, le modèle, la recherche Web, les sous-titres, la faible latence, le mode expressif Fish, l’angle, les mouvements de tête et les réactions. Toute personne ayant accès au Studio peut lire et modifier ce profil. L’identifiant du fil de conversation, les réglages du Lab et les fonds personnels restent propres au navigateur.
+
+Le navigateur conserve un identifiant aléatoire par avatar, pas la transcription. Le même navigateur et la même origine reprennent la conversation après reconnexion ou fermeture. Un autre navigateur ou une PWA avec stockage séparé démarre son propre fil. **New conversation** change l’identifiant pour cet avatar, sans modifier la voix ni le persona et sans effacer les archives du fournisseur. Changer de persona ne retire pas les anciens messages : démarrez un nouveau fil pour changer complètement de personnage.
 
 Le serveur sépare les fournisseurs. Il conserve jusqu’à six échanges pour PolyStrata et le mode portable, ou la référence de session pour Ani, dans `avatars/.conversations/player.sqlite3` (`GNM_CONVERSATION_DIR` pour choisir un répertoire privé persistant). Expiration après 90 jours d’inactivité, nettoyage à l’écriture suivante. Les tours de recherche Web sont exclus. L’historique Ani/Hermes reste géré séparément. N’utilisez pas le même fil simultanément dans plusieurs onglets.
 
@@ -244,12 +244,12 @@ En installation portable, le choix **7** installe et démarre Qwen en plus du fo
 | `GNM_TTS_PARALLEL` | `tts_parallel` | Requêtes vocales distantes simultanées : `2` (défaut) ou `1`. |
 | `GNM_PERSONA` | `persona` | Consigne de ton, de style ou de personnalité |
 | `GNM_HERMES` | `hermes` | `1` ou `0` (booléen dans le JSON) |
-| `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | `small` sur CPU, `large-v3-turbo` par défaut avec CUDA ou les aperçus Vulkan. Langue automatique, `fr`, `en` ou `ru` ; Vulkan exige `fr`. |
-| `GNM_WHISPER_DEVICE` | `whisper_device` | CPU int8 par défaut. `cuda` installe cuBLAS 12 et cuDNN 9 ; pilote NVIDIA compatible requis. |
-| `GNM_WHISPER_PREVIEW` | `whisper_preview` | `shared` (défaut) ou `vulkan` pour les aperçus français sur GPU avec transcription finale CPU. |
-| `GNM_ACCEL` | `accel` | `auto`, `cuda` ou `cpu` pour les moteurs natifs. Sans `nvcc` ou GPU NVIDIA visible, `auto` compile en CPU. Pas de ROCm automatique. |
+| `GNM_WHISPER_MODEL` / `GNM_WHISPER_LANGUAGE` | `whisper`, `language` | Modèle et langue explicites (automatique, `fr`, `en`, `ru`). Vulkan exige `fr`. |
+| `GNM_WHISPER_DEVICE` | `whisper_device` | Moteur CTranslate2 : `cpu` (int8) ou `cuda`. Pour Vulkan, utilisez le préréglage `--large-vulkan`. |
+| `GNM_WHISPER_PREVIEW` | `whisper_preview` | `shared` ou `vulkan` ; avec `large-v3`, Vulkan traite aussi le résultat final. |
+| `GNM_ACCEL` | `accel` | `auto`, `cuda` ou `cpu` pour llama.cpp et Qwen TTS. Sans `nvcc` ou GPU NVIDIA visible, `auto` compile ces moteurs en CPU. |
 | `GNM_PORT` / `GNM_PROXY` | `port`, `proxy` | Port Studio et écoute toutes interfaces derrière terminaison TLS (cookie Secure) |
-| `GNM_DEMO` | `demo` | `0` pour ne pas installer Hazel |
+| `GNM_DEMO` | `demo` | `0` pour ne pas installer les exemples |
 
 `GNM_HOME` : chemin absolu d’installation neuf et privé. `GNM_JOBS` : parallélisme de compilation (4 par défaut). `GNM_SKIP_APT=1` : uniquement si les prérequis listés dans `install.sh` sont déjà installés. Les ports internes `llm_port` et `tts_port` restent sur la boucle locale.
 

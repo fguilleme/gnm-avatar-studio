@@ -1,0 +1,81 @@
+{
+  "id": "c0ffee00000040008000000000000003",
+  "name": "Mai Li",
+  "refined": true,
+  "fit_seconds": 37.65433504898101,
+  "build_seconds": 41.43722926301416,
+  "reused_fit": false,
+  "peak_KiB": 7477048,
+  "hair_fit": {
+    "style": "shortWavy",
+    "color": "#181616",
+    "line": 6,
+    "settings": {
+      "ear": 8,
+      "fringe": 89,
+      "part": -55,
+      "direction": 20,
+      "volume": 92,
+      "fringeMode": "swept",
+      "fringeDirection": 50,
+      "bangs": 108
+    },
+    "estimate": {
+      "length_class": "short",
+      "settings": {
+        "ear": 8,
+        "fringe": 89,
+        "part": -55,
+        "direction": 20,
+        "volume": 92,
+        "fringeMode": "swept",
+        "fringeDirection": 50,
+        "bangs": 108
+      },
+      "color": "#191212",
+      "texture": "wavy",
+      "turn_score": 0.312,
+      "evidence": "visible mask + gradient directions; inferred geometry",
+      "cropped": false,
+      "shoulder_length": false,
+      "style": "shortWavy"
+    }
+  },
+  "diagnostics": 2,
+  "coverage": 0.09731983638683551,
+  "tone": [
+    188.0,
+    134.5,
+    104.0
+  ],
+  "observed_hair": 43670,
+  "observed_iris": true,
+  "color_gains": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "iris": [
+    0.025371276904734584,
+    0.012,
+    0.012
+  ],
+  "fit_metrics": {
+    "mode": "refined",
+    "views": 1,
+    "fast": {
+      "median_px": 6.843799114227295,
+      "p90_px": 28.566621780395508,
+      "fx": 1402.0,
+      "fy": 1402.0,
+      "seconds": 5.063702997984365
+    },
+    "refined": {
+      "median_px": 1.2372791767120361,
+      "p90_px": 3.593107223510742,
+      "fx": 1400.232666015625,
+      "fy": 1405.432373046875,
+      "seconds": 37.65433504898101
+    }
+  }
+}

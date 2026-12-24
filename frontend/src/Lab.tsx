@@ -29,10 +29,15 @@ export type Track = Sheet & {
 };
 export type Actor = { id: string; setPose: Dispatch<SetStateAction<Pose>> };
 export function configure(id: string) {
-  speech.settings = {
-    ...calibration,
-    ...JSON.parse(localStorage.getItem("speech:" + id) || "{}"),
-  };
+  try {
+    speech.settings = {
+      ...calibration,
+      ...JSON.parse(localStorage.getItem("speech:" + id) || "{}"),
+    };
+  } catch {
+    // A damaged Lab preset must not block the Player's server profile.
+    speech.settings = { ...calibration };
+  }
 }
 export function Lab({ id, setPose }: Actor) {
   const sound = useRef<HTMLAudioElement>(null),

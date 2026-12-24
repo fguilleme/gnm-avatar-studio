@@ -27,8 +27,8 @@ extern "C" int start(const char *model, int flash) {
   ctx = whisper_init_from_file_with_params(model, c);
   return ctx ? 1 : 0;
 }
-extern "C" const char *transcribe(const int16_t *pcm, int n, int ac, int beam) {
-  if (!ctx || n < 1 || n > 16000 * 30 || ac < 0 || ac > 1500)
+static const char *decode(const int16_t *pcm, int n, int ac, int beam, bool final) {
+  if (!ctx || n < 1 || n > 16000 * (final ? 63 : 30) || ac < 0 || ac > 1500)
     return nullptr;
   std::vector<float> audio(n);
   for (int i = 0; i < n; ++i)
@@ -43,8 +43,10 @@ extern "C" const char *transcribe(const int16_t *pcm, int n, int ac, int beam) {
   p.print_special = false;
   p.print_realtime = false;
   p.print_timestamps = false;
-  p.no_timestamps = true;
-  p.single_segment = true;
+  // Only short previews are constrained to a single segment. Longer
+  // recordings need native timestamp-based advancement across windows.
+  p.no_timestamps = !final;
+  p.single_segment = !final;
   p.audio_ctx = ac;
   p.temperature = 0.0f;
   p.temperature_inc = 0.0f;
@@ -56,6 +58,12 @@ extern "C" const char *transcribe(const int16_t *pcm, int n, int ac, int beam) {
   for (int j = 0; j < whisper_full_n_segments(ctx); ++j)
     text += whisper_full_get_segment_text(ctx, j);
   return text.c_str();
+}
+extern "C" const char *transcribe(const int16_t *pcm, int n, int ac, int beam) {
+  return decode(pcm, n, ac, beam, false);
+}
+extern "C" const char *transcribe_final(const int16_t *pcm, int n) {
+  return decode(pcm, n, 0, 2, true);
 }
 extern "C" void finish() {
   if (ctx) {

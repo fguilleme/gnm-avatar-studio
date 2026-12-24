@@ -1,6 +1,9 @@
 """Isolate the optional agent and serialize local Whisper inference."""
 
 import asyncio
+import io
+import wave
+from contextvars import ContextVar
 import itertools
 import json
 import os
@@ -173,6 +176,23 @@ def whisper():
 
 def check_whisper():
     """Force the lazy encoder/decoder without a microphone or a remote API."""
+    if vulkan_preview_enabled() and os.getenv("GNM_VULKAN_FINAL") == "1":
+        from .whisper_vulkan import decoder
+
+        try:
+            if decoder.decode(bytes(32000)) is None:
+                raise RuntimeError(
+                    "Vulkan preview probe failed; check the driver and GPU access"
+                )
+            print("Whisper preview inference OK: large-v3 Vulkan fr")
+            if decoder.decode(bytes(32000), final=True) is None:
+                raise RuntimeError(
+                    "Vulkan final probe failed; check the driver and GPU access"
+                )
+            print("Whisper final inference OK: large-v3 Vulkan fr")
+        finally:
+            decoder.close()
+        return
     model = whisper()
     segments, _ = model.transcribe(
         np.zeros(16000, dtype=np.float32),
@@ -200,6 +220,14 @@ def check_whisper():
             decoder.close()
 
 
+def whisper_gpu_required():
+    return os.getenv("GNM_WHISPER_GPU_REQUIRED") == "1"
+
+
+def _vulkan_gpu_error():
+    return RuntimeError("Vulkan Whisper GPU unavailable; refusing CPU fallback")
+
+
 def _transcribe(audio):
     segments, _ = whisper().transcribe(
         audio,
@@ -211,7 +239,7 @@ def _transcribe(audio):
     return "".join(s.text for s in segments).strip()
 
 
-def decode(blob):
+def _audio(blob):
     result = subprocess.run(
         [
             "ffmpeg",
@@ -237,11 +265,75 @@ def decode(blob):
         timeout=8,
     )
     audio = np.frombuffer(result.stdout, dtype="<f4")
-    if result.returncode or not len(audio):
-        return ""
+    if result.returncode:
+        return np.empty(0, dtype=np.float32)
     if len(audio) > 16000 * 63:
         raise ValueError("Audio too long")
-    return _transcribe(audio)
+    return audio
+
+
+def decode(blob):
+    audio = _audio(blob)
+    return _transcribe(audio) if len(audio) else ""
+
+
+# Per-coroutine only: multiple sockets can finish in a different order.
+asr_info: ContextVar[dict | None] = ContextVar("asr_info", default=None)
+
+
+def _voiced(pcm):
+    from faster_whisper.vad import get_speech_timestamps
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+    return bool(get_speech_timestamps(samples, threshold=0.35))
+
+
+def _final_pcm(blob):
+    from .whisper_vulkan import MAX_FINAL
+
+    pcm = None
+    if blob.startswith(b"RIFF"):
+        try:
+            with wave.open(io.BytesIO(blob)) as wav:
+                if wav.getparams()[:3] == (1, 2, 16000):
+                    pcm = wav.readframes(MAX_FINAL // 2 + 1)
+                    if len(pcm) != wav.getnframes() * 2:
+                        raise ValueError("Incomplete or oversized WAV")
+        except (wave.Error, EOFError):
+            pass
+    if pcm is None:
+        pcm = np.clip(_audio(blob) * 32768, -32768, 32767).astype("<i2").tobytes()
+    if len(pcm) > MAX_FINAL:
+        raise ValueError("Audio too long")
+    return pcm if pcm and _voiced(pcm) else b""
+
+
+async def recognize_vulkan_final(blob):
+    """Share the warmed preview context. None alone requests the old final route."""
+    from .whisper_vulkan import decoder
+
+    try:
+        pcm = await asyncio.to_thread(_final_pcm, blob)
+    except (ImportError, OSError, subprocess.TimeoutExpired) as error:
+        if whisper_gpu_required():
+            raise _vulkan_gpu_error() from error
+        return None
+    if not pcm:
+        return ""
+    queued = time.monotonic()
+
+    def run(data):
+        wait = round((time.monotonic() - queued) * 1000)
+        return decoder.decode(data, final=True), wait
+
+    text, wait = await _recognize(run, pcm, priority="final")
+    if text is None and whisper_gpu_required():
+        raise _vulkan_gpu_error()
+    if text is not None:
+        profile = Path(os.environ["GNM_PREVIEW_VULKAN_DIR"]).name
+        engine = "Large v3 · Vulkan" if profile == "large-v3" else "Vulkan"
+        asr_info.set(dict(asr=engine, queue_ms=wait))
+    return text
 
 
 def decode_pcm(blob, rate=16000):
@@ -284,6 +376,8 @@ def _preview_pcm(blob):
     from .whisper_vulkan import decoder
 
     result = decoder.decode(blob)
+    if result is None and whisper_gpu_required():
+        raise _vulkan_gpu_error()
     return decode_pcm(blob) if result is None else result
 
 

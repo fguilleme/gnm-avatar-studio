@@ -1,4 +1,44 @@
 import assert from "node:assert/strict";
+
+// Processing times: never retain websocket bodies, do not reset on the microphone rearm.
+import { TurnTiming } from "./src/turnTiming.ts";
+const timer = new TurnTiming();
+timer.event("user.speech.started", {}, 100);
+timer.received("user.speech.started", {}, 180);
+assert.equal(timer.rows[0].at, 100);
+timer.event("transcription.partial", {text:"private"}, 700);
+timer.event("user.speech.ended", {quiet_ms:1300}, 3100);
+timer.received("user.speech.ended", {}, 3200);
+timer.received("transcription.completed", {asr:"Vulkan",elapsed_ms:401, queue_ms:10,text:"private"}, 3520);
+timer.event("assistant.response.started",{model_first_ms:350,model_at_ms:-610, draft_status:"reused"},3530);
+timer.event("assistant.audio.ready",{tts_ms:420, align_ms:22},4100);
+timer.event("playing",{},4110);
+timer.event("playing",{},5100);
+assert.equal(timer.delay,1010);
+assert.equal(timer.voiceDelay,2310);
+assert.equal(timer.rows.find(r=>r.label==="Model call").at,2490);
+assert.equal(timer.rows.find(r=>r.label==="First token").ms,350);
+assert.equal(timer.rows.find(r=>r.label==="First audio").at,4100);
+assert.equal(timer.rows.find(r=>r.label==="Whisper").ms,401);
+assert.equal(timer.draft,"reused");
+assert.equal(timer.engine,"Vulkan");
+const checkLabel=new TurnTiming();
+checkLabel.event("user.speech.started");
+checkLabel.event("transcription.completed",{asr:"Large v3 · Vulkan"});
+assert.equal(checkLabel.engine,"Large v3 · Vulkan");
+timer.event("done",{},6110);
+assert.equal(timer.rows.find(r=>r.label==="Finished").ms,2000);
+assert.equal(timer.rows.find(r=>r.label==="First audio").ms,570);
+assert.ok(!JSON.stringify(timer).includes("private"));
+timer.event("user.message",{text:"private"},6000);
+assert.equal(timer.delay,undefined);
+assert.equal(timer.rows.length,1);
+assert.equal(timer.voiceDelay,undefined);
+timer.event("interrupt",{},6100);
+timer.event("playing",{},6200);
+assert.equal(timer.delay,undefined);
+timer.event("avatar.select");assert.equal(timer.rows.length,0);
+
 import { Speech } from "./src/speech.ts";
 const s = new Speech(),
   clock = { currentTime: 0.15, ended: false };

@@ -18,6 +18,7 @@ import numpy as np
 from fastapi import HTTPException, WebSocketDisconnect
 from pydantic import Field, ValidationError
 
+from . import anticipate, fast_voice, portable
 from . import conversation_memory as memory
 from . import classifier, polystrata, reactions, speech_api, web_lookup
 from .alignment import spoken_form
@@ -50,6 +51,8 @@ class Command(Strict):
     seq: int = Field(gt=0)
     stream: bool = False
     recover: bool = False
+    fast_voice: bool = False
+    fish_expression: bool = False
     reactions: bool = False
     type: Literal[
         "client.ready",
@@ -243,6 +246,11 @@ def recover_quiet(audio: bytes, mime: str) -> bytes | None:
 
 async def transcribe(client, audio, mime):
     async def attempt(blob, kind):
+        portable.asr_info.set(None)
+        if os.getenv("GNM_VULKAN_FINAL") == "1" and portable.vulkan_preview_enabled():
+            text = await portable.recognize_vulkan_final(blob)
+            if text is not None:
+                return text
         if os.getenv("GNM_WHISPER_MODEL"):
             from .portable import recognize
 
@@ -296,7 +304,7 @@ async def conversation(ws):
     tx = asyncio.Lock()
     generation = 0
     listener = engine = None
-    preview = None
+    preview = draft = early = None
     audio_config = None
     async with httpx.AsyncClient(
         base_url="http://127.0.0.1:8787", trust_env=False, timeout=140
@@ -329,9 +337,19 @@ async def conversation(ws):
                 listener.close()
             listener = None
 
+        def drop():
+            nonlocal draft, early
+            if early:
+                early.discard()
+                early = None
+            if draft:
+                draft.discard()
+                draft = None
+
         async def cancel():
             nonlocal job, key, audio_config, preview, engine
             invalidate()
+            drop()
             if preview:
                 await preview.close()
                 preview = None
@@ -356,6 +374,7 @@ async def conversation(ws):
             stage = "Whisper" if audio else "Ani"
             tickets = []
             captured_turn = turn
+            attempted = bool(draft and draft.attempts)
             query = None
             reserved = None
 
@@ -366,9 +385,26 @@ async def conversation(ws):
                 text = c.text.strip()
                 remote = speech_api.select_engine(c.tts_engine, c.voice)
                 if audio:
-                    text = await transcribe(client, audio, c.text)
+                    portable.asr_info.set(None)
+                    text = (
+                        await early.take(audio)
+                        if early and c.fast_voice and c.text == "audio/wav"
+                        else None
+                    )
+                    if not text:
+                        text = await transcribe(client, audio, c.text)
                     await send(
-                        "transcription.completed", text=text, elapsed_ms=elapsed()
+                        "transcription.completed",
+                        text=text,
+                        elapsed_ms=elapsed(),
+                        **(
+                            portable.asr_info.get()
+                            or {
+                                "asr": "Local"
+                                if os.getenv("GNM_WHISPER_MODEL")
+                                else "Bridge"
+                            }
+                        ),
                     )
                 if not text:
                     raise ValueError("No speech")
@@ -377,6 +413,23 @@ async def conversation(ws):
                     listener.offer(text, 0.0, final=True)
                 endpoint = polystrata.endpoint()
                 poly = bool(endpoint) or c.provider == "polystrata"
+                fast = c.fast_voice
+                if fast and not (
+                    stream_enabled
+                    and poly
+                    and not os.getenv("GNM_HERMES_PYTHON")
+                    and (
+                        (c.tts_engine == "qwen" and not remote and c.language == "fr")
+                        or (
+                            c.tts_engine == "fish"
+                            and remote
+                            and speech_api.REMOTE_TTS == speech_api.FISH
+                        )
+                    )
+                ):
+                    raise ValueError("Live voice unavailable for this route")
+                single_fish = fast and remote
+                expressive = single_fish and c.fish_expression
                 provider = (
                     ("portable", endpoint, os.getenv("GNM_LLM_MODEL"))
                     if endpoint
@@ -385,6 +438,8 @@ async def conversation(ws):
                 stage = "PolyStrata" if poly else "Ani"
                 await send("assistant.thinking", provider=c.provider)
                 query = web_lookup.intent(text, c.web)
+                if draft and not draft.matches(c, text, query):
+                    drop()
                 hits = []
                 notice = None
                 if query:
@@ -445,7 +500,8 @@ async def conversation(ws):
                     turn_id=turn,
                     model=c.model,
                 )
-                live = stream_enabled and c.language == "fr"
+                live = fast or (stream_enabled and c.language == "fr")
+                direction = None
                 recover = recovery_enabled and live
                 skipped = 0
                 phrases = asyncio.Queue(maxsize=4)
@@ -477,7 +533,19 @@ async def conversation(ws):
 
                 async def enqueue(text, meta):
                     nonlocal count, chars, legacy_total, previous
+                    nonlocal direction
                     chunks = speech_runs(text.strip(), c.language)
+                    if single_fish and chunks:
+                        # Short monolingual Fish replies: one synthesis across phrases.
+                        whole = spoken_form(text, c.language)
+                        if (
+                            len(whole) <= 500
+                            and all(lang == c.language for lang, _ in chunks)
+                            and " ".join(p for _, p in chunks) == whole
+                        ):
+                            chunks = [(c.language, whole)]
+                        else:
+                            direction = None
                     if not live:
                         legacy_total = len(chunks)
                     for language, chunk in chunks:
@@ -493,7 +561,7 @@ async def conversation(ws):
                         if ticket:
                             tickets.append(ticket)
                             previous = ticket.text[-150:]
-                        if remote:
+                        if remote and not fast:
                             request = group.create_task(
                                 prefetch(chunk, language, meta, ticket)
                             )
@@ -524,7 +592,18 @@ async def conversation(ws):
                                     503, "Remote TTS unavailable"
                                 ) from prepared
                             raise prepared
-                        if live:
+                        progressive = fast and (remote or language == "fr")
+                        if progressive:
+                            clip = await fast_voice.synthesize(
+                                chunk,
+                                language,
+                                c.voice,
+                                meta.emotion,
+                                send,
+                                i,
+                                direction,
+                            )
+                        elif live:
                             clip = await stream_fr(
                                 chunk,
                                 c.voice,
@@ -558,7 +637,8 @@ async def conversation(ws):
                         if listener:
                             listener.close()
                         uid = clip["utterance_id"]
-                        pending.add(uid)
+                        if not fast:
+                            pending.add(uid)
                         await send(
                             "assistant.audio.ready",
                             utterance_id=uid,
@@ -568,8 +648,17 @@ async def conversation(ws):
                             elapsed_ms=elapsed(),
                             tts_ms=clip["tts_ms"],
                             align_ms=clip["align_ms"],
+                            **({"progressive": True} if progressive else {}),
                             **(
-                                dict(expression=ticket.plan(captured_turn, i, clip))
+                                dict(
+                                    expression=fast_voice.expression(
+                                        direction, language, clip, captured_turn, i
+                                    )
+                                )
+                                if direction and engine
+                                else dict(
+                                    expression=ticket.plan(captured_turn, i, clip)
+                                )
                                 if ticket
                                 else {}
                             ),
@@ -604,6 +693,8 @@ async def conversation(ws):
                                 history if poly else [],
                                 sources=hits,
                                 persona=c.persona.strip(),
+                                **({"fast_voice": True} if fast else {}),
+                                **({"fish_expression": True} if expressive else {}),
                                 web=c.web,
                                 ani_model=None
                                 if poly
@@ -612,6 +703,11 @@ async def conversation(ws):
                             if poly or hits
                             else ani_events(client, payload)
                         )
+                        if draft and draft.before == history:
+                            source = draft.confirmed(source, history, text)
+                        else:
+                            drop()
+                        model_at = time.perf_counter()
                         async with aclosing(source):
                             async for event in source:
                                 kind = event["type"]
@@ -621,19 +717,47 @@ async def conversation(ws):
                                     kind in ("delta", "speech", "complete")
                                     and not started
                                 ):
+                                    reused = (
+                                        draft is not None and "draft_first_ms" in event
+                                    )
+                                    at = (
+                                        draft.request_at
+                                        if reused
+                                        else getattr(draft, "retry_at", model_at)
+                                    )
+                                    first_ms = (
+                                        event["draft_first_ms"]
+                                        if reused
+                                        else round((time.perf_counter() - at) * 1000)
+                                    )
                                     await send(
                                         "assistant.response.started",
                                         elapsed_ms=elapsed(),
+                                        draft_status="reused"
+                                        if reused
+                                        else "discarded"
+                                        if attempted
+                                        else "none",
+                                        model_at_ms=round((at - start) * 1000),
+                                        model_first_ms=first_ms,
                                     )
                                     started = True
                                 if kind == "error":
                                     raise ValueError(
                                         "Ani: check local gateway and model"
                                     )
-                                if live and kind == "speech" and event["text"].strip():
+                                if (
+                                    live
+                                    and not single_fish
+                                    and kind == "speech"
+                                    and event["text"].strip()
+                                ):
                                     await enqueue(event["text"], performance(event))
                                 if kind == "complete":
                                     answer = event
+                                    direction = (
+                                        event.get("direction") if expressive else None
+                                    )
                                     if not poly and not query:
                                         session = event["session_id"]
                                     key = None
@@ -659,16 +783,23 @@ async def conversation(ws):
                                     break
                         if not answer:
                             raise ValueError("No final reply")
+                        if single_fish:
+                            await enqueue(answer["speech"], performance(answer))
                         if stream_enabled or engine:
                             await send(
                                 "assistant.response.completed",
                                 provider=c.provider,
                                 model=answer.get("model", c.model),
                                 text=answer["reply"],
+                                **(
+                                    {"caption": direction.caption}
+                                    if direction and direction.caption != direction.text
+                                    else {}
+                                ),
                                 elapsed_ms=elapsed(),
                             )
                         stage = "TTS"
-                        if count == 0:
+                        if count == 0 and not single_fish:
                             await enqueue(answer["speech"], performance(answer))
                         if not count:
                             raise ValueError("No spoken content")
@@ -694,6 +825,7 @@ async def conversation(ws):
                         else stage + " unavailable",
                     )
             finally:
+                drop()
                 if reserved:
                     memory.active.discard(reserved)
                 for ticket in tickets:
@@ -709,6 +841,10 @@ async def conversation(ws):
                     if preview:
                         try:
                             preview.feed(blob)
+                            if early:
+                                early.feed(blob)
+                            if draft:
+                                draft.feed(blob)
                         except ValueError:
                             await cancel()
                             await send("conversation.error", message="Invalid preview")
@@ -716,6 +852,8 @@ async def conversation(ws):
                     cfg = audio_config
                     audio_config = None
                     if not cfg or not 40 < len(blob) <= 6000000:
+                        if cfg:
+                            drop()
                         await send("conversation.error", message="Invalid capture")
                         continue
                     job = asyncio.create_task(run(cfg, blob, sender()))
@@ -740,6 +878,7 @@ async def conversation(ws):
                         voices=VOICES,
                         tts_engines=speech_api.engines(),
                         conversation_protocol=1,
+                        fast_voice=not bool(os.getenv("GNM_HERMES_PYTHON")),
                         preview_hz=16000,
                         pcm_hz=24000,
                         reaction_protocol=1,
@@ -769,6 +908,8 @@ async def conversation(ws):
                         job = asyncio.create_task(run(c, None, emit))
                     else:
                         if c.stream:
+                            if c.fast_voice and stream_enabled:
+                                fast_voice.warmup()
                             if engine:
                                 listener = reactions.Listener(engine, emit, c.language)
 
@@ -782,9 +923,22 @@ async def conversation(ws):
                             preview = Preview(
                                 client,
                                 partial,
-                                fast=bool(engine)
+                                fast=bool(engine or c.fast_voice)
                                 and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
                             )
+                            if (
+                                c.fast_voice
+                                and c.language == "fr"
+                                and stream_enabled
+                                and os.getenv("GNM_VULKAN_FINAL") == "1"
+                                and portable.vulkan_preview_enabled()
+                            ):
+                                early = anticipate.EarlyFinal()
+                            if anticipate.route(c):
+                                draft = anticipate.Draft(
+                                    client, c, avatar, handle, transient
+                                )
+                                preview.observe = draft.offer
                             if listener and listener.horizon:
                                 preview.repeat = listener.offer
                         await send(c.type)
@@ -799,6 +953,8 @@ async def conversation(ws):
                         "audio/mp4",
                         "audio/wav",
                     ) or (job and not job.done()):
+                        if not job or job.done():
+                            drop()
                         await send(
                             "conversation.error",
                             message="Invalid capture type or order",

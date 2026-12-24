@@ -30,7 +30,103 @@ ROUTER = "https://openrouter.ai/api/v1"
 DEFAULT = "qwen/qwen3-30b-a3b-instruct-2507"
 
 
+LARGE = "large-v3"
 TURBO = "large-v3-turbo"
+
+
+def _command_output(*args):
+    try:
+        result = sp.run(
+            args,
+            stdout=sp.PIPE,
+            stderr=sp.STDOUT,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, sp.SubprocessError, ValueError):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+def nvidia_available():
+    output = _command_output("nvidia-smi", "-L")
+    return bool(re.search(r"(?im)^\s*GPU\s+\d+\s*:", output))
+
+
+def vulkan_gpu_available():
+    if not sys.platform.startswith("linux"):
+        return False
+    output = _command_output("vulkaninfo", "--summary")
+    if not output:
+        return False
+    devices_text = output.partition("Devices:")[2]
+    devices = re.split(r"(?m)^[ \t]*GPU\d+[ \t]*:[ \t]*$", devices_text)
+    for device in devices[1:]:
+        device_type = re.search(r"(?m)^\s*deviceType\s*=\s*(\S+)", device)
+        if not device_type or device_type.group(1) not in (
+            "PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU",
+            "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU",
+        ):
+            continue
+        folded = device.casefold()
+        if any(
+            name in folded
+            for name in ("llvmpipe", "lavapipe", "swiftshader", "software rasterizer")
+        ):
+            continue
+        vendor = re.search(r"(?m)^\s*vendorID\s*=\s*(0x[0-9a-f]+)", device, re.I)
+        name = re.search(r"(?m)^\s*deviceName\s*=\s*(.+)$", device)
+        supported_vendor = vendor and vendor.group(1).lower() in ("0x1002", "0x8086")
+        supported_name = name and re.search(r"\b(?:amd|radeon|intel|arc)\b", name.group(1), re.I)
+        if supported_vendor or supported_name:
+            return True
+    return False
+
+
+def whisper_auto_backend():
+    if nvidia_available():
+        return "cuda"
+    if vulkan_gpu_available():
+        return "vulkan"
+    return "cpu"
+
+
+def _whisper_settings(env):
+    preset = env.get("GNM_WHISPER_PRESET", "")
+    if preset:
+        presets = {
+            "large-cuda": (LARGE, "cuda", "shared", ""),
+            "large-vulkan": (LARGE, "cpu", "vulkan", "fr"),
+            "turbo-cuda": (TURBO, "cuda", "shared", ""),
+            "turbo-vulkan": (TURBO, "cpu", "vulkan", "fr"),
+        }
+        try:
+            return presets[preset]
+        except KeyError:
+            sys.exit("Unknown Whisper preset: " + preset)
+
+    model = env.get("GNM_WHISPER_MODEL")
+    device = env.get("GNM_WHISPER_DEVICE")
+    preview = env.get("GNM_WHISPER_PREVIEW")
+    language = env.get("GNM_WHISPER_LANGUAGE")
+    if model:
+        device = device or "cpu"
+        preview = preview or "shared"
+        return model, device, preview, language or ("fr" if preview == "vulkan" else "")
+    if device or preview:
+        device = device or "cpu"
+        preview = preview or "shared"
+        default_model = LARGE if device == "cuda" else TURBO if preview == "vulkan" else "small"
+        return default_model, device, preview, language or ("fr" if preview == "vulkan" else "")
+    backend = whisper_auto_backend()
+    if backend == "cuda":
+        return LARGE, "cuda", "shared", language or ""
+    if backend == "vulkan":
+        if language and language != "fr":
+            return "small", "cpu", "shared", language
+        return LARGE, "cpu", "vulkan", "fr"
+    return "small", "cpu", "shared", language or ""
 
 
 def defaults():
@@ -55,10 +151,9 @@ def defaults():
         if url == "local"
         else ""
     )
-    device = env.get("GNM_WHISPER_DEVICE", "cpu")
-    preview = env.get("GNM_WHISPER_PREVIEW", "shared")
-    default_model = TURBO if device == "cuda" or preview == "vulkan" else "small"
+    whisper_model, whisper_device, whisper_preview, whisper_language = _whisper_settings(env)
     return dict(
+        llm_engine="llama" if url == "local" else "api",
         gguf=env.get("GNM_GGUF", ""),
         hf_url="",
         hf_sha256="",
@@ -75,10 +170,10 @@ def defaults():
         model=model,
         persona=env.get("GNM_PERSONA", ""),
         hermes=env.get("GNM_HERMES", "1") == "1",
-        whisper=env.get("GNM_WHISPER_MODEL", default_model),
-        whisper_preview=preview,
-        whisper_device=device,
-        language=env.get("GNM_WHISPER_LANGUAGE", "fr" if preview == "vulkan" else ""),
+        whisper=whisper_model,
+        whisper_preview=whisper_preview,
+        whisper_device=whisper_device,
+        language=whisper_language,
         accel=env.get("GNM_ACCEL", "auto"),
         port=int(env.get("GNM_PORT", "17821")),
         proxy=env.get("GNM_PROXY", "1" if env.get("RUNPOD_POD_ID") else "0") == "1",
@@ -130,6 +225,7 @@ def init():
 
 def load_settings(data):
     c = json.loads(data)
+    c.setdefault("llm_engine", "llama" if c["url"] == "local" else "api")
     c.setdefault("tts_default", "auto")
     c.setdefault("tts_style", "default")
     c.setdefault("tts_parallel", 2)
@@ -159,6 +255,30 @@ def config():
     if len(TOKEN.read_text().strip()) < 32:
         sys.exit("Invalid Studio token")
     return c
+
+
+def whisper_auto_notice(c):
+    if c.get("whisper_preview") == "vulkan":
+        if c["whisper"] == LARGE:
+            return "Whisper large-v3 : aperçu et transcription finale sur GPU Vulkan (fr)."
+        return f"Aperçu Vulkan (fr), transcription finale {c['whisper']} sur CPU."
+    if c["whisper_device"] == "cuda":
+        return f"Whisper {c['whisper']} : GPU NVIDIA / CUDA."
+    return f"Whisper {c['whisper']} sur CPU. Utilisez --large-cuda ou --large-vulkan pour exiger le GPU."
+
+
+def require_whisper_hardware(c):
+    # Keep the historical Turbo Vulkan/CPU fallback. Full Large v3 presets
+    # are the explicitly GPU-required path.
+    if c.get("whisper") != LARGE:
+        return
+    if c["whisper_device"] == "cuda" and not nvidia_available():
+        sys.exit("Whisper GPU forcé : NVIDIA/CUDA inaccessible ; aucune bascule CPU.")
+    if c.get("whisper_preview") == "vulkan" and not vulkan_gpu_available():
+        sys.exit(
+            "Whisper GPU forcé : aucun GPU AMD/Intel Vulkan accessible ; "
+            "aucune bascule CPU."
+        )
 
 
 def model_path(c):
@@ -196,6 +316,12 @@ def validate_url(url, suffix):
 
 
 def validate(c):
+    if c["llm_engine"] != ("llama" if c["url"] == "local" else "api"):
+        if __package__:
+            from . import inference
+        else:
+            import inference
+        inference.validate(c)
     if c.get("tts_default", "auto") not in ("auto", "qwen"):
         sys.exit("tts_default must be auto or qwen")
     if c.get("reactions", "horizon") not in ("off", "local", "horizon", "minilm"):
@@ -259,10 +385,12 @@ def validate(c):
     if preview not in ("shared", "vulkan"):
         sys.exit("Whisper preview must be shared or vulkan")
     if preview == "vulkan" and (
-        c["language"] != "fr" or c["reactions"] == "off" or c["whisper_device"] != "cpu"
+        c["language"] != "fr"
+        or (c["reactions"] == "off" and c["whisper"] != LARGE)
+        or c["whisper_device"] != "cpu"
     ):
         sys.exit(
-            "Vulkan previews require fr, reactions enabled and CPU final recognition"
+            "Use the French large-vulkan preset, or enable reactions for legacy Vulkan previews"
         )
     if not all(type(c[k]) is bool for k in ("proxy", "demo", "hermes")):
         sys.exit("Invalid boolean setting")
@@ -342,11 +470,27 @@ def reaction_environment(c):
 def whisper_env(c, env):
     # Resolve before starting Python. Keep these libraries out of llama and Qwen.
     if c.get("whisper_preview") == "vulkan":
-        return dict(
+        result = dict(
             env,
             GNM_PREVIEW_PROFILE="vulkan",
-            GNM_PREVIEW_VULKAN_DIR=str(HOME / "whisper-vulkan"),
+            GNM_PREVIEW_VULKAN_DIR=str(
+                HOME / "whisper-vulkan" / "large-v3"
+                if c.get("whisper") == LARGE
+                else HOME / "whisper-vulkan"
+            ),
         )
+        if c.get("whisper") == LARGE:
+            # CTranslate2 is not used in this mode. Never let a secondary
+            # recognition path silently load a second Large model on CPU.
+            result.update(
+                GNM_WHISPER_DEVICE="vulkan",
+                GNM_VULKAN_FINAL="1",
+                GNM_WHISPER_GPU_REQUIRED="1",
+            )
+        else:
+            result.pop("GNM_VULKAN_FINAL", None)
+            result.pop("GNM_WHISPER_GPU_REQUIRED", None)
+        return result
     if c["whisper_device"] != "cuda":
         return env
     paths = []
@@ -373,7 +517,13 @@ def probe_whisper(c):
 
 def switch_whisper(c, device):
     changes = {"whisper_device": device, "whisper_preview": "shared"}
-    if device == "turbo-cuda":
+    if device == "large-cuda":
+        changes.update(whisper=LARGE, whisper_device="cuda")
+    elif device == "large-vulkan":
+        changes.update(
+            whisper=LARGE, whisper_device="cpu", whisper_preview="vulkan", language="fr"
+        )
+    elif device == "turbo-cuda":
         changes.update(whisper=TURBO, whisper_device="cuda")
     elif device == "turbo-vulkan":
         changes.update(
@@ -397,8 +547,12 @@ def switch_whisper(c, device):
         )
 
 
-def install_whisper_vulkan():
-    sp.run(["bash", APP / "deploy/whisper-vulkan.sh"], cwd=HOME, check=True)
+def install_whisper_vulkan(profile="turbo"):
+    sp.run(
+        ["bash", APP / "deploy/whisper-vulkan.sh", profile],
+        cwd=HOME,
+        check=True,
+    )
 
 
 def install_whisper_cuda():
@@ -438,6 +592,7 @@ def prepare_reactions(c):
 
 
 def prepare(c):
+    require_whisper_hardware(c)
     env = environment(c)
     if c["hermes"]:
         sp.run(
@@ -459,7 +614,7 @@ def prepare(c):
     if c["whisper_device"] == "cuda":
         install_whisper_cuda()
     elif c.get("whisper_preview") == "vulkan":
-        install_whisper_vulkan()
+        install_whisper_vulkan("large-v3" if c.get("whisper") == LARGE else "turbo")
     probe_whisper(c)
     prepare_reactions(c)
     if c["demo"] and not any((APP / "avatars").glob("*/info.json")):
@@ -477,12 +632,43 @@ def alive():
     return None
 
 
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def check(url, token=None):
     req = request.Request(
         url, headers={"Authorization": "Bearer " + token} if token else {}
     )
-    with request.build_opener(request.ProxyHandler({})).open(req, timeout=3) as r:
-        return json.load(r)
+    opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
+    with opener.open(req, timeout=5) as r:
+        return json.loads(r.read(4 * 1024 * 1024))
+
+
+def model_loaded(result, model):
+    # PolyStrata may also list installed models which are not resident.
+    if not isinstance(result, dict) or not isinstance(result.get("data"), list):
+        return False
+    for item in result["data"]:
+        if not isinstance(item, dict) or item.get("id") != model:
+            continue
+        status = item.get("status", "loaded")
+        if isinstance(status, dict):
+            status = status.get("value")
+        if status == "loaded":
+            return True
+    return False
+
+
+def verify_endpoint(c):
+    validate_url(c["url"], "/chat/completions")
+    try:
+        result = check(c["url"].rstrip("/") + "/models", c["key"])
+    except (OSError, ValueError):
+        sys.exit("LLM /models failed: check server, base URL and API key")
+    if not model_loaded(result, c["model"]):
+        sys.exit("LLM model not loaded: use the exact ID returned by /models")
 
 
 def supervise(c):
@@ -501,7 +687,7 @@ def supervise(c):
         if any(p.poll() is not None for p in children):
             raise RuntimeError("Service exited")
 
-    def spawn(args, cwd, port, route, auth=None, extra=None):
+    def spawn(args, cwd, port, route, auth=None, extra=None, model=None):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((LOOP, port))
@@ -510,10 +696,14 @@ def supervise(c):
         )
         children.append(p)
         url = f"http://{LOOP}:{port}" + route
-        for _ in range(240):
+        deadline = time.monotonic() + (900 if model else 120)
+        while time.monotonic() < deadline:
             healthy()
             try:
-                check(url, auth)
+                result = check(url, auth)
+                if model and not model_loaded(result, model):
+                    time.sleep(0.5)
+                    continue
                 if auth:
                     try:
                         check(url)
@@ -523,7 +713,7 @@ def supervise(c):
                     else:
                         raise RuntimeError("Unauthenticated API")
                 return
-            except OSError:
+            except (OSError, json.JSONDecodeError):
                 time.sleep(0.5)
         raise RuntimeError("Health check failed: " + route)
 
@@ -531,7 +721,7 @@ def supervise(c):
         READY.unlink(missing_ok=True)
         PID.write_text(str(os.getpid()))
         url = c["url"]
-        if url == "local":
+        if url == "local" and c["llm_engine"] == "llama":
             port = c["llm_port"]
             spawn(
                 [
@@ -562,6 +752,22 @@ def supervise(c):
                 port,
                 "/health",
             )
+        elif url == "local":
+            if __package__:
+                from . import inference
+            else:
+                import inference
+            port = c["llm_port"]
+            cwd, args = inference.command(c, HOME)
+            spawn(
+                args, cwd, port, "/v1/models", model=c["model"],
+                extra={
+                    "PATH": str(args[0].parent) + os.pathsep + env.get("PATH", os.defpath),
+                    "HF_HUB_OFFLINE": "1",
+                    "VLLM_NO_USAGE_STATS": "1",
+                },
+            )
+        if url == "local":
             url = f"http://{LOOP}:{port}/v1"
             if c["hermes"]:
                 # Probe actual runtime context and tool policy, no generation.
@@ -584,6 +790,8 @@ def supervise(c):
                     check=True,
                     timeout=60,
                 )
+        elif c["llm_engine"] != "api":
+            verify_endpoint(c)
         if needs_qwen(c):
             port = c["tts_port"]
             spawn(
@@ -609,6 +817,7 @@ def supervise(c):
             GNM_TOKEN=token,
             GNM_SECURE_COOKIE="1" if c["proxy"] else "0",
             GNM_LLM_URL=url,
+            GNM_LLM_ENGINE=c["llm_engine"],
             GNM_LLM_MODEL=c["model"],
             GNM_LLM_KEY=c["key"],
             GNM_PERSONA=c["persona"],
@@ -695,6 +904,8 @@ def main(cmd):
         "whisper cpu",
         "whisper cuda",
         "whisper check",
+        "whisper large-cuda",
+        "whisper large-vulkan",
         "whisper turbo-cuda",
         "whisper turbo-vulkan",
     ):
@@ -703,12 +914,26 @@ def main(cmd):
         try:
             if cmd == "whisper check":
                 return probe_whisper(c)
-            if cmd in ("whisper cuda", "whisper turbo-cuda"):
+            if cmd in ("whisper cuda", "whisper large-cuda", "whisper turbo-cuda"):
+                if cmd == "whisper large-cuda":
+                    require_whisper_hardware(
+                        dict(c, whisper=LARGE, whisper_device="cuda", whisper_preview="shared")
+                    )
                 install_whisper_cuda()
-            elif cmd == "whisper turbo-vulkan":
-                if c["reactions"] == "off":
+            elif cmd in ("whisper large-vulkan", "whisper turbo-vulkan"):
+                if cmd == "whisper turbo-vulkan" and c["reactions"] == "off":
                     sys.exit("Enable reactions before installing Vulkan previews.")
-                install_whisper_vulkan()
+                target = "large-v3" if cmd == "whisper large-vulkan" else "turbo"
+                candidate = dict(
+                    c,
+                    whisper=LARGE if target == "large-v3" else TURBO,
+                    whisper_device="cpu",
+                    whisper_preview="vulkan",
+                    language="fr",
+                )
+                if target == "large-v3":
+                    require_whisper_hardware(candidate)
+                install_whisper_vulkan(target)
             return switch_whisper(c, cmd.split()[1])
         except sp.CalledProcessError:
             sys.exit("Whisper setup or inference failed; configuration unchanged.")
@@ -725,15 +950,19 @@ def main(cmd):
                 stderr=log,
                 start_new_session=True,
             )
-        for _ in range(800):
+        deadline = time.monotonic() + (1300 if c["url"] == "local" and c["llm_engine"] != "llama" else 400)
+        while time.monotonic() < deadline:
             if p.poll() is not None:
                 sys.exit("Launch failed: see " + str(HOME / "services.log"))
             if READY.exists() and READY.read_text() == str(p.pid):
                 break
             time.sleep(0.5)
+        else:
+            p.terminate()
+            sys.exit("Startup timed out: see " + str(HOME / "services.log"))
     if cmd not in ("start", "status"):
         sys.exit(
-            "Usage: gnm start|stop|status|token|prepare|configure [tts]|whisper check|cpu|cuda|turbo-cuda|turbo-vulkan"
+            "Usage: gnm start|stop|status|token|prepare|configure [tts]|whisper check|cpu|cuda|large-cuda|large-vulkan|turbo-cuda|turbo-vulkan"
         )
     if not alive() or not READY.is_file():
         sys.exit("Stopped or starting")
@@ -743,11 +972,12 @@ def main(cmd):
     )
     print(
         "Studio ready:",
+        c["llm_engine"],
         info["portable"],
         info["polystrata"],
         "| Whisper",
         c["whisper"],
-        c["whisper_device"],
+        whisper_env(c, environment(c))["GNM_WHISPER_DEVICE"],
         "| Preview:",
         c["whisper_preview"],
         "| TTS:",
@@ -777,6 +1007,8 @@ if __name__ == "__main__":
         ["whisper", "check"],
         ["whisper", "cpu"],
         ["whisper", "cuda"],
+        ["whisper", "large-cuda"],
+        ["whisper", "large-vulkan"],
         ["whisper", "turbo-cuda"],
         ["whisper", "turbo-vulkan"],
     ):

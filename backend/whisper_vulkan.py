@@ -1,4 +1,4 @@
-"""Optional French Turbo previews. Native faults stay outside the ASGI process.
+"""French previews and optional full-turn ASR. Native faults stay outside the ASGI process.
 
 One private socket per worker, no listener, no transcript or PCM on disk.
 All parent calls run on portable.worker (the serial ASR queue).
@@ -14,6 +14,7 @@ import sys
 import time
 
 MAX_PCM = 32000 * 10
+MAX_FINAL = 32000 * 63
 log = logging.getLogger("uvicorn.error")
 
 
@@ -54,10 +55,23 @@ def _serve(root):
     try:
         with socket.socket(fileno=0) as sock:
             while True:
-                pcm = _receive(sock, MAX_PCM)
-                if not pcm or len(pcm) % 2:
+                packet = _receive(sock, MAX_FINAL + 1)
+                final = packet[:1] == b"F"
+                pcm = packet[1:]
+                if (
+                    packet[:1] not in (b"F", b"P")
+                    or not pcm
+                    or len(pcm) % 2
+                    or len(pcm) > (MAX_FINAL if final else MAX_PCM)
+                ):
                     return
-                text = lib.transcribe(pcm, len(pcm) // 2, 0, 2)
+                if final:
+                    run = lib.transcribe_final
+                    run.argtypes = [ct.c_char_p, ct.c_int]
+                    run.restype = ct.c_char_p
+                    text = run(pcm, len(pcm) // 2)
+                else:
+                    text = lib.transcribe(pcm, len(pcm) // 2, 0, 2)
                 if text is None:
                     raise RuntimeError("Whisper decode failed")
                 _send(sock, text)
@@ -105,8 +119,8 @@ class Decoder:
             self.proc.wait()
             self.proc = None
 
-    def decode(self, pcm):
-        if len(pcm) % 2 or len(pcm) > MAX_PCM:
+    def decode(self, pcm, *, final=False):
+        if len(pcm) % 2 or len(pcm) > (MAX_FINAL if final else MAX_PCM):
             raise ValueError("invalid preview frame")
         if not pcm:
             return ""
@@ -116,17 +130,21 @@ class Decoder:
             cold = self.proc is None
             if cold:
                 self._start(Path(os.environ["GNM_PREVIEW_VULKAN_DIR"]))
-            self.sock.settimeout(6 if cold else 1.5)
-            _send(self.sock, bytes(pcm))
+            self.sock.settimeout(20 if final else 12 if cold else 3)
+            _send(self.sock, (b"F" if final else b"P") + bytes(pcm))
             text = _receive(self.sock, 16384).decode("utf-8")
             if cold:
-                log.info("Whisper Turbo preview worker ready, pid=%d", self.proc.pid)
+                log.info("Whisper Vulkan worker ready, pid=%d", self.proc.pid)
             return " ".join(text.split())
         except (OSError, EOFError, ValueError, subprocess.SubprocessError) as error:
             self.close()
             self.retry_at = time.monotonic() + 60
+            if os.getenv("GNM_WHISPER_GPU_REQUIRED") == "1":
+                raise RuntimeError(
+                    "Vulkan Whisper GPU unavailable; refusing CPU fallback"
+                ) from error
             log.warning(
-                "Whisper GPU unavailable (%s); CPU preview for 60 s",
+                "Whisper GPU unavailable (%s); fallback for 60 s",
                 type(error).__name__,
             )
             return None

@@ -4,19 +4,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { conversation, type State } from "./motion";
 import { configure, type Actor, type Track } from "./Lab";
 import { speech } from "./speech";
-import {
-  conversationId,
-  loadProfile,
-  selection,
-  type Engine,
-  type Profile,
-} from "./avatarProfile";
+import { conversationId, selection, type Engine } from "./avatarProfile";
+import { usePlayerProfile } from "./usePlayerProfile";
 import { Mic } from "lucide-react";
 import { VoiceGate } from "./handsfree";
 import { readPlan, type Plan } from "./reactions";
 import { ReactionSettings } from "./ReactionSettings";
 import { followCaption } from "./captions";
 import { PcmStream } from "./pcm";
+import { LiveVoice } from "./LiveVoice";
 type Mood = { emotion: string; intensity: number };
 function facialMood({ emotion: k, intensity }: Mood) {
   return {
@@ -86,7 +82,7 @@ export default function Talk({
     current = useRef<{ d: Track; plan?: Plan; started: boolean } | null>(null),
     queue = useRef<{ d: Track; b: Blob; meta?: Mood; plan?: Plan }[]>([]),
     mood = useRef({ emotion: "neutral", intensity: 0.38 });
-  const [online, O] = useState(false),
+  const [connected, O] = useState(false),
     [auto, setAuto] = useState(false),
     [active, R] = useState(false),
     [text, T] = useState(""),
@@ -98,13 +94,20 @@ export default function Talk({
     [missed, setMissed] = useState<string[]>([]),
     [fault, setFault] = useState(false),
     [engines, setEngines] = useState<Engine[]>([]),
-    [subtitles, U] = useState(true),
-    [headGain, setHeadGain] = useState(1),
     [blocked, B] = useState(false),
-    [profile, setProfile] = useState(() => loadProfile(id)),
     [saved, setSaved] = useState(true);
   const protocol = useRef(false);
-  const selected = selection(id, engines, profile);
+  const [canFast, setCanFast] = useState(false);
+  const { profile, status, loaded, updateProfile, flush, retry } =
+    usePlayerProfile(id, engines, rx);
+  const { fast, expressive, subtitles, head: headGain, web } = profile;
+  const online = connected && loaded;
+  useEffect(() => {
+    if (loaded && view.angle !== profile.angle)
+      update({ ...view, angle: profile.angle, reset: view.reset + 1 });
+  }, [loaded, profile.angle]);
+  const liveAudio = useRef<LiveVoice | null>(null);
+  const selected = selection(engines, profile);
   const { engine, voices } = selected;
   const currentProfile = useRef({
     voice: selected.voice,
@@ -121,17 +124,6 @@ export default function Talk({
   }
   function showInput(caption: string) {
     setCaption({ caption, fromUser: true });
-  }
-  function updateProfile(changes: Partial<Profile>) {
-    const next = { ...profile, ...changes };
-    setProfile(next);
-    try {
-      localStorage.setItem("avatarProfile:" + id, JSON.stringify(next));
-      if (changes.voices && engine === engines[0]?.id)
-        localStorage.setItem("speaker:" + id, changes.voices[engine]);
-    } catch {
-      setSaved(false);
-    }
   }
   function selectConversation(fresh = false) {
     let conversation_id: string | undefined;
@@ -196,16 +188,9 @@ export default function Talk({
       player.removeAttribute("data-hide-tools");
     };
   }, []);
-  const [choice, setChoice] = useState(() => {
-    const override = params.get("model");
-    return override
-      ? "ani:" + override
-      : localStorage.getItem("llm:" + id) || "ani";
-  });
+  const override = params.get("model");
+  const choice = override ? "ani:" + override : profile.choice;
   const [sources, setSources] = useState<{ title: string; url: string }[]>([]);
-  const [web, setWeb] = useState(
-    () => localStorage.getItem("web:" + id) || "auto",
-  );
   const [models, setModels] = useState<{
     ani: string[];
     polystrata: string | null;
@@ -213,6 +198,10 @@ export default function Talk({
   }>();
   const provider =
     models?.portable || choice === "polystrata" ? "polystrata" : "ani";
+  const canStream =
+    canFast &&
+    provider === "polystrata" &&
+    (engine === "qwen" || engine === "fish");
   const model = choice.startsWith("ani:") ? choice.slice(4) : undefined;
   useEffect(() => {
     const panel = settings.current!;
@@ -242,6 +231,7 @@ export default function Talk({
   }, []);
   function send(type: string, data: object = {}) {
     if (socket.current?.readyState !== 1) return;
+    rx.timingLog.event(type);
     if (
       [
         "interrupt",
@@ -256,7 +246,9 @@ export default function Talk({
       if (capable.current && rx.enabled) data = { ...data, reactions: true };
     }
     if (type === "user.speech.ended") rx.finish();
-    const lookup = type === "user.message" || type === "user.speech.ended";
+    const preparing = type === "user.speech.started" && protocol.current;
+    const lookup =
+      type === "user.message" || type === "user.speech.ended" || preparing;
     socket.current.send(
       JSON.stringify({
         seq: ++seq.current,
@@ -264,6 +256,13 @@ export default function Talk({
         ...(lookup
           ? {
               web,
+              ...(preparing ? { provider, model } : {}),
+              ...(liveAudio.current && type !== "user.message"
+                ? {
+                    fast_voice: true,
+                    fish_expression: engine === "fish" && expressive,
+                  }
+                : {}),
               ...(protocol.current
                 ? currentProfile.current
                 : { voice: currentProfile.current.voice }),
@@ -285,6 +284,9 @@ export default function Talk({
     if (uid.current) send("playback", { utterance_id: uid.current, status });
   }
   function clear() {
+    liveAudio.current?.stop();
+    liveAudio.current = null;
+    rx.timingLog.event("interrupt");
     rx.clear();
     epoch.current++;
     awaitingVoice.current = false;
@@ -327,6 +329,7 @@ export default function Talk({
   }
   function finishReply() {
     if (generating.current || playing.current || queue.current.length) return;
+    rx.timingLog.event("done");
     follow.current?.finish();
     if (loop.current) loop.current.resume();
     else {
@@ -390,6 +393,33 @@ export default function Talk({
     P("Starting microphone…");
     try {
       context = new AudioContext();
+      if (fast && canStream) {
+        liveAudio.current = new LiveVoice(
+          context,
+          (clip) => {
+            if (!current()) return;
+            playing.current = true;
+            uid.current = clip;
+            rx.timingLog.event("playing");
+            if (rx.enabled) mood.current = { emotion: "neutral", intensity: 0 };
+            state("speaking");
+          },
+          () => {
+            if (!current()) return;
+            playing.current = false;
+            uid.current = "";
+            speech.stop();
+            rx.end();
+            finishReply();
+          },
+          (sheet, clock, plan) => {
+            if (!current()) return;
+            speech.attach(sheet);
+            speech.bind(sheet.utterance_id, clock);
+            rx.play(plan, clock);
+          },
+        );
+      }
       if (!context.audioWorklet || context.sampleRate < 16000)
         return fail("Hands-free mode is unavailable. Try manual dictation.");
       const ready = Promise.all([
@@ -433,7 +463,11 @@ export default function Talk({
           rx.level(data.level);
           return;
         }
-        gate.patience = rx.enabled ? rx.settings.patience : 1300;
+        gate.patience = liveAudio.current
+          ? 620
+          : rx.enabled
+            ? rx.settings.patience
+            : 1300;
         const result = gate.feed(data);
         if (meter.current)
           meter.current.value = Math.min(1, Math.sqrt(gate.level * 4));
@@ -455,6 +489,7 @@ export default function Talk({
           P("Transcribing…");
           awaitingReply = true;
           generating.current = true;
+          rx.timingLog.event("voice.tail", { quiet_ms: gate.quietMs });
           send("user.speech.ended", {
             text: "audio/wav",
             provider,
@@ -507,7 +542,6 @@ export default function Talk({
     let done = false,
       retry = 0;
     configure(id);
-    setHeadGain(speech.settings.head);
     function connect() {
       const ws = (socket.current = new WebSocket(
         (location.protocol === "https:" ? "wss://" : "ws://") +
@@ -538,6 +572,7 @@ export default function Talk({
         if (m.turn < floor.current && m.type !== "conversation.started") return;
         last = m.seq;
         turn = m.turn;
+        rx.timingLog.received(m.type, m);
         switch (m.type) {
           case "conversation.started":
             capable.current = m.reaction_protocol === 1;
@@ -546,6 +581,7 @@ export default function Talk({
             rx.semanticGesturesOnly = rx.engine.startsWith("Horizon");
             canPreview.current = m.preview_hz === 16000;
             protocol.current = m.conversation_protocol === 1;
+            setCanFast(protocol.current && m.fast_voice === true);
             setEngines(
               m.tts_engines || [
                 { id: "default", label: "Server default", voices: m.voices },
@@ -596,7 +632,7 @@ export default function Talk({
           case "assistant.response.completed":
             if (typeof m.text === "string" && m.text.trim()) {
               hasFullReply.current = true;
-              showReply(m.text);
+              showReply(typeof m.caption === "string" ? m.caption : m.text);
             }
             break;
           case "assistant.response.started":
@@ -629,11 +665,19 @@ export default function Talk({
             }
             break;
           }
+          case "assistant.audio.visemes":
+            if (liveAudio.current)
+              liveAudio.current.preview(m.utterance_id, m.frames);
+            break;
           case "assistant.audio.chunk": {
             if (seen.has(m.utterance_id)) break;
             generating.current = true;
             try {
-              pcm.current.push(m);
+              const bytes = pcm.current.push(m);
+              if (m.progressive) {
+                if (!liveAudio.current) throw Error("Live audio not armed");
+                liveAudio.current.push(m.utterance_id, bytes);
+              }
             } catch {
               interrupt();
               P("Incomplete audio stream");
@@ -646,7 +690,8 @@ export default function Talk({
             void chain.then(() => {
               if (!done && n === epoch.current) {
                 generating.current = false;
-                finishReply();
+                if (liveAudio.current) liveAudio.current.complete();
+                else finishReply();
               }
             });
             break;
@@ -661,18 +706,29 @@ export default function Talk({
                 const d: Track = m.timeline;
                 if (d.utterance_id !== m.utterance_id)
                   throw Error("Timeline mismatch");
-                const b = pcm.current.wav(
-                  m.utterance_id,
-                  m.segment,
-                  d.duration,
-                );
-                queue.current.push({
-                  d,
-                  b,
-                  meta: m.performance,
-                  plan: readPlan(m, d.duration),
-                });
-                next();
+                if (liveAudio.current) {
+                  const quote = pcm.current.validated(
+                    m.utterance_id,
+                    m.segment,
+                    d.duration,
+                    m.progressive === true,
+                  );
+                  if (quote) liveAudio.current.push(m.utterance_id, quote);
+                  liveAudio.current.align(d, readPlan(m, d.duration));
+                } else {
+                  const b = pcm.current.wav(
+                    m.utterance_id,
+                    m.segment,
+                    d.duration,
+                  );
+                  queue.current.push({
+                    d,
+                    b,
+                    meta: m.performance,
+                    plan: readPlan(m, d.duration),
+                  });
+                  next();
+                }
               } catch {
                 interrupt();
                 P("Could not sync audio");
@@ -725,7 +781,8 @@ export default function Talk({
               pcm.current.reset();
               generating.current = false;
               showReply("I couldn’t finish the search. Please try again.");
-              finishReply();
+              if (liveAudio.current) liveAudio.current.complete();
+              else finishReply();
               break;
             }
             if (
@@ -1000,11 +1057,24 @@ export default function Talk({
           role={fault ? "alert" : "status"}
         >
           {online ? "● " : ""}
-          {phase}
+          {status === "unavailable"
+            ? "Settings unavailable"
+            : connected && !loaded
+              ? "Loading settings…"
+              : phase}
         </small>
-        <details ref={settings}>
+        <details
+          ref={settings}
+          onToggle={(e) => {
+            if (!e.currentTarget.open) flush();
+          }}
+        >
           <summary onTouchEnd={touchControl}>
-            <span>Settings</span>
+            <span>
+              {status === "failed" || status === "conflict"
+                ? "Settings · Unsaved"
+                : "Settings"}
+            </span>
             <span className="dismiss">
               Close <span aria-hidden="true">×</span>
             </span>
@@ -1012,6 +1082,21 @@ export default function Talk({
           <PanelJumps panel="settings" />
           <div className="talk-options" id="settings-scroll">
             <div className="option-group" id="settings-Voice" tabIndex={-1}>
+              {status === "unavailable" && (
+                <button type="button" onClick={retry}>
+                  Retry loading settings
+                </button>
+              )}
+              {status === "conflict" && (
+                <span className="reaction-status" role="alert">
+                  Settings changed elsewhere. Copy your edits before reloading.
+                </span>
+              )}
+              {status === "failed" && (
+                <button type="button" onClick={retry}>
+                  Not saved · Retry
+                </button>
+              )}
               <label className="talk-model">
                 Avatar
                 <select
@@ -1019,6 +1104,7 @@ export default function Talk({
                   value={id}
                   onChange={(e) => {
                     interrupt();
+                    flush();
                     choose(e.target.value);
                   }}
                 >
@@ -1071,16 +1157,54 @@ export default function Talk({
                   ))}
                 </select>
               </label>
+              {loaded && canStream && (
+                <div className="talk-model">
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-describedby="low-latency-hint"
+                      checked={fast}
+                      onChange={(e) => {
+                        interrupt();
+                        updateProfile({ fast: e.target.checked });
+                      }}
+                    />{" "}
+                    Low latency · Hands-free
+                  </label>
+                  <span id="low-latency-hint">
+                    Starts audio before validation. Shorter pause to send.{" "}
+                    {engine === "fish"
+                      ? "One Fish request for short replies. Charges may apply."
+                      : "Local Qwen · French."}
+                  </span>
+                </div>
+              )}
+              {loaded && canStream && fast && engine === "fish" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={expressive}
+                    onChange={(e) => {
+                      interrupt();
+                      updateProfile({ expressive: e.target.checked });
+                    }}
+                  />{" "}
+                  Expressive Fish · Show voice tags
+                </label>
+              )}
               <PersonaEditor
                 value={profile.persona}
-                disabled={!protocol.current}
+                disabled={!loaded || !protocol.current}
                 onChange={(persona) => updateProfile({ persona })}
               />
               <label>
                 <input
                   type="checkbox"
+                  disabled={!loaded}
                   checked={subtitles}
-                  onChange={(e) => U(e.target.checked)}
+                  onChange={(e) =>
+                    updateProfile({ subtitles: e.target.checked })
+                  }
                 />{" "}
                 Captions
               </label>
@@ -1099,18 +1223,18 @@ export default function Talk({
                   type="range"
                   min={-60}
                   max={60}
-                  value={view.angle}
-                  onChange={(e) =>
-                    update({
-                      ...view,
-                      angle: +e.target.value,
-                      reset: view.reset + 1,
-                    })
-                  }
+                  disabled={!loaded}
+                  value={profile.angle}
+                  onChange={(e) => updateProfile({ angle: +e.target.value })}
                 />
               </label>
             </div>
-            <div className="option-group" id="settings-Motion" tabIndex={-1}>
+            <div
+              className="option-group"
+              id="settings-Motion"
+              tabIndex={-1}
+              inert={!loaded}
+            >
               <h3>Movement</h3>
               <label>
                 Head {Math.round(headGain * 100)}%
@@ -1123,18 +1247,23 @@ export default function Talk({
                   value={headGain}
                   onChange={(e) => {
                     const head = Number(e.target.value);
-                    setHeadGain(head);
                     speech.settings = { ...speech.settings, head };
-                    localStorage.setItem(
-                      "speech:" + id,
-                      JSON.stringify(speech.settings),
-                    );
+                    updateProfile({ head });
                   }}
                 />
               </label>
-              <ReactionSettings rx={rx} id={id} />
+              <ReactionSettings
+                rx={rx}
+                id={id}
+                onChange={(reactions) => updateProfile({ reactions })}
+              />
             </div>
-            <div className="option-group" id="settings-Chat" tabIndex={-1}>
+            <div
+              className="option-group"
+              id="settings-Chat"
+              tabIndex={-1}
+              inert={!loaded}
+            >
               <h3>Conversation</h3>
               <label className="talk-model">
                 Model
@@ -1146,8 +1275,7 @@ export default function Talk({
                     const next = e.target.value;
                     interrupt();
                     state("idle");
-                    setChoice(next);
-                    localStorage.setItem("llm:" + id, next);
+                    updateProfile({ choice: next });
                     if (params.has("model")) {
                       params.delete("model");
                       const link = new URL(location.href);
@@ -1162,9 +1290,11 @@ export default function Talk({
                   <option value="polystrata">
                     {models?.portable || "PolyStrata"}
                   </option>
-                  {!models?.portable && model && !models?.ani.includes(model) && (
-                    <option value={choice}>{model}</option>
-                  )}
+                  {!models?.portable &&
+                    model &&
+                    !models?.ani.includes(model) && (
+                      <option value={choice}>{model}</option>
+                    )}
                   {models?.ani.map((name) => (
                     <option key={name} value={"ani:" + name}>
                       {name}
@@ -1187,8 +1317,7 @@ export default function Talk({
                   onChange={(e) => {
                     const next = e.target.value;
                     interrupt();
-                    setWeb(next);
-                    localStorage.setItem("web:" + id, next);
+                    updateProfile({ web: next });
                   }}
                 >
                   <option value="auto">Automatic</option>
@@ -1203,7 +1332,9 @@ export default function Talk({
                       : "Web search is off in GNM."}
                   {web !== "off" &&
                     " Search terms are sent to external services."}
-                  {provider === "ani" ? " Ani can still use its own tools." : ""}
+                  {provider === "ani"
+                    ? " Ani can still use its own tools."
+                    : ""}
                 </span>
               </label>
               <div className="talk-model">
@@ -1225,11 +1356,14 @@ export default function Talk({
                   New conversation
                 </button>
                 <span aria-live="polite">
-                  {!saved
-                    ? "Browser storage unavailable. Changes may not persist."
-                    : protocol.current
-                      ? "Chat ID and settings saved in this browser."
-                      : "Session only"}
+                  {status === "saving"
+                    ? "Saving settings…"
+                    : status === "ready"
+                      ? "Settings shared on this server. "
+                      : "Settings not saved. "}
+                  {saved && protocol.current
+                    ? "Chat ID stays in this browser."
+                    : "Session only."}
                 </span>
               </div>
             </div>
@@ -1244,6 +1378,7 @@ export default function Talk({
           B(false);
           if (!item.started) {
             item.started = true;
+            rx.timingLog.event("playing");
             if (rx.enabled) {
               try {
                 speech.attach(item.d);

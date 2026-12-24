@@ -5,6 +5,7 @@ import io
 import os
 import time
 import wave
+from collections.abc import Callable
 from contextlib import suppress
 
 import httpx
@@ -44,6 +45,7 @@ class Preview:
         self.task = None
         self.prior = ""
         self.repeat = None
+        self.observe: Callable[[str, float], None] | None = None
         self._closed = False
         self._fast_submitted = False
         self._backoff = 0
@@ -159,6 +161,8 @@ class Preview:
                 if r.status_code != 200:
                     return False
                 text = r.json()["text"].strip()
+            if self.observe and not self._closed:
+                self.observe(text, end)
             if text and text != self.prior:
                 self.prior = text
                 await self.send(
@@ -176,7 +180,7 @@ class Preview:
             OSError,
             ImportError,
         ):
-            # Preview is best effort. Never submit speculative text to the LLM.
+            # Preview is best effort. Final recognition is independent.
             return False
 
     async def close(self):

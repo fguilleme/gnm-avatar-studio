@@ -1,0 +1,33 @@
+{
+  "id": "c0ffee00000040008000000000000002",
+  "name": "Michèle",
+  "refined": true,
+  "fit_seconds": 35.16420667199418,
+  "build_seconds": 38.654676495003514,
+  "reused_fit": false,
+  "peak_KiB": 7471044,
+  "hair_fit": {
+    "style": "long",
+    "color": "#1e1a16",
+    "line": -10
+  },
+  "diagnostics": 2,
+  "coverage": 0.07846065112216619,
+  "tone": [
+    197.5,
+    147.5,
+    112.0
+  ],
+  "observed_hair": 58361,
+  "observed_iris": true,
+  "color_gains": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "iris": [
+    0.11392093340633272,
+    0.09991306473694415,
+    0.04614884242235095
+  ]
+}

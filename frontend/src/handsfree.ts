@@ -11,6 +11,7 @@ export class VoiceGate {
   private recording: ArrayBuffer[] = [];
   private locked = false;
   private quiet = 0;
+  get quietMs() { return this.quiet; }
   private floor = 0.002;
   level = 0;
   patience = 1300;

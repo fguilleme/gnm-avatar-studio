@@ -1,19 +1,20 @@
 import { useEffect, useState } from "react";
 import { expressive, maxGain, natural, type Reactions } from "./reactions";
 import { ReactionDebug } from "./ReactionDebug";
-export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
-  const [s, set] = useState(rx.settings),
-    [status, report] = useState("");
+export function ReactionSettings({
+  rx,
+  id,
+  onChange,
+}: {
+  rx: Reactions;
+  id: string;
+  onChange: (value: typeof natural) => void;
+}) {
+  const s = rx.settings;
+  const [status, report] = useState("");
   function save(delta: Partial<typeof natural>) {
-    const next = { ...s, ...delta };
-    rx.settings = next;
-    set(next);
-    try {
-      localStorage.setItem(
-        "reactions:" + id,
-        JSON.stringify({ ...next, version: 2 }),
-      );
-    } catch {}
+    rx.settings = { ...s, ...delta };
+    onChange(rx.settings);
   }
   useEffect(() => {
     const update = () =>
@@ -38,7 +39,9 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
         />{" "}
         Adaptive reactions
       </label>
-      <span className="reaction-status" aria-live="off">Reaction engine: {status}</span>
+      <span className="reaction-status" aria-live="off">
+        Reaction engine: {status}
+      </span>
       {s.enabled && (
         <>
           <label>
@@ -93,13 +96,16 @@ export function ReactionSettings({ rx, id }: { rx: Reactions; id: string }) {
               <option value={2100}>2.1 s · Patient</option>
             </select>
           </label>
-          <ReactionDebug rx={rx} />
         </>
       )}
+      <ReactionDebug rx={rx} />
       <button type="button" onClick={() => save(natural)}>
         Reset reactions
       </button>
-      <a aria-label="Expression studio · simulation" href={"/player?talk=1&demo=1&id=" + id}>
+      <a
+        aria-label="Expression studio · simulation"
+        href={"/player?talk=1&demo=1&id=" + id}
+      >
         Simulate reactions →
       </a>
     </>

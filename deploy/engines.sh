@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $llm == local || $build_qwen == yes ]] || return 0
+if [[ $llm == local && $llm_engine != llama ]]; then
+  setup_gpu_llm
+  [[ $build_qwen == yes ]] || return 0
+fi
 args=(-DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF)
 if [[ $accel == cuda ]] || { [[ $accel == auto ]] && command -v nvcc && nvidia-smi -L; }; then
   arch=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | tr -d . | sort -u | paste -sd ';')
@@ -10,7 +14,7 @@ else
   echo 'CPU build (CUDA needs nvcc and nvidia-smi)'
 fi
 jobs=${GNM_JOBS:-4}
-if [[ $llm == local ]]; then
+if [[ $llm == local && $llm_engine == llama ]]; then
   checkout llama https://github.com/ggml-org/llama.cpp.git a7a98e0fffed794396b3fbad4dcdbbc184963645
   cmake -S llama -B llama/build "${args[@]}" -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
   cmake --build llama/build --target llama-server -j "$jobs"

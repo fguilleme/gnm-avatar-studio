@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from .control import control
 from .avatar_look import AvatarLook, load_look, save_look
+from .player_profile import PlayerProfile, load_profile, save_profile
 from .speech_api import router as speech_routes
 from .editor import register
 from .fit import ROOT, normalize
@@ -43,7 +44,8 @@ async def lifespan(app):
     # Warm the same serial worker used for live PCM, without publishing any text.
     loop = asyncio.get_running_loop()
     try:
-        await loop.run_in_executor(portable.worker, decoder.decode, bytes(32000))
+        if os.getenv("GNM_DEFER_VULKAN_WARMUP") != "1":
+            await loop.run_in_executor(portable.worker, decoder.decode, bytes(32000))
         yield
     finally:
         await loop.run_in_executor(portable.worker, decoder.close)
@@ -245,6 +247,24 @@ def update_look(key: str, look: AvatarLook):
         if not finished(d):
             raise HTTPException(404, "Avatar not found")
         return save_look(d, look)
+
+
+@app.get("/api/v1/avatars/{key}/profile")
+def get_profile(key: str):
+    with library_lock:
+        d = directory(key)
+        if not finished(d):
+            raise HTTPException(404, "Avatar not found")
+        return load_profile(d)
+
+
+@app.put("/api/v1/avatars/{key}/profile")
+def update_profile(key: str, profile: PlayerProfile):
+    with library_lock:
+        d = directory(key)
+        if not finished(d):
+            raise HTTPException(404, "Avatar not found")
+        return save_profile(d, profile)
 
 
 def trash_folder():

@@ -1,5 +1,6 @@
 """Run from the checkout with PYTHONPATH=. after building the frontend."""
 
+import json
 import os
 import socket
 import tempfile
@@ -17,11 +18,25 @@ out = Path(os.getenv("QA_OUT", "evidence/demo-check"))
 out.mkdir(parents=True, exist_ok=True)
 
 
+def numeric_text(value):
+    return f"{value:g}" if isinstance(value, (int, float)) else str(value)
+
+
 @contextmanager
-def sandbox():
+def _sandbox(*, trio=False):
     with tempfile.TemporaryDirectory(dir=out) as home, socket.socket() as sock:
         store = Path(home).resolve()
-        install(store)
+        if trio:
+            install(store)
+        else:
+            install(store, bundles=("hazel",), include_profile=False)
+            folder = next(store.glob("*/info.json")).parent
+            info_path = folder / "info.json"
+            info = json.loads(info_path.read_text())
+            info["name"] = "Hazel"
+            info["id"] = "c0ffee00000040008000000000000001"
+            info_path.write_text(json.dumps(info))
+            folder.rename(store / info["id"])
         server.store = store
         server.dist = Path(os.environ.get("QA_DIST", "frontend/dist")).resolve()
         static = server.app.routes[-1].app
@@ -46,6 +61,20 @@ def sandbox():
             assert not thread.is_alive()
 
 
+@contextmanager
+def sandbox():
+    """Legacy single-Hazel fixture without a saved Player profile."""
+    with _sandbox(trio=False) as base:
+        yield base
+
+
+@contextmanager
+def trio_sandbox():
+    """The actual three-avatar demo fixture with saved looks and profiles."""
+    with _sandbox(trio=True) as base:
+        yield base
+
+
 def check(browser, base):
     page = browser.new_page(viewport={"width": 1280, "height": 860})
     page.set_default_timeout(15000)
@@ -61,12 +90,12 @@ def check(browser, base):
     assert page.evaluate("localStorage.current") == key
     page.wait_for_timeout(500)
     page.screenshot(path=out / "studio.png")
-    page.get_by_text("Hair Studio", exact=True).click()
     style = page.get_by_label("Hairstyle", exact=True)
-    expect(style).to_have_value(avatar["hair_fit"]["settings"]["style"])
+    page.get_by_text("Hair Studio", exact=True).click()
+    expect(style).to_have_value(avatar["look"]["hair"]["style"])
     page.get_by_text("Makeup", exact=True).click()
     lips = page.get_by_label("Lips", exact=True)
-    expect(lips).to_have_value(str(avatar["makeup"]["lips"]), timeout=2000)
+    expect(lips).to_have_value(numeric_text(avatar["look"]["makeup"]["lips"]), timeout=2000)
     for angle in ("Side", "Three-quarter", "Front"):
         if angle == "Side":
             page.get_by_role("button", name=angle, exact=True).click()
@@ -84,10 +113,13 @@ def check(browser, base):
             "field => JSON.parse(localStorage.getItem(field + ':' + localStorage.pin))",
             field,
         )
-        preset = (
-            avatar["makeup"] if field == "makeup" else avatar["hair_fit"]["settings"]
-        )
-        assert preset.items() <= saved.items()
+        preset = avatar["look"]["makeup"] if field == "makeup" else avatar["look"]["hair"]
+        if saved is None:
+            assert field == "makeup" and all(
+                preset.get(key, 0) == 0 for key in ("lips", "cheeks", "eyes")
+            )
+        else:
+            assert preset.items() <= saved.items()
     page.evaluate("navigator.serviceWorker.ready")
     page.context.set_offline(True)
     page.goto(base + "/player")
@@ -137,6 +169,90 @@ def check(browser, base):
         "PASS: Hazel, Studio, styled export, offline Player, overrides, fresh mobile Player"
     )
     player.close()
+
+
+def check_trio(browser, base):
+    """Exercise the real three-avatar bundle in clean Studio and Player contexts."""
+    expected_names = ["Hazel mi-long", "Michèle", "Mai Li"]
+    errors = []
+    catalog = browser.new_context(viewport={"width": 1280, "height": 860})
+    studio = catalog.new_page()
+    studio.on("pageerror", lambda e: errors.append(str(e)))
+    studio.set_default_timeout(20000)
+    avatars = studio.request.get(base + "/api/v1/avatars").json()
+    assert [item["name"] for item in avatars] == expected_names
+    assert all("look" in item for item in avatars)
+    first = avatars[0]
+    studio.goto(base)
+    studio.wait_for_selector("canvas[data-ready=true]")
+    assert studio.evaluate("localStorage.current") == first["id"]
+    expect(studio.locator(".tag")).to_contain_text(first["name"])
+    for avatar in avatars:
+        key = avatar["id"]
+        studio.goto(base + "?id=" + key)
+        studio.wait_for_selector("canvas[data-ready=true]")
+        assert studio.evaluate("localStorage.current") == key
+        studio.get_by_text("Hair Studio", exact=True).click()
+        expect(studio.get_by_label("Hairstyle", exact=True)).to_have_value(
+            avatar["look"]["hair"]["style"]
+        )
+        studio.get_by_text("Makeup", exact=True).click()
+        expect(studio.get_by_label("Lips", exact=True)).to_have_value(
+            numeric_text(avatar["look"]["makeup"]["lips"])
+        )
+    studio.close()
+    catalog.close()
+
+    clean_player = browser.new_context(
+        viewport={"width": 390, "height": 844},
+        is_mobile=True,
+        has_touch=True,
+        service_workers="block",
+    )
+    player = clean_player.new_page()
+    player.on("pageerror", lambda e: errors.append(str(e)))
+    player.set_default_timeout(20000)
+    player.goto(base + "/player?talk=1")
+    player.wait_for_selector("canvas[data-ready=true]")
+    assert player.evaluate("localStorage.current") == first["id"]
+    for avatar in avatars:
+        key = avatar["id"]
+        endpoint = base + f"/api/v1/avatars/{key}/profile"
+        expected = json.loads((server.store / key / "profile.json").read_text())
+        page = player if key == first["id"] else browser.new_context(
+            viewport={"width": 390, "height": 844},
+            is_mobile=True,
+            has_touch=True,
+            service_workers="block",
+        )
+        if page is not player:
+            page = page.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.set_default_timeout(20000)
+        page.goto(base + "/player?talk=1&id=" + key)
+        page.wait_for_selector(".talk [data-connected=true]")
+        page.locator(".talktop summary").click()
+        assert page.request.get(endpoint).json() == expected
+        expect(page.locator("#persona")).to_have_value(expected["persona"])
+        original = expected["persona"]
+        changed = original + " QA"
+        page.locator("#persona").fill(changed)
+        for _ in range(40):
+            if page.request.get(endpoint).json()["persona"] == changed:
+                break
+            page.wait_for_timeout(100)
+        assert page.request.get(endpoint).json()["persona"] == changed
+        page.locator("#persona").fill(original)
+        for _ in range(40):
+            if page.request.get(endpoint).json()["persona"] == original:
+                break
+            page.wait_for_timeout(100)
+        assert page.request.get(endpoint).json()["persona"] == original
+        if page is not clean_player:
+            page.context.close()
+    assert not errors, errors
+    print("PASS: three editable avatars, first selection, looks and profile roundtrips")
+    clean_player.close()
 
 
 if __name__ == "__main__":

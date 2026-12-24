@@ -17,8 +17,8 @@ terms before redistributing any checkpoints. Do not assume the license of
 this source grants rights in third-party portraits or their derivatives.
 
 React, Three.js, Lucide, Inter and other dependencies retain their respective
-licenses. See frontend/node_modules and .venv after installation. The Hazel
-example includes a supplied portrait, its GNM fit, textures and an editable rig
-under examples/hazel/, plus a styled export in examples/Hazel.glb. This is
-not a Google sample. Upstream synthetic examples are available separately in
+licenses. See frontend/node_modules and .venv after installation. The editable
+Hazel mi-long, Michèle and Mai Li examples include supplied portraits, fits,
+textures, rigs, looks and conversation profiles under examples/. They are not
+Google samples. Upstream synthetic examples are available separately in
 vendor/GNM/gnm/prediction/fitter/sample_data/ after installation.

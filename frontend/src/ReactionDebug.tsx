@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ProcessingTimes } from "./ProcessingTimes";
 import { createPortal } from "react-dom";
 import type { Reactions } from "./reactions";
 
@@ -97,7 +98,10 @@ export function ReactionDebug({
         {demo ? "Debug" : "Diagnostics"}
       </label>
       {host && !demo && (
-        <div ref={details} className="reaction-details" aria-live="off" />
+        <>
+          <ProcessingTimes log={rx.timingLog} />
+          <div ref={details} className="reaction-details" aria-live="off" />
+        </>
       )}
       {host &&
         createPortal(

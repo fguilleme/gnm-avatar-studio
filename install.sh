@@ -3,10 +3,10 @@
 install_gnm() (
   set -eu
   umask 077
-  usage='Usage: sh install.sh [--auto|--custom|--turbo-cuda|--turbo-vulkan] or curl ... | sh -s -- --custom'
+  usage='Usage: sh install.sh [--auto|--custom|--large-cuda|--large-vulkan|--turbo-cuda|--turbo-vulkan] or curl ... | sh -s -- --custom'
   [ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
   case "${1:---auto}" in
-    --auto|--turbo-cuda|--turbo-vulkan) ;;
+    --auto|--large-cuda|--large-vulkan|--turbo-cuda|--turbo-vulkan) ;;
     --custom) ( : </dev/tty ) 2>/dev/null || { echo 'Custom setup requires an interactive terminal (SSH: use -t).' >&2; exit 2; } ;;
     --help|-h) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
@@ -25,15 +25,21 @@ install_gnm() (
   fi
   cd "$dest"
   case "${1:-}" in
-    --turbo-cuda|--turbo-vulkan)
+    --large-cuda|--large-vulkan|--turbo-cuda|--turbo-vulkan)
       if [ -f config.json ]; then
         echo "Existing installation: update the checkout, then use ./gnm stop && ./gnm whisper ${1#--} and restart Studio." >&2
         exit 2
       fi
-      export GNM_WHISPER_MODEL=large-v3-turbo
-      if [ "$1" = --turbo-cuda ]; then
+      export GNM_WHISPER_PRESET=${1#--}
+      if [ "$1" = --large-cuda ]; then
+        export GNM_WHISPER_MODEL=large-v3 GNM_WHISPER_DEVICE=cuda GNM_WHISPER_PREVIEW=shared
+      elif [ "$1" = --large-vulkan ]; then
+        export GNM_WHISPER_MODEL=large-v3 GNM_WHISPER_DEVICE=cpu GNM_WHISPER_PREVIEW=vulkan GNM_WHISPER_LANGUAGE=fr
+      elif [ "$1" = --turbo-cuda ]; then
+        export GNM_WHISPER_MODEL=large-v3-turbo
         export GNM_WHISPER_DEVICE=cuda GNM_WHISPER_PREVIEW=shared
       else
+        export GNM_WHISPER_MODEL=large-v3-turbo
         export GNM_WHISPER_DEVICE=cpu GNM_WHISPER_PREVIEW=vulkan GNM_WHISPER_LANGUAGE=fr
       fi
       set -- --auto
@@ -44,7 +50,7 @@ install_gnm() (
     sudo_cmd=''
     if [ "$(id -u)" != 0 ]; then sudo_cmd=sudo; fi
     $sudo_cmd apt-get update
-    $sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates curl python3 xz-utils build-essential cmake pkg-config ffmpeg libgl1 libglib2.0-0 libgomp1 libopenblas-dev libssl-dev libcurl4-openssl-dev util-linux
+    $sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates curl python3 xz-utils build-essential cmake pkg-config ffmpeg libgl1 libglib2.0-0 libgomp1 libopenblas-dev libssl-dev libcurl4-openssl-dev util-linux vulkan-tools
   fi
   if [ ! -f app/deploy/setup.sh ]; then
     stage=$(mktemp -d "$dest/.clone.XXXXXXXX")
@@ -52,7 +58,7 @@ install_gnm() (
     mv -T "$stage/app" app
     rmdir "$stage"
   fi
-  if [ "${1:-}" = --custom ] && [ ! -f app/deploy/wizard.py ]; then
+  if [ ! -f app/deploy/inference.py ]; then
     echo 'Update your existing app checkout first: git -C app pull --ff-only origin main' >&2
     exit 1
   fi

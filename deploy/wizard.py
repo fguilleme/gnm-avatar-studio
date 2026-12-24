@@ -18,11 +18,12 @@ from urllib.request import (
 )
 
 if __package__:
-    from . import tts
+    from . import inference, tts
 else:
+    import inference
     import tts
 
-REPO = r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
+REPO = inference.REPO
 
 
 def ask(label, default="", options=()):
@@ -106,11 +107,68 @@ def hugging_face(c):
     )
 
 
+def gpu_engine(c, old, engine):
+    c["llm_engine"] = engine
+    same = engine == old.get("llm_engine")
+    previous = same and old["url"] != "local"
+    mode = ask(
+        "GPU engine (local = install and manage, existing = connect only)",
+        "existing" if previous else "local", ("local", "existing"),
+    )
+    if mode == "existing":
+        endpoint = ask(
+            "LLM base URL including /v1",
+            old["url"] if previous else f"http://127.0.0.1:{inference.PORTS[engine]}/v1",
+        ).rstrip("/")
+        if endpoint == "local":
+            raise SystemExit("Expected a server URL")
+        reuse = previous and endpoint == old["url"]
+        c.update(
+            url=endpoint,
+            model=ask("Exact served model ID", old["model"] if reuse else ""),
+            key=credential("LLM", old["key"] if reuse else ""),
+        )
+        return
+    if engine == "strata":
+        print("PolyStrata · Qwen4 35B A3B · NVIDIA CUDA / AMD HIP · 25–37 GB download plus dependencies")
+        quant = ask(
+            "Quantization (" + "/".join(inference.QUANTS) + ")",
+            inference.STRATA.get(old["model"], inference.QUANTS[0]), inference.QUANTS,
+        )
+        c["model"] = f"qwen4-35b-a3b-{quant.lower()}"
+        return
+    print("Managed installation requires NVIDIA CUDA. Use existing for a separate ROCm server.")
+    current = same and not previous
+    model = ask("Public Hugging Face chat model (Safetensors, owner/name)",
+                old["model"] if current else inference.DEFAULT_REPO)
+    if current and model == old["model"]:
+        revision = old["model_revision"]
+    elif model == inference.DEFAULT_REPO:
+        revision = inference.DEFAULT_REVISION
+    else:
+        if not re.fullmatch(REPO, model):
+            raise SystemExit("Expected owner/name")
+        try:
+            with urlopen(f"https://huggingface.co/api/models/{model}", timeout=30) as resp:
+                meta = json.loads(resp.read(8 * 1024 * 1024))
+            revision = meta["sha"]
+            if meta.get("gated") or not any(
+                re.fullmatch(r"model(?:-\d+-of-\d+)?\.safetensors", item["rfilename"])
+                for item in meta["siblings"]
+            ):
+                raise SystemExit("Expected public Safetensors model weights")
+        except (OSError, ValueError, KeyError) as exc:
+            raise SystemExit("Cannot read public model metadata: " + str(exc)) from None
+    c.update(model=model, model_revision=revision)
+
+
 def choose(old, router, default_model):
     c = dict(old)
     print("GNM Studio — custom installation (Ctrl-C cancels before saving)")
     print(
-        "1. Local Qwen3 4B (bundled)\n2. Local Hugging Face GGUF\n3. Existing GGUF file\n4. OpenRouter\n5. Compatible Chat Completions API"
+        "1. llama.cpp · local Qwen3 4B (bundled)\n2. llama.cpp · Hugging Face GGUF\n"
+        "3. llama.cpp · existing GGUF file\n4. OpenRouter\n5. Compatible Chat Completions API\n"
+        "6. PolyStrata · install or connect\n7. vLLM · install or connect\n8. SGLang · install or connect"
     )
     current = (
         "4"
@@ -123,8 +181,13 @@ def choose(old, router, default_model):
         if c.get("hf_url")
         else "1"
     )
-    kind = ask("LLM", current, tuple("12345"))
+    for number, engine in inference.ENGINES.items():
+        if engine == old.get("llm_engine"):
+            current = number
+    kind = ask("LLM", current, (*"12345", *inference.ENGINES))
+    c.pop("model_revision", None)
     c.update(
+        llm_engine="api" if kind in ("4", "5") else "llama",
         url="local",
         key="",
         model="Qwen3-4B-Instruct-2507",
@@ -132,7 +195,9 @@ def choose(old, router, default_model):
         hf_url="",
         hf_sha256="",
     )
-    if kind == "2":
+    if kind in inference.ENGINES:
+        gpu_engine(c, old, inference.ENGINES[kind])
+    elif kind == "2":
         if (
             not old.get("hf_url")
             or ask("Keep pinned " + old["model"] + "? y/n", "y", ("y", "n")) == "n"
@@ -196,13 +261,21 @@ def choose(old, router, default_model):
         )
     c["whisper"] = model
     print(
-        "cpu/cuda keep your model. turbo-cuda selects Turbo on NVIDIA. "
-        "turbo-vulkan selects French Turbo previews on Vulkan, Turbo final on CPU."
+        "cpu/cuda keep your model. large-cuda selects Large v3 on NVIDIA. "
+        "large-vulkan selects French Large v3 preview and final on Vulkan. "
+        "turbo-cuda and turbo-vulkan keep the legacy Turbo choices."
     )
     current_device = (
         "vulkan" if c.get("whisper_preview") == "vulkan" else c["whisper_device"]
     )
-    options = ("cpu", "cuda", "turbo-cuda", "turbo-vulkan")
+    options = (
+        "cpu",
+        "cuda",
+        "large-cuda",
+        "large-vulkan",
+        "turbo-cuda",
+        "turbo-vulkan",
+    )
     if current_device == "vulkan":
         options += (
             "vulkan",
@@ -210,7 +283,13 @@ def choose(old, router, default_model):
     mode = ask(
         "Whisper device or preset (" + "/".join(options) + ")", current_device, options
     )
-    if mode.startswith("turbo-"):
+    if mode == "large-cuda":
+        c["whisper"] = "large-v3"
+        mode = "cuda"
+    elif mode == "large-vulkan":
+        c["whisper"] = "large-v3"
+        mode = "vulkan"
+    elif mode.startswith("turbo-"):
         c["whisper"] = "large-v3-turbo"
         mode = mode[6:]
     c["whisper_preview"] = "vulkan" if mode == "vulkan" else "shared"
@@ -218,9 +297,9 @@ def choose(old, router, default_model):
     if mode == "vulkan":
         c["language"] = "fr"
     c = choose_tts(c)
-    if c["url"] == "local" or not c["tts_url"] or c["tts_default"] == "qwen":
+    if c["llm_engine"] == "llama" or not c["tts_url"] or c["tts_default"] == "qwen":
         c["accel"] = ask(
-            "Local engine build (auto/cpu/cuda)", c["accel"], ("auto", "cpu", "cuda")
+            "llama.cpp / Qwen TTS build (auto/cpu/cuda)", c["accel"], ("auto", "cpu", "cuda")
         )
     return c
 
@@ -397,6 +476,7 @@ def choose_tts(old):
 def confirm(c):
     print(
         "LLM:",
+        c.get("llm_engine", "api"),
         c["hf_url"] or c["gguf"] or c["url"],
         c["model"],
         "Hermes" if c["hermes"] else "direct",
@@ -404,7 +484,8 @@ def confirm(c):
     print(
         "Whisper:",
         c["whisper"],
-        c["whisper_device"],
+        "vulkan" if c.get("whisper_preview") == "vulkan" and c["whisper"] == "large-v3"
+        else c["whisper_device"],
         c["language"] or "auto",
         "| Preview:",
         c.get("whisper_preview", "shared"),

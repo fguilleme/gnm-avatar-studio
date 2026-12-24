@@ -65,6 +65,12 @@ def test_gpu_lifetime(monkeypatch):
             assert actions == [("warm", 32000)]
         assert actions[-1] == "closed"
         actions.clear()
+        monkeypatch.setenv("GNM_DEFER_VULKAN_WARMUP", "1")
+        async with app.lifespan(app.app):
+            assert not actions
+        assert actions == ["closed"]
+        actions.clear()
+        monkeypatch.delenv("GNM_DEFER_VULKAN_WARMUP")
         monkeypatch.setenv("GNM_WHISPER_MODEL", "shared")
         async with app.lifespan(app.app):
             pass

@@ -56,8 +56,9 @@ export class PcmStream {
     this.buffers.push(u.buffer);
     this.size += u.length;
     this.id = m.utterance_id;
+    return u;
   }
-  wav(id: string, segment: number, duration: number) {
+  private take(id: string, segment: number, duration: number) {
     if (
       !this.id ||
       id !== this.id ||
@@ -66,9 +67,26 @@ export class PcmStream {
       Math.round(duration * 24000) * 2 !== this.size
     )
       throw Error("Incomplete PCM");
-    const blob = monoWav(this.buffers, this.size, 24000);
+    const result = { buffers: this.buffers, size: this.size };
     this.reset();
     this.segment = segment + 1;
-    return blob;
+    return result;
+  }
+  wav(id: string, segment: number, duration: number) {
+    const { buffers, size } = this.take(id, segment, duration);
+    return monoWav(buffers, size, 24000);
+  }
+  validated(id: string, segment: number, duration: number, streamed = false) {
+    const { buffers, size } = this.take(id, segment, duration);
+    // Progressive chunks have already been scheduled. Only copy a quote
+    // that had to wait for verification, on the same clock as its neighbours.
+    if (streamed) return;
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const b of buffers) {
+      bytes.set(new Uint8Array(b), offset);
+      offset += b.byteLength;
+    }
+    return bytes;
   }
 }

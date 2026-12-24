@@ -1,0 +1,268 @@
+"""Disposable, local-only speech drafts. No playback, tools or memory writes."""
+
+import asyncio
+import os
+import time
+from contextlib import aclosing
+
+import numpy as np
+
+from . import conversation_memory as memory, polystrata, portable, web_lookup
+from .live_audio import as_wav
+
+
+def last_voice(pcm):
+    values = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    end = 0
+    for start in range(0, len(values), 320):
+        part = values[start : start + 320]
+        if np.dot(part, part) > len(part) * (0.005 * 32768) ** 2:
+            end = start + len(part)
+    return end
+
+
+class EarlyFinal:
+    """Start the full decoder during silence; never promote a sliding caption."""
+
+    def __init__(self):
+        self.samples = bytearray()
+        self.voiced = self.attempts = 0
+        self.task = None
+
+    def discard(self):
+        if self.task:
+            self.task.cancel()
+            self.task = None
+
+    def feed(self, pcm):
+        if len(self.samples) > 320000:
+            return
+        end = last_voice(pcm)
+        if end:
+            self.discard()
+            self.voiced = len(self.samples) + 2 * end
+        self.samples.extend(pcm)
+        if len(self.samples) > 320000:
+            self.discard()
+        elif (
+            self.voiced
+            and not self.task
+            and self.attempts < 2
+            and len(self.samples) - self.voiced >= 6400
+        ):
+            self.attempts += 1
+            self.prefix = bytes(self.samples)
+            self.task = asyncio.create_task(self.decode())
+
+    async def decode(self):
+        try:
+            text = await portable.recognize_vulkan_final(as_wav(self.prefix, 16000))
+            return text, portable.asr_info.get()
+        except Exception:
+            return None, None  # The complete upload remains authoritative.
+
+    async def take(self, blob):
+        if not self.task:
+            return None
+        try:
+            pcm = blob[44:]
+            if (
+                len(pcm) % 2
+                or not pcm.startswith(self.samples)
+                or len(pcm) - len(self.prefix) > 32000
+                or as_wav(pcm, 16000) != blob
+                or last_voice(pcm[len(self.prefix) :])
+            ):
+                return None
+            text, info = await self.task
+            if text and info:
+                portable.asr_info.set(dict(info, early_asr=True))
+                return text
+        finally:
+            self.discard()
+
+
+def route(c):
+    if (
+        os.getenv("GNM_ANTICIPATE") != "1"
+        or c.provider != "polystrata"
+        or os.getenv("GNM_HERMES_PYTHON")
+        or os.getenv("GNM_LLM_KEY")
+        or os.getenv("GNM_LLM_URL", "").rstrip("/") != "http://127.0.0.1:8081/v1"
+        or not os.getenv("GNM_LLM_MODEL")
+    ):
+        return None
+    return ("portable", polystrata.endpoint(), os.environ["GNM_LLM_MODEL"])
+
+
+def settings(c):
+    return (
+        c.language,
+        c.web,
+        c.persona.strip(),
+        c.model,
+        c.fast_voice,
+        c.tts_engine,
+        c.fish_expression,
+    )
+
+
+def comparable(text):
+    # Only the space before a final ? or ! is typographic; keep the mark.
+    if text.endswith(("?", "!")):
+        return text[:-1].rstrip(" \u00a0\u202f") + text[-1]
+    return text
+
+
+class Draft:
+    def __init__(self, client, c, avatar, handle, transient):
+        self.client, self.cfg = client, c
+        self.provider = route(c)
+        self.thread = memory.scope(avatar, handle, self.provider) if handle else None
+        self.transient = transient
+        self.count = self.voiced = self.end = self.attempts = 0
+        self.text = ""
+        self.task = None
+        self.buffer = None
+        self.before = None
+
+    def discard(self):
+        if self.task:
+            self.task.cancel()
+            self.task = None
+        self.buffer = None
+
+    def feed(self, pcm):
+        # Read the same 20 ms windows as the Player, not elapsed network time.
+        if end := last_voice(pcm):
+            self.voiced = self.count + end
+            self.discard()
+        self.count += len(pcm) // 2
+        self.maybe_start()
+
+    def offer(self, text, end):
+        samples = round(end * 16000)
+        if samples <= self.end:
+            return
+        self.end = samples
+        if comparable(text) != comparable(self.text):
+            self.discard()
+            self.text = text
+        self.maybe_start()
+
+    def maybe_start(self):
+        if (
+            self.task
+            or self.attempts >= 2
+            or not self.voiced
+            or self.count - self.voiced < 6400
+            or self.end < self.voiced
+            or self.end > 160000
+            or len(self.text) >= 450
+            or len(self.text.split()) < 3
+            or self.thread in memory.active
+            or web_lookup.intent(self.text, self.cfg.web)
+        ):
+            return
+        self.attempts += 1
+        self.buffer = asyncio.Queue(maxsize=8)
+        self.before = None
+        self.failed = False
+        self.deadline = asyncio.timeout(12)
+        self.task = asyncio.create_task(
+            self.generate(self.text, self.buffer, self.deadline)
+        )
+
+    async def generate(self, text, buffer, deadline):
+        try:
+            async with deadline:
+                _, previous = (
+                    await asyncio.to_thread(memory.load, self.thread)
+                    if self.thread
+                    else self.transient.get(self.provider, (None, []))
+                )
+                if (
+                    self.buffer is not buffer
+                    or self.thread in memory.active
+                    or route(self.cfg) != self.provider
+                ):
+                    return
+                self.before = list(previous)
+                scratch = list(previous)
+                self.request_at = time.perf_counter()
+                first_ms = None
+                stream = polystrata.events(
+                    self.client,
+                    text,
+                    self.cfg.language,
+                    scratch,
+                    web=self.cfg.web,
+                    persona=self.cfg.persona.strip(),
+                    fast_voice=self.cfg.fast_voice,
+                    fish_expression=self.cfg.fast_voice
+                    and self.cfg.tts_engine == "fish"
+                    and self.cfg.fish_expression,
+                )
+                async with aclosing(stream):
+                    async for event in stream:
+                        if event["type"] == "complete" and not event.get("model"):
+                            break
+                        if first_ms is None:
+                            first_ms = round(
+                                (time.perf_counter() - self.request_at) * 1000
+                            )
+                            event = dict(event, draft_first_ms=first_ms)
+                        await buffer.put((event, scratch))
+                        if event["type"] == "complete":
+                            return
+        except Exception:
+            pass  # Failure is private; never suppress the authoritative request.
+        if self.buffer is buffer:
+            self.failed = True
+            await buffer.put(None)
+
+    async def confirmed(self, normal, history, final):
+        # The normal HTTP stream timeout takes over once the final is accepted.
+        if not self.task.done() and not self.deadline.expired():
+            self.deadline.reschedule(None)
+        spoken = False
+        try:
+            # Bound extra wait only until first content; do not time out a speaking turn.
+            first = True
+            while not self.failed:
+                try:
+                    async with asyncio.timeout(0.35 if first else None):
+                        item = await self.buffer.get()
+                except TimeoutError:
+                    self.discard()
+                    break
+                first = False
+                if item is None or self.failed:
+                    break
+                event, scratch = item
+                if event["type"] == "complete":
+                    # Persist the authoritative transcription, including its spacing.
+                    scratch[-2] = dict(scratch[-2], content=final)
+                    history[:] = scratch
+                if event["type"] == "speech":
+                    spoken = True
+                yield event
+                if event["type"] == "complete":
+                    return
+            if spoken:
+                raise ValueError("PolyStrata: response interrupted")
+            self.retry_at = time.perf_counter()
+            async with aclosing(normal):
+                async for event in normal:
+                    yield event
+        finally:
+            self.discard()
+
+    def matches(self, c, text, query):
+        return (
+            self.task is not None
+            and not query
+            and comparable(self.text) == comparable(text)
+            and route(c) == self.provider
+            and settings(c) == settings(self.cfg)
+        )

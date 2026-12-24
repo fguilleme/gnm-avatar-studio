@@ -14,8 +14,7 @@ def test_runtime_scope(tmp_path, monkeypatch):
     lib = tmp_path / ".venv/lib/python3.12/site-packages/nvidia"
     for sub in ("cublas", "cudnn", "cuda_runtime", "cuda_nvrtc"):
         (lib / sub / "lib").mkdir(parents=True)
-    cfg = manage.defaults()
-    cfg["whisper_device"] = "cuda"
+    cfg = dict(manage.defaults(), whisper_device="cuda", whisper_preview="shared")
     env = manage.environment(cfg)
     assert env["LD_LIBRARY_PATH"] == "/opt/driver"
     paths = manage.whisper_env(cfg, env)["LD_LIBRARY_PATH"].split(":")
@@ -48,6 +47,7 @@ def test_switch_only_after_probe(tmp_path, monkeypatch):
     cfg.update(
         whisper="turbo",
         whisper_device="cpu",
+        whisper_preview="shared",
         tts_model="s3-pro",
         tts_url="https://api.fish.audio/v1",
         tts_voice="voice_42",

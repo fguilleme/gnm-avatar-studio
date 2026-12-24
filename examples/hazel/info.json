@@ -1,29 +1,21 @@
 {
-  "id": "c0ffee00000040008000000000000001",
-  "name": "Hazel",
+  "id": "c0ffee00000040008000000000000000",
+  "name": "Hazel mi-long",
   "refined": true,
-  "fit_seconds": 74.96615973499138,
-  "build_seconds": 81.31697639304912,
-  "reused_fit": false,
+  "fit_seconds": 36.21772904397221,
+  "build_seconds": 39.81864014000166,
+  "reused_fit": true,
+  "peak_KiB": 7469792,
   "hair_fit": {
     "style": "crop",
-    "color": "#82381a",
+    "color": "#823819",
     "line": 5,
     "settings": {
-      "style": "crop",
-      "color": "#aa5029",
-      "ear": 75,
-      "fringe": 68,
-      "part": 49,
-      "direction": 40,
-      "volume": 87,
-      "spread": 3,
-      "wave": 6,
-      "highlights": 18,
-      "sweep": -20,
-      "density": 115,
-      "bangs": 42,
-      "fringeDirection": -33
+      "ear": 6,
+      "fringe": 0,
+      "part": 58,
+      "direction": 34,
+      "volume": 90
     },
     "estimate": {
       "length_class": "short",
@@ -34,22 +26,22 @@
         "direction": 34,
         "volume": 90
       },
-      "color": "#833f21",
+      "color": "#843f20",
       "texture": "straight",
-      "turn_score": 0.083,
+      "turn_score": 0.084,
       "evidence": "visible mask + gradient directions; inferred geometry",
       "cropped": false,
       "style": "crop"
     }
   },
   "diagnostics": 2,
-  "coverage": 0.0983333204671952,
+  "coverage": 0.09850094786677592,
   "tone": [
     217.0,
     161.5,
     133.0
   ],
-  "observed_hair": 35038,
+  "observed_hair": 34406,
   "observed_iris": true,
   "color_gains": [
     1.0,
@@ -57,32 +49,55 @@
     1.0
   ],
   "iris": [
-    0.16525216289202638,
-    0.14347195435286594,
-    0.10114516420959989
+    0.14799802298268516,
+    0.12752977781342206,
+    0.09626612306333969
   ],
   "fit_metrics": {
     "mode": "refined",
     "views": 1,
     "fast": {
-      "median_px": 3.3513400554656982,
-      "p90_px": 13.489013671875,
+      "median_px": 3.1997580528259277,
+      "p90_px": 13.012239456176758,
       "fx": 1536.0,
       "fy": 1536.0,
-      "seconds": 34.766991177981254
+      "seconds": 4.337961860990617
     },
     "refined": {
-      "median_px": 0.8513637185096741,
-      "p90_px": 2.3293297290802,
-      "fx": 1537.357421875,
-      "fy": 1536.3968505859375,
-      "seconds": 74.96615973499138
+      "median_px": 0.8436787724494934,
+      "p90_px": 2.2168445587158203,
+      "fx": 1540.3555908203125,
+      "fy": 1536.1156005859375,
+      "seconds": 36.21772904397221
     }
   },
-  "makeup": {
-    "shade": "rose",
-    "lips": 25,
-    "cheeks": 10,
-    "eyes": 16
-  }
+  "morphology": {
+    "Ovalness": 100.0,
+    "Angularity": 0.0,
+    "Facial fullness": 0.0,
+    "Lower face width": 0.0,
+    "Upper face width": 0.0,
+    "Width / height": 0.0,
+    "Cheek width": 0.0,
+    "Cheek volume": 0.0,
+    "Cheekbone height": 0.0,
+    "Cheekbone prominence": 0.0,
+    "Sub-cheek hollowing": 0.0,
+    "Lower cheek fullness": 0.0,
+    "Jaw width": -22.9,
+    "Mandibular prominence": 0.0,
+    "Jaw depth": 0.0,
+    "Jaw definition": 0.0,
+    "Chin width": 0.0,
+    "Chin height": -30.9,
+    "Chin projection": 74.1,
+    "Chin indentation": -42.4,
+    "Chin pointedness": 0.0,
+    "Chin roundness": -38.1,
+    "Upper lip fullness": 0.0,
+    "Philtrum length": -25.3
+  },
+  "parent": "163a4d0c83c7493c94469001a2508659",
+  "model": "GNM HEAD V4",
+  "topology": 17821
 }

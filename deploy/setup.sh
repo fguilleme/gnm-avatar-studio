@@ -6,6 +6,13 @@ cd "$(dirname "$0")/../.."
 exec 9>.setup.lock
 flock -n 9 || { echo 'Installation already in progress' >&2; exit 1; }
 [[ $# -le 1 ]] || exit 2
+fresh=0
+[[ -f config.json ]] || fresh=1
+if (( fresh )) && [[ ${GNM_SKIP_APT:-0} != 1 ]] && ! command -v vulkaninfo >/dev/null; then
+  sudo_cmd=()
+  if (( EUID != 0 )); then sudo_cmd=(sudo); fi
+  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends vulkan-tools
+fi
 ln -sfn app/deploy/manage.py gnm
 case ${1:---auto} in
   --auto) ./gnm init ;;
@@ -22,7 +29,19 @@ setting() { python3 -c 'import json,sys; print(json.load(open("config.json")).ge
 if [[ $(setting whisper_preview) == vulkan && ${GNM_SKIP_APT:-0} != 1 ]]; then
   sudo_cmd=()
   if (( EUID != 0 )); then sudo_cmd=(sudo); fi
-  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libvulkan-dev glslc spirv-headers
+  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libvulkan-dev glslc spirv-headers vulkan-tools
+fi
+PYTHONPATH=app python3 - <<'PY'
+from deploy import manage
+manage.require_whisper_hardware(manage.config())
+PY
+if (( fresh )) && [[ ${1:---auto} == --auto ]]; then
+  PYTHONPATH=app python3 - <<'PY'
+from deploy import manage
+notice = manage.whisper_auto_notice(manage.config())
+if notice:
+    print(notice, flush=True)
+PY
 fi
 source app/deploy/bootstrap.sh
 if [[ $(setting hermes) == True ]]; then
@@ -30,6 +49,14 @@ if [[ $(setting hermes) == True ]]; then
   (cd hermes && uv sync --frozen --python 3.14 --no-dev)
 fi
 llm=$(setting url)
+llm_engine=$(setting llm_engine)
+llm_engine=${llm_engine:-llama} # pre-engine local GGUF installations
+setup_gpu_llm() {
+  if [[ $llm_engine == strata ]]; then
+    checkout strata https://github.com/simplexai-labs/PolyStrata.git d729601e0ee36f772df3b39a35c6ef296f0e8745
+  fi
+  python3 app/deploy/inference.py
+}
 build_qwen=$(./gnm needs-qwen)
 accel=$(setting accel)
 source app/deploy/engines.sh

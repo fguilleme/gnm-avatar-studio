@@ -1,3 +1,4 @@
+import { TurnTiming } from "./turnTiming.ts";
 import { clamp, smooth, type Pose, type Weights } from "./motion.ts";
 import { speechCornerGain } from "./speech.ts";
 import { faces, gestures } from "./expressions.ts";
@@ -181,6 +182,7 @@ function sampleCue(cue: Cue, time: number, out: Weights) {
   return addLayer(out, cue.layer, time, u);
 }
 export class Reactions {
+  readonly timingLog = new TurnTiming();
   settings = { ...natural };
   server = true;
   semanticGesturesOnly = false;

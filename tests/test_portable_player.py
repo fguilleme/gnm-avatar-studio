@@ -14,6 +14,9 @@ def test_prepare_reactions(monkeypatch, tmp_path, mode, offline):
     monkeypatch.setenv("GNM_HORIZON_DIR", str(tmp_path))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1" if offline else "0")
     monkeypatch.setenv("GNM_TTS_KEY", "test-only")
+    # Isolate Horizon from hardware detection through the mocked subprocess.
+    monkeypatch.setenv("GNM_WHISPER_DEVICE", "cpu")
+    monkeypatch.setenv("GNM_WHISPER_PREVIEW", "shared")
     calls = []
     monkeypatch.setattr(manage, "probe_whisper", lambda c: None)
     monkeypatch.setattr(manage.sp, "run", lambda args, **kw: calls.append((args, kw)))

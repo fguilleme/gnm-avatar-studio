@@ -3,6 +3,7 @@
 import asyncio
 import os
 from .portable import agent_reply
+from . import fish_direction
 from contextlib import aclosing
 from datetime import date
 from urllib.parse import urlsplit
@@ -109,6 +110,8 @@ async def events(
     ani_model=None,
     web="auto",
     persona="",
+    fish_expression=False,
+    fast_voice=False,
 ):
     # Web excerpts must never enter a tool-enabled Ani agent. Use only its
     # selected, allowlisted local model on these turns, without agent memory.
@@ -137,6 +140,9 @@ async def events(
         system["content"] += " " + os.environ["GNM_PERSONA"]
     if persona:
         system["content"] += "\nPersona de cet avatar (rôle et style) : " + persona
+    if fish_expression:
+        system["content"] = system["content"].replace("sans balises, code", "sans code")
+        system["content"] += " " + fish_direction.instruction(language)
     user = {"role": "user", "content": text}
     prompt = user
     if not sources:
@@ -176,12 +182,24 @@ async def events(
         chat_template_kwargs={"enable_thinking": False},
     )
     phrases = []
+    direction = None
     started = False
     for attempt in range(2):
         try:
             use_agent = url and os.getenv("GNM_HERMES_PYTHON") and not sources
             async with aclosing(
-                _agent(base, body) if use_agent else _stream(client, base, body)
+                _agent(base, body)
+                if use_agent
+                else _stream(
+                    client,
+                    base,
+                    body,
+                    **(
+                        {"directed": fish_expression, "fast_voice": fast_voice}
+                        if fish_expression or fast_voice
+                        else {}
+                    ),
+                )
             ) as stream:
                 async for part in stream:
                     if part is None:
@@ -189,12 +207,16 @@ async def events(
                             started = True
                             yield {"type": "delta", "model": model}
                         continue
+                    if fish_expression:
+                        direction = fish_direction.parse(part, split_spoken)
+                        part = direction.text
                     # A trailing emoji or isolated punctuation is not a TTS turn.
                     # Keep digits: the speech normalizer expands them into words.
                     if not any(ch.isalpha() or ch.isdecimal() for ch in part):
                         continue
                     phrases.append(part)
-                    yield {"type": "speech", "text": part}
+                    if not fish_expression:
+                        yield {"type": "speech", "text": part}
             if not phrases:
                 raise NonVocal("PolyStrata: empty response")
             break
@@ -218,7 +240,10 @@ async def events(
     reply = " ".join(phrases)
     history.extend([user, {"role": "assistant", "content": reply}])
     del history[:-12]
-    yield {"type": "complete", "model": model, "reply": reply, "speech": reply}
+    answer = {"type": "complete", "model": model, "reply": reply, "speech": reply}
+    if direction:
+        answer["direction"] = direction
+    yield answer
 
 
 async def _agent(base, body):
@@ -231,19 +256,43 @@ async def _agent(base, body):
             yield part
 
 
-async def _stream(client, base, body):
+def first_clause(text):
+    # One early handoff, never one TTS request per comma. Avoid numbers,
+    # initials, abbreviations and unconfirmed quote annotations.
+    for boundary in re.finditer(
+        r"(?<=[^\W\d_])[,;](?=\s|$)|(?=\s+mais\s+[^\W\d_])", text, re.I
+    ):
+        part = text[: boundary.end()]
+        if (
+            len(part) >= 13
+            and len(part.split()) >= 3
+            and not re.search(r"[\[\]()]", part)
+        ):
+            return boundary.end()
+    return 0
+
+
+async def _stream(client, base, body, *, directed=False, fast_voice=False):
     url = endpoint()
     headers = {}
     if url:
+        templates = url == BASE + "/v1" or os.getenv("GNM_LLM_ENGINE") in (
+            "strata",
+            "vllm",
+            "sglang",
+        )
         body = {
             k: v
             for k, v in body.items()
             if k not in ("reasoning_effort", "chat_template_kwargs")
+            or (k == "chat_template_kwargs" and fast_voice and templates)
         }
         if key := os.getenv("GNM_LLM_KEY"):
             headers["Authorization"] = "Bearer " + key
     model = body["model"]
     buffer = ""
+    continuation = []
+    handed_off = False
     finished = False
     size = 0
     async with (
@@ -278,15 +327,42 @@ async def _stream(client, base, body):
                 size += len(piece)
                 if size > 4000:
                     raise ValueError("Reply too long")
-                complete, buffer = split_spoken(buffer + piece)
-                for part in complete:
-                    yield part
+                if directed:
+                    buffer += piece
+                else:
+                    complete, buffer = split_spoken(buffer + piece)
+                    for part in complete:
+                        if not fast_voice:
+                            yield part
+                        elif (
+                            not handed_off
+                            and len(part) >= 13
+                            and len(part.split()) >= 3
+                            and not re.search(
+                                r"(?:\b[A-ZÉ]|Mlle|Mme|Dr|Pr|etc|ex|p)\.$", part
+                            )
+                        ):
+                            yield " ".join([*continuation, part])
+                            continuation.clear()
+                            handed_off = True
+                        else:
+                            continuation.append(part)
+                    if fast_voice and not handed_off and (cut := first_clause(buffer)):
+                        yield " ".join([*continuation, buffer[:cut].strip()])
+                        continuation.clear()
+                        buffer = buffer[cut:]
+                        handed_off = True
             if choice.get("finish_reason"):
                 finished = choice["finish_reason"] == "stop"
                 break
     if not finished:
         raise ValueError("PolyStrata: response interrupted")
     if buffer.strip():
+        if directed:
+            yield buffer.strip()
+            return
         _, tail = split_spoken(buffer, final=True)
         if tail.strip():
-            yield tail.strip()
+            continuation.append(tail.strip())
+    if continuation:
+        yield " ".join(continuation)
