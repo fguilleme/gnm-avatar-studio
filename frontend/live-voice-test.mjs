@@ -64,3 +64,39 @@ voice.stop();
 console.log(
   "Live PCM: immediate schedule, gap clock, drained finish and abort OK",
 );
+// A provisional cue is available with the first measured mouth frames.
+{
+  const plans = [];
+  const preview = new LiveVoice(
+    ctx,
+    () => {},
+    () => {},
+    (s, c, p) => plans.push(p),
+  );
+  const opening = {
+    turn: 1,
+    segment: 0,
+    utterance_id: "opening",
+    attitude: "sad",
+    intensity: 0.5,
+    accents: [],
+  };
+  const frames = [{ start: 0, end: 0.1, family: "REST", weights: {} }];
+  preview.push("opening", chunk, opening);
+  preview.preview("opening", frames);
+  assert.equal(plans.length, 0);
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  assert.equal(plans[0], opening);
+  const final = {
+    ...opening,
+    accents: [{ start: 0, end: 0.1, attitude: "sad", intensity: 0.5 }],
+  };
+  preview.align(
+    { utterance_id: "opening", visemes: frames, version: 1 },
+    final,
+  );
+  assert.deepEqual(plans, [opening, final]);
+  preview.stop();
+  preview.preview("opening", frames);
+  assert.equal(plans.length, 2);
+}

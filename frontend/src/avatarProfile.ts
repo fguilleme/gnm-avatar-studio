@@ -1,10 +1,11 @@
-import type { Reactions } from "./reactions";
+import type { Reactions, Temperament } from "./reactions";
 
 export type Engine = { id: string; label: string; voices: string[] };
 export type Profile = {
   engine: string;
   voices: Record<string, string>;
   persona: string;
+  temperament: Temperament;
   choice: string;
   web: string;
   head: number;

@@ -21,7 +21,8 @@ link = "Le vétérinaire vient de me dire"
 topic = "Au fait, le courrier est sur la table."
 
 
-def run(b, base, good):
+def run(b, base, case):
+    good = case == "cured"
     p = b.new_page(viewport={"width": 390, "height": 844})
     # Do not let a slow screenshot submit a final turn, even in hands-free.
     p.add_init_script(
@@ -55,7 +56,6 @@ def run(b, base, good):
     ).click()
     p.wait_for_selector("meter", state="attached")
     p.wait_for_timeout(500)
-    case = "cured" if good else "loss"
     if REAL:
         with wave.open(str(out / (case + ".wav"))) as w:
             assert w.getparams()[:3] == (1, 2, 16000)
@@ -97,6 +97,25 @@ def run(b, base, good):
         for f in frames
         if f["active"] and f["phase"] == "listening" and 0 < f["t"] - start < length
     ]
+    if case == "nuances":
+        # Match actual WebGL samples to accepted revisions, not wall time:
+        # all three meanings reach the socket as the same broad attitude.
+        def segment(label):
+            event = next(
+                e for e in reactions if label in e["labels"] and e["intensity"] >= 0.35
+            )
+            assert event["attitude"] == "concerned"
+            return [f for f in live if f["revision"] == event["revision"]]
+
+        fear, disgust, shy = (segment(k) for k in ("fear", "disgust", "embarrassment"))
+        eye = max(f["eye"] for f in fear)
+        nose = max(f["nose"] for f in disgust)
+        glance = max(abs(f["gaze"]) for f in shy)
+        print("applied fear / disgust / embarrassment", eye, nose, glance)
+        assert eye > 0.35 and nose > 0.3 and glance > 0.15
+        assert not any(f["nose"] for f in fear)
+        assert all(f["smile"] < 0.01 and not f["gesture"].endswith("nod") for f in live)
+        return
     first = next(f for f in live if f["attitude"] == "concerned" and f["brow"] > 0.12)
     print(
         case,
@@ -111,9 +130,26 @@ def run(b, base, good):
     # The server may request a blink. Verify the actual head rotation after
     # the client has picked a beat, not merely the incoming reaction name.
     if not REAL:
+        waiting = [f for f in live if f["decision"] == "incomplete"]
+        assert any(abs(f["gaze"]) > 0.2 and f["neck"] < 0.1 for f in waiting)
+        assert any(f["neck"] > 1 for f in waiting)
+        print(
+            "outcome neck range",
+            min(f["neck"] for f in outcome),
+            max(f["neck"] for f in outcome),
+        )
+        if good:
+            assert any(f["neck"] < -0.5 and f["smile"] > 0.1 for f in outcome)
+        else:
+            assert any(f["neck"] > 3 and f["gazeY"] < -0.1 for f in outcome)
         nods = [f for f in live if f["gesture"].endswith("nod")]
         if good:
             assert any(f["attitude"] == "relieved" and f["pitch"] < -1.5 for f in nods)
+            assert any(f["closure"] > 0.8 and f["smile"] > 0.08 for f in nods)
+            mixed = [f for f in live if f["attitude"] == "relieved" and f["smile"] > 0.24]
+            print("residual concern under smile", max(f["brow"] for f in mixed))
+            assert any(f["brow"] > 0.09 for f in mixed)
+            assert any(f["brow"] < 0.02 for f in mixed)
         else:
             assert not nods
     if good:
@@ -159,8 +195,12 @@ if __name__ == "__main__":
                 ]
             )
         )
-        for good in (True, False):
-            end = "qu’il est guéri" if good else "qu’il ne pourra pas le sauver"
+        for case in ["cured", "loss"] if REAL else ["nuances", "cured", "loss"]:
+            end = (
+                "qu’il est guéri"
+                if case == "cured"
+                else "qu’il ne pourra pas le sauver"
+            )
 
             async def decode(self, snapshot, stamp, preview):
                 text = begin
@@ -170,6 +210,12 @@ if __name__ == "__main__":
                     text += " " + end
                 if stamp >= 6.8:
                     text += ". " + topic
+                if case == "nuances":
+                    text = "J’ai peur, il y a quelqu’un dans la maison !"
+                    if stamp >= 3.2:
+                        text += " Le lait était pourri, ça sent atrocement mauvais !"
+                    if stamp >= 5.6:
+                        text += " Et moi qui trouvais ça délicieux, quelle honte !"
                 await self.send("transcription.partial", text=text, audio_end=stamp)
                 return True
 
@@ -178,6 +224,6 @@ if __name__ == "__main__":
                 if REAL
                 else patch.object(live_audio.Preview, "decode", decode)
             ):
-                run(b, base, good)
+                run(b, base, case)
         b.close()
         assert not calls

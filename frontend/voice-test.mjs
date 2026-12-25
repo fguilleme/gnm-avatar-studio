@@ -39,6 +39,25 @@ timer.event("playing",{},6200);
 assert.equal(timer.delay,undefined);
 timer.event("avatar.select");assert.equal(timer.rows.length,0);
 
+const web = new TurnTiming();
+web.event("user.message", {}, 100);
+web.received("assistant.web.started", {kind_of_search:"search"}, 120);
+web.received("assistant.web.sources", {sources:[{url:"private"}]}, 470);
+assert.equal(web.rows.find(r=>r.label==="Web sources")?.ms, 350);
+assert.ok(!JSON.stringify(web).includes("private"));
+web.event("user.speech.started", {}, 500);
+web.received("assistant.web.unavailable", {message:"private"}, 510);
+assert.equal(web.rows.at(-1).label, "Web not run");
+assert.ok(!web.rows.some(r=>r.label==="Web search"));
+web.event("user.message", {}, 550);
+web.received("assistant.web.started", {}, 570);
+web.received("assistant.web.unavailable", {}, 600);
+assert.equal(web.rows.at(-1).label, "No sources");
+assert.equal(web.rows.at(-1).ms, 30);
+web.event("interrupt", {}, 650);
+web.received("assistant.web.sources", {}, 690);
+assert.equal(web.rows.at(-1).label, "Stopped");
+
 import { Speech } from "./src/speech.ts";
 const s = new Speech(),
   clock = { currentTime: 0.15, ended: false };
@@ -288,3 +307,42 @@ assert.equal(gate.feed(block(500)).kind, "start");
 let count = 1;
 while (count < 320 && gate.feed(block(1200)).kind !== "end") count++;
 assert(count < 300 && count > 200);
+// A delayed, attenuated loudspeaker must not start another turn. User onset
+// crosses a block boundary and must reach the preview and WAV exactly once.
+const { BargeIn } = await import("./src/bargeIn.ts");
+const monitor = new BargeIn();
+const tone = (hz, amp, at = 0) => Int16Array.from({ length: 3200 }, (_, i) =>
+  i < at ? 0 : Math.round(amp * Math.sin(2 * Math.PI * hz * i / 16000)));
+const silent = tone(0, 0);
+const playback = tone(385, 9000);
+for (let round = 0; round < 2; round++) {
+  monitor.reset();
+  const delayed = new Int16Array(3200);
+  for (let i=0;i<5;i++) {
+    for (let j=0;j<3200;j++) delayed[j] = !i && j<1123 ? 0 : -playback[(j+3200-1123)%3200]/2;
+    assert.equal(monitor.feed(delayed, playback), null);
+  }
+  assert.equal(monitor.feed(click,silent), null);
+  const first=tone(241,5000,1600);
+  assert.equal(monitor.feed(first,playback),null);
+  const second=tone(243,5500);
+  const kept=monitor.feed(second,playback);
+  assert.equal(kept.length,2);
+  assert.deepEqual(new Int16Array(kept[0]),first);
+  assert.deepEqual(new Int16Array(kept[1]),second);
+  gate.resume();
+  const start=gate.takeOver(kept);
+  assert.equal(start.kind,"start");
+  assert.deepEqual(start.frames,kept);
+  for(let i=0;i<6;i++)assert.equal(gate.feed(block()).kind,"voice");
+  const wav=await gate.feed(block()).wav.arrayBuffer();
+  assert.equal(wav.byteLength,44+9*6400);
+  assert.deepEqual(new Int16Array(wav,44,3200),first);
+}
+console.log("Barge-in: echo rejected, onset preserved, two turns OK");
+// A short interruption can reach threshold and finish within the same block.
+monitor.reset();
+assert.equal(monitor.feed(tone(241, 4000), silent), null);
+const shortEnd = tone(241, 4000);
+shortEnd.fill(0, 1280);
+assert.ok(monitor.feed(shortEnd, silent));

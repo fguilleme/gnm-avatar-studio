@@ -15,11 +15,27 @@ _PRIVATE = re.compile(
     r"|(?:\d[ .-]?){9}|[A-Za-z0-9_-]{32,}",
     re.I,
 )
+# Match only a command at the start of the final turn, never a quoted
+# instruction or arbitrary words from the middle of a conversation.
+_ONLINE = r"(?:(?:sur|dans) (?:le |l')?(?:web|net|internet|google)|en ligne)\b"
+_ACTION = (
+    r"(?:(?:re)?cherche[rs]?|vérifie[rs]?|regarde[rs]?|trouve[rs]?|voir|consulte[rs]?)"
+)
 _EXPLICIT = re.compile(
-    r"^(?:(?:s'il te plaît|peux[- ]tu|tu peux|pourrais[- ]tu|est-ce que tu peux)\s*,?\s*)?"
-    r"(?:(?:fais|faire|lance|lancer) une recherche (?:sur (?:le )?)?(?:web|internet|google)\b(?: sur )?|web\s*[:,-]|(?:re)?cherche[r]?\s*(?:-?moi\s+)?(?:(?:sur|dans) (?:le |l')?(?:web|net|internet|google)|en ligne)\b"
-    r"|(?:vérifie[r]?|regarde[r]?|va voir|trouve[r]?) (?:sur (?:le |l')?(?:web|net|internet|google)|en ligne)\b"
-    r"|(?:search|look up) (?:the web for |online )?|найди в интернете )\s*[:, -]*",
+    r"^(?:(?:bonjour|salut|alors|vas[- ]y|s'il te pla[iî]t|dis[- ]moi)[, ]+)*"
+    r"(?:(?!(?:je|ne|pas|sans|il|elle|on|tu|qui|répète|écris|comment)\b)"
+    r"(?-i:[A-ZÀ-ÖØ-Þ][^\W\d_'-]{1,30})(?:, | ))?"
+    r"(?:(?:est[- ]ce que )?(?:peux[- ]tu|tu peux|pourrais[- ]tu|tu pourrais)\b[, ]+"
+    r"|(?:je voudrais|j'aimerais) que tu |je te demande de )?(?:me )?(?:(?:va|aller) )?"
+    r"(?:(?:fai(?:s|re|sses)|lance[rs]?)(?:[- ]moi)? une recherche "
+    rf"(?:(?:{_ONLINE}|web\b|internet\b|google\b)(?: sur\b)?|sur\b)"
+    rf"|(?:dire ce que tu )?{_ACTION}(?:[- ]moi)? (?:{_ONLINE}|(?P<topic>.+?) {_ONLINE}$)"
+    r"|web\s*[:,-]|(?:search|look up) (?:the web for |online )?|найди в интернете )\s*[:, -]*",
+    re.I,
+)
+_NO_TOPIC = re.compile(
+    r"(?:sur|plus|rien|pour moi|ça|cela|ceci|là[- ]dessus|(?:à )?ce sujet|ce que je viens de dire|"
+    r"(?:et )?dis[- ]moi ce que tu trouves)",
     re.I,
 )
 _NEWS = re.compile(
@@ -76,24 +92,122 @@ _WEATHER = re.compile(
 )
 
 
+# Keep the subject first: engines may otherwise return calendar pages for
+# "date de ...". Tolerate a stray ASR consonant only inside this expression.
+_NAME = r"[^\W\d_][^\W\d_.'-]*(?:['-][^\W\d_]+)*"
+_PERSON = rf"{_NAME}(?: {_NAME}){{1,5}}?"
+_BIO_DATE = re.compile(
+    r"(?:(?:quelle est|c'est quoi) )?(?:la )?date "
+    rf"(?:de(?:v)? la mort|d[eu] décès|de naissance) (?:de |d')({_PERSON})",
+    re.I,
+)
+_BIO_STATUS = re.compile(
+    r"(?:(quand|à quelle date|à quel âge|en quelle année) )?"
+    rf"(?:est (morte?|décédée?|née?) ({_PERSON})|"
+    rf"({_PERSON}),? (?:(?:il|elle) )?est(?:[- ](?:il|elle))? "
+    r"(?:(?:toujours|encore|déjà|vraiment|bien) )?"
+    r"(vivante?|en vie|morte?|décédée?|née?)(?: quand)?)",
+    re.I,
+)
+_BIO_QUERY = re.compile(
+    rf"({_PERSON}) (?:date de (?:naissance|décès)|âge au décès|toujours en vie)"
+)
+
+
+def _biography(q, requested):
+    command = re.match(r"^(?:(?:re)?chercher?|vérifier?) ", q, re.I)
+    if command:
+        requested = True
+        q = q[command.end() :]
+    q = re.sub(r"^si ", "", q, flags=re.I)
+    if match := _BIO_DATE.fullmatch(q):
+        subject = match[1]
+        field = "naissance" if "naissance" in q[: match.start(1)].lower() else "décès"
+        return f"{subject} date de {field}"
+    if match := _BIO_STATUS.fullmatch(q):
+        subject = match[3] or match[4]
+        # Do not turn ordinary statements or pronouns into public searches.
+        if not (requested or match[1] or re.search(r"-il |-elle | quand$", q, re.I)):
+            return None
+        state = (match[2] or match[5]).lower()
+        if state.startswith(("vivant", "en vie")):
+            return f"{subject} toujours en vie"
+        if state.startswith("né"):
+            return f"{subject} date de naissance"
+        if (match[1] or "").lower() == "à quel âge":
+            return f"{subject} âge au décès"
+        return f"{subject} date de décès"
+    return None
+
+
+def _normalized(text):
+    s = " ".join(text.replace("’", "'").split()).strip(" .?!…")
+    return re.sub(r"[, ]+s'il te pla[iî]t$", "", s, flags=re.I)
+
+
+_REPEAT = re.compile(
+    r"(?:refais une recherche|relance la recherche|cherche (?:encore|à nouveau))"
+    r"(?: sur (?:internet|le web))?",
+    re.I,
+)
+
+
+def repeat_request(text):
+    return _REPEAT.fullmatch(_normalized(text)) is not None
+
+
+def resolve(text, mode, language):
+    query = intent(text, mode)
+    if query or not (_EXPLICIT.match(_normalized(text)) or repeat_request(text)):
+        return query, None
+    # Never guess a missing subject from history or bypass a privacy veto.
+    if mode == "off":
+        return None, {
+            "fr": "La recherche Internet est désactivée dans les réglages.",
+            "en": "Web search is disabled in settings.",
+            "ru": "Поиск в интернете отключён в настройках.",
+        }[language]
+    return None, {
+        "fr": "Je n’ai pas lancé de recherche. Quel sujet veux-tu vérifier, sans données personnelles ?",
+        "en": "I haven’t searched. What topic should I check, without personal details?",
+        "ru": "Я не запускала поиск. Уточни тему без личных данных.",
+    }[language]
+
+
 def intent(text, mode="auto"):
     # Never include history, partial ASR, avatar or system instructions in a query.
-    s = " ".join(text.replace("’", "'").split()).strip(" .?!…")
+    s = _normalized(text)
     if (
         mode == "off"
         or len(s) > 300
         or _PRIVATE.search(s)
         or re.search(
-            r"\b(?:sans (?:(?:re)?chercher|(?:faire (?:de |une )?|aller |consulter |utiliser )?(?:sur )?(?:le )?(?:web|internet|recherche|en ligne))|hors ligne|pas (?:de |sur )?(?:recherche|internet|le web)|ne (?:cherche|consulte|va) pas|no web)\b",
+            r"\b(?:sans (?:(?:re)?chercher|(?:faire (?:de |une )?|aller |consulter |utiliser )?(?:sur )?(?:le )?(?:web|internet|recherche|en ligne))|hors ligne|pas (?:de |sur )?(?:recherche|internet|le web)|ne (?:cherche|consulte|va|vérifie|regarde|fais) (?:pas|plus|rien)|no web)\b",
             s,
             re.I,
         )
     ):
         return None
+    if _REPEAT.fullmatch(s):
+        return None
     explicit = _EXPLICIT.match(s)
     if not explicit and mode == "manual":
         return None
-    q = s[explicit.end() :] if explicit else _LEAD.sub("", s)
+    if explicit:
+        q = explicit["topic"] or s[explicit.end() :].lstrip(". …")
+        q = re.sub(
+            r"^(?:pour (?:moi|savoir|trouver|vérifier)|sur) +", "", q, flags=re.I
+        )
+        if _NO_TOPIC.fullmatch(q) or _PERSONAL.search(q):
+            return None
+    else:
+        # Strip a vocative only before an actual question or polite request.
+        addressed = re.sub(
+            r"^[A-ZÀ-ÖØ-Þ][^\W\d_]*, (?=(?i:est-ce que|tu peux|peux-tu|donne-moi|quand|quelle) )",
+            "",
+            s,
+        )
+        q = _LEAD.sub("", addressed)
     if not explicit and _NEWS.search(q):
         q = _NEWS_ADDRESS.sub("", q)
     if not q or not any(c.isalpha() for c in q):
@@ -111,6 +225,9 @@ def intent(text, mode="auto"):
             re.I,
         ):
             return None
+    if terms := _biography(q, requested=bool(explicit or s != q or "?" in text)):
+        return "search", terms
+    if not explicit:
         if not (
             _REQUEST.match(q)
             or _FACT.match(q)
@@ -225,6 +342,10 @@ async def search(c, q, lang):
     base = os.getenv("GNM_SEARXNG", "").rstrip("/")
     if not base:
         return []
+    if lang == "fr":
+        # SearXNG can return unrelated hits for full spoken noun phrases.
+        # Keep names such as « Le Havre » and leave the Wikipedia query intact.
+        q = re.sub(r"^(?:[Ll]es? |[Ll]a |[Ll]')(?=[a-zà-öø-ÿ])", "", q)
     params = dict(
         q=q,
         format="json",
@@ -309,6 +430,7 @@ async def lookup(kind, q, lang):
     if lang not in ("fr", "en", "ru"):
         raise ValueError("Unknown language")
     providers = {"weather": [weather], "news": [news], "search": [wiki, search]}[kind]
+    bio = _BIO_QUERY.fullmatch(q) if kind == "search" and lang == "fr" else None
     async with httpx.AsyncClient(
         trust_env=False,
         follow_redirects=False,
@@ -321,7 +443,8 @@ async def lookup(kind, q, lang):
         async def bounded(fn):
             try:
                 async with asyncio.timeout(6):
-                    return await fn(c, q, lang)
+                    terms = bio[1] if bio and fn is wiki else q
+                    return await fn(c, terms, lang)
             except (
                 httpx.HTTPError,
                 TimeoutError,
@@ -355,7 +478,11 @@ async def lookup(kind, q, lang):
             body = clean(body, 600)
             if not public_link(url) or not title or not body:
                 continue
-            if (
+            if bio:
+                tokens = re.findall(r"\w+", (title + " " + body).casefold())
+                if not set(re.findall(r"\w+", bio[1].casefold())).issubset(tokens):
+                    continue
+            elif (
                 kind == "search"
                 and words
                 and len(

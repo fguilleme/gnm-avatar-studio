@@ -244,6 +244,41 @@ def test_timeout_and_cancel(monkeypatch):
         m.close()
 
 
+def test_appended_clause_is_not_a_repair_or_a_confirmation(real):
+    async def case():
+        sent = []
+
+        async def send(kind, **m):
+            sent.append(m)
+
+        first = "Je suis déçu du résultat."
+        second = "Je suis tellement fier de ma fille !"
+        client = Listener(real, send, "fr")
+        both = first + " " + second
+        for t, text in enumerate([first, first, both, both], 1):
+            assert client.offer(text, t) and client.task is not None
+            await client.task
+        assert sent[2]["attitude"] != "happy"
+        assert sent[3]["attitude"] == "happy" and not sent[3]["correction"]
+        assert client.offer(first + " Je suis déçu du résultat final.", 5)
+        assert client.task is not None
+        await client.task
+        assert sent[-1]["correction"] and sent[-1]["gesture"] == "none"
+        client.close()
+
+        # A long shared opening across two distinct clauses is not evidence
+        # that the first ASR guess was right, even when both are positive.
+        client = Listener(real, send, "fr")
+        another = second + " Je suis tellement fier de moi !"
+        for t, text in enumerate([second, another], 1):
+            assert client.offer(text, t) and client.task is not None
+            await client.task
+        assert sent[-1]["attitude"] == "attentive"
+        client.close()
+
+    asyncio.run(case())
+
+
 def test_first_hypothesis_cannot_smile_or_be_duplicated(real):
     async def case():
         sent = []

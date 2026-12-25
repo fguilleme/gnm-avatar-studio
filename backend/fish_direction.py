@@ -3,7 +3,38 @@
 import re
 from dataclasses import dataclass
 
+# Internal directions may share an existing voice cue; never forward
+# new model vocabulary verbatim to Fish.
+VOICE_CUES = {
+    "proud": "happy",
+    "tender": "",
+    "disappointed": "empathetic",
+    "grateful": "happy",
+    "admiring": "happy",
+    "amused": "happy",
+    "sad": "empathetic",
+    "thoughtful": "",
+    "hesitant": "",
+}
+LABELS = {
+    "proud": "pride",
+    "tender": "love",
+    "disappointed": "disappointment",
+    "grateful": "gratitude",
+    "admiring": "admiration",
+    "sad": "sadness",
+    "hesitant": "uncertainty",
+}
 TONES = {
+    "proud": "positive",
+    "tender": "positive",
+    "disappointed": "empathy",
+    "grateful": "positive",
+    "admiring": "positive",
+    "amused": "humor",
+    "thoughtful": "confident",
+    "hesitant": "confident",
+    "sad": "empathy",
     "empathetic": "empathy",
     "relieved": "relief",
     "curious": "question",
@@ -17,7 +48,8 @@ _VOICE_CUES = {
         "accueil, enthousiasme ou gratitude ; [empathetic] soutien face à une difficulté "
         "; [curious] intérêt, relance ou clarification ; [relieved] soulagement réel ; "
         "[surprised] surprise ; [neutral] uniquement pour une réponse purement factuelle. "
-        "Si le ton change, insère une seconde balise après la ponctuation. Ni explication "
+        "Nuance : [proud] fierté, [tender] tendresse, [disappointed] déception, "
+        "[grateful] merci, [admiring] admiration, [amused] amusement, [sad] tristesse, [thoughtful] réflexion, [hesitant] doute. Change seulement après la ponctuation, six passages maximum. Ni explication "
         "des balises ni autre formatage. Ne transforme pas un espoir ou une négation en "
         "bonne nouvelle."
     ),
@@ -25,7 +57,8 @@ _VOICE_CUES = {
         "Always start with your voice tag, even when previous replies have no tags: "
         "[empathetic] support or concern, [happy] joy or warm greeting, [relieved] real "
         "relief, [curious] interest, [surprised] surprise, [neutral] purely factual "
-        "information only. If your tone changes, add a second tag after punctuation "
+        "information only. Also [proud], [tender], [disappointed], [grateful], "
+        "[admiring], [amused], [sad], [thoughtful], [hesitant]. At most six parts; change only after punctuation "
         "before the new clause. No explanation or other formatting. Never treat hope or "
         "negation as good news."
     ),
@@ -34,7 +67,9 @@ _VOICE_CUES = {
         "нет: [empathetic] сочувствие или тревога, [happy] радость или тёплое "
         "приветствие, [relieved] настоящее облегчение, [curious] интерес, [surprised] "
         "удивление, [neutral] только для чисто фактических ответов. При смене тона "
-        "поставь вторую метку после знака препинания перед следующей частью. Никаких "
+        "меняй метку после знака препинания, до шести частей. Также [proud] гордость, "
+        "[tender] нежность, [disappointed] разочарование, [grateful] благодарность, "
+        "[admiring] восхищение, [amused] веселье, [sad] печаль, [thoughtful] размышление, [hesitant] сомнение. Никаких "
         "пояснений или другой разметки. Не принимай надежду или отрицание за хорошую "
         "новость."
     ),
@@ -60,7 +95,7 @@ _DOUBT = re.compile(
 )
 
 
-_MARK = re.compile(r"\[(empathetic|relieved|curious|happy|surprised|neutral)\]", re.I)
+_MARK = re.compile(r"\[(" + "|".join((*TONES, "neutral")) + r")\]", re.I)
 
 
 @dataclass(frozen=True)
@@ -70,6 +105,13 @@ class Direction:
     @property
     def text(self):
         return " ".join(part for _, part in self.parts)
+
+    def speech(self, normalize):
+        chunks = []
+        for tag, text in self.parts:
+            cue = VOICE_CUES.get(tag, tag) if tag in TONES else ""
+            chunks.append((f"[{cue}] " if cue else "") + normalize(text))
+        return " ".join(chunks)
 
     @property
     def caption(self):
@@ -87,11 +129,24 @@ def parse(raw, validate):
         if not phrase:
             continue
         tag = pieces[i - 1].lower() if i else ""
-        if tag not in TONES or (tag in ("relieved", "happy") and _DOUBT.search(phrase)):
-            tag = ""
-        if parts and (len(parts) >= 2 or parts[-1][1][-1] not in ",;.!?…:"):
+        if parts and (len(parts) >= 6 or parts[-1][1][-1] not in ",;.!?…:"):
             prev, chunk = parts.pop()
             parts.append((prev, chunk + " " + phrase))
         else:
             parts.append((tag, phrase))
-    return Direction(tuple(parts))
+    # Check the final merged clauses, including any untagged continuation.
+    return Direction(
+        tuple(
+            (
+                tag
+                if tag in TONES
+                and not (
+                    TONES[tag] in ("positive", "relief", "humor")
+                    and _DOUBT.search(text)
+                )
+                else "",
+                text,
+            )
+            for tag, text in parts
+        )
+    )

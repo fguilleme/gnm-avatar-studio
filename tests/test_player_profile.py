@@ -21,6 +21,18 @@ def client(tmp_path, monkeypatch):
     return TestClient(server.app, base_url="http://localhost")
 
 
+def test_temperament_is_optional_and_per_avatar(client):
+    data = client.get(URL).json()
+    assert data.get("temperament") == "balanced"
+    data.update(temperament="playful", persona="Astronome")
+    assert client.put(URL, json=data).is_success
+    assert client.get(URL).json() == {**data, "revision": 1}
+    assert client.get(URL.replace(A, B)).json()["temperament"] == "balanced"
+    assert (
+        client.put(URL, json=dict(revision=1, temperament="unknown")).status_code == 422
+    )
+
+
 def test_shared_profile(client, tmp_path):
     initial = client.get(URL)
     assert initial.status_code == 200 and "no-store" in initial.headers["cache-control"]

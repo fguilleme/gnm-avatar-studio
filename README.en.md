@@ -93,6 +93,8 @@ After restart, Player lists these names in order under Fish. The first is the de
 
 In Player, select PolyStrata without an agent, then start **Hands-free**. On supported configurations, **Settings → Voice → Low latency · Hands-free** is checked by default for a new avatar. Uncheck it to return to normal mode. It shortens the end-of-turn pause and plays audio before phonetic validation, so errors may be audible. **Stop** cancels the reply and microphone. Manual dictation is unchanged.
 
+To interrupt a reply, enable **Settings → Voice → Interrupt by speaking · Hands-free**, then start **Hands-free**. This option is off by default and remembered per avatar on this device. The microphone stays active during playback. The browser compares the microphone with playback locally and retains the beginning of your interruption. Use headphones if speaker echo causes false interruptions. **Stop** closes the microphone.
+
 Local French Qwen starts synthesis on the first usable sentence. Fish receives short single-language replies in one request to avoid gaps between sentences. Fish receives text and may bill you. **Expressive Fish** adds voice cues to captions but is not required for low latency. For a shared Vulkan preview and final decoder, choose [large-vulkan](#whisper-large-v3-on-gpu), not `turbo-vulkan`.
 
 ### Whisper Large V3 on GPU

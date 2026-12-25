@@ -7,6 +7,7 @@ const defaults: Profile = {
   engine: "",
   voices: {},
   persona: "",
+  temperament: "balanced",
   choice: "ani",
   web: "auto",
   head: 1,

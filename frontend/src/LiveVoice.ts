@@ -15,6 +15,8 @@ export class LiveVoice {
   private segments = new Map<string, Segment>();
   private sources = new Set<AudioBufferSourceNode>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  reference?: AudioNode;
+  readonly progressive: boolean;
   private next = 0;
   private active = "";
   private completed = false;
@@ -23,7 +25,9 @@ export class LiveVoice {
     start: (id: string) => void,
     finish: () => void,
     animate: (sheet: Sheet, clock: Clock, plan?: Plan) => void,
+    progressive = true,
   ) {
+    this.progressive = progressive;
     this.context = context;
     this.start = start;
     this.finish = finish;
@@ -38,7 +42,7 @@ export class LiveVoice {
     }
     return 0;
   }
-  push(id: string, bytes: Uint8Array) {
+  push(id: string, bytes: Uint8Array, plan?: Plan) {
     const ctx = this.context;
     if (ctx.state !== "running" || !bytes.length || bytes.length % 2)
       throw Error("Invalid live PCM");
@@ -53,12 +57,14 @@ export class LiveVoice {
         spans: [],
         sheet: { version: 1, utterance_id: id, visemes: [] },
         final: false,
+        plan,
       };
       this.segments.set(id, clip);
     }
     const src = ctx.createBufferSource();
     src.buffer = audio;
     src.connect(ctx.destination);
+    if (this.reference) src.connect(this.reference, 0, 1);
     const at =
       this.next >= ctx.currentTime && this.next
         ? this.next

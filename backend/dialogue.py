@@ -24,6 +24,7 @@ from . import classifier, polystrata, reactions, speech_api, web_lookup
 from .alignment import spoken_form
 from .control import Strict
 from .live_audio import Preview
+from .player_profile import Temperament
 from .speaker import Ticket
 from .speech_api import VOICES, create, stream_fr
 
@@ -45,6 +46,25 @@ class Performance(Strict):
     gaze: Literal["camera", "away"] = "camera"
     head_motion: Literal["natural", "small_nod"] = "natural"
     speaking_style: Literal["neutral", "warm", "soft"] = "neutral"
+
+
+_TONE = {
+    "gentle": (
+        "Réponds avec douceur. Reprends un détail concret de ce que tu viens d’entendre "
+        "plutôt qu’une formule de réconfort toute faite."
+    ),
+    "playful": (
+        "Si le sujet est léger, rebondis sur un détail avec une pointe de malice, "
+        "sans moquerie et dans la langue demandée. Face à une inquiétude, réponds "
+        "avec tact, sans plaisanterie ni injonction."
+    ),
+    "reserved": (
+        "Dans un échange personnel, réponds en une seule phrase courte, sans question "
+        "de relance ni exclamation. Reste sur un détail confié par la personne, "
+        "sans lui prêter une intention ni proposer d’explication non demandée. "
+        "Développe si la demande l’exige."
+    ),
+}
 
 
 class Command(Strict):
@@ -73,6 +93,7 @@ class Command(Strict):
     model: str | None = Field(default=None, max_length=150)
     tts_engine: str = Field(default="", max_length=32)
     persona: str = Field(default="", max_length=1600)
+    temperament: Temperament = "balanced"
     conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     avatar: str = Field(default="", max_length=32)
     status: Literal["playing", "paused", "ended", "error"] = "ended"
@@ -81,6 +102,14 @@ class Command(Strict):
     ] = "idle"
     performance: Performance | None = None
     utterance_id: str = Field(default="", max_length=40)
+
+    @property
+    def delivery(self) -> str:
+        persona = self.persona.strip()
+        tone = _TONE.get(self.temperament)
+        if not tone:
+            return persona
+        return f"{persona}\nÀ rôle inchangé : {tone}" if persona else tone
 
 
 def segments(text, lang="fr"):
@@ -297,6 +326,7 @@ async def conversation(ws):
     job = None
     avatar = handle = None
     transient = {}
+    last_search = None
     key = None
     pending = set()
     stream_enabled = False
@@ -369,13 +399,13 @@ async def conversation(ws):
                 key = None
 
         async def run(c, audio, send):
-            nonlocal key, listener
+            nonlocal key, listener, last_search
             start = time.perf_counter()
             stage = "Whisper" if audio else "Ani"
             tickets = []
             captured_turn = turn
             attempted = bool(draft and draft.attempts)
-            query = None
+            web_turn = False
             reserved = None
 
             def elapsed():
@@ -437,12 +467,25 @@ async def conversation(ws):
                 )
                 stage = "PolyStrata" if poly else "Ani"
                 await send("assistant.thinking", provider=c.provider)
-                query = web_lookup.intent(text, c.web)
-                if draft and not draft.matches(c, text, query):
+                query, notice = web_lookup.resolve(text, c.web, c.language)
+                previous_search, last_search = last_search, None
+                if (
+                    previous_search
+                    and c.web != "off"
+                    and web_lookup.repeat_request(text)
+                    and start - previous_search[0] < 120
+                    and previous_search[1] == (c.web, c.language)
+                ):
+                    # Repeat only previously submitted public terms, never history.
+                    query, notice = previous_search[2], None
+                    text = query[1]
+                web_turn = bool(query or notice)
+                if draft and not draft.matches(c, text, web_turn):
                     drop()
                 hits = []
-                notice = None
-                if query:
+                if notice:
+                    await send("assistant.web.unavailable", message=notice)
+                elif query:
                     kind, terms = query
                     await send("assistant.web.started", kind_of_search=kind)
                     try:
@@ -451,6 +494,7 @@ async def conversation(ws):
                     except Exception:
                         # Isolate third-party failures. CancelledError propagates.
                         hits = []
+                    last_search = (time.perf_counter(), (c.web, c.language), query)
                     if hits:
                         await send(
                             "assistant.web.sources",
@@ -469,7 +513,7 @@ async def conversation(ws):
                 # Search turns must not read or pollute a private dialogue.
                 thread = (
                     memory.scope(avatar, handle, provider)
-                    if handle and not query
+                    if handle and not web_turn
                     else None
                 )
                 if thread:
@@ -484,15 +528,15 @@ async def conversation(ws):
                     stage = "PolyStrata" if poly else "Ani"
                 else:
                     session, history = (
-                        (None, []) if query else transient.get(provider, (None, []))
+                        (None, []) if web_turn else transient.get(provider, (None, []))
                     )
                 answer = None
                 started = False
                 payload = dict(
                     # Ani accepts free text, not arbitrary system prompts or profile names.
                     message=(
-                        f"[Persona de l’avatar — rôle et style de réponse : {c.persona.strip()}]\n\n{text}"
-                        if c.persona.strip()
+                        f"[Persona de l’avatar — rôle et style de réponse : {c.delivery}]\n\n{text}"
+                        if c.delivery
                         else text
                     ),
                     profile="default",
@@ -594,12 +638,29 @@ async def conversation(ws):
                             raise prepared
                         progressive = fast and (remote or language == "fr")
                         if progressive:
+                            # Keep the first measured visemes expressive without
+                            # waiting for alignment or speculating about word times.
+                            async def announce(kind, **data):
+                                if (
+                                    ticket
+                                    and kind == "assistant.audio.chunk"
+                                    and data["offset"] == 0
+                                ):
+                                    data["expression"] = fast_voice.opening(
+                                        direction,
+                                        ticket,
+                                        captured_turn,
+                                        i,
+                                        data["utterance_id"],
+                                    )
+                                await send(kind, **data)
+
                             clip = await fast_voice.synthesize(
                                 chunk,
                                 language,
                                 c.voice,
                                 meta.emotion,
-                                send,
+                                announce,
                                 i,
                                 direction,
                             )
@@ -692,7 +753,7 @@ async def conversation(ws):
                                 c.language,
                                 history if poly else [],
                                 sources=hits,
-                                persona=c.persona.strip(),
+                                persona=c.delivery,
                                 **({"fast_voice": True} if fast else {}),
                                 **({"fish_expression": True} if expressive else {}),
                                 web=c.web,
@@ -758,10 +819,10 @@ async def conversation(ws):
                                     direction = (
                                         event.get("direction") if expressive else None
                                     )
-                                    if not poly and not query:
+                                    if not poly and not web_turn:
                                         session = event["session_id"]
                                     key = None
-                                    if not query:
+                                    if not web_turn:
                                         if thread:
                                             stage = "Conversation storage"
                                             # A disconnect cannot cancel a running SQLite write.
@@ -817,7 +878,7 @@ async def conversation(ws):
                 with suppress(RuntimeError, WebSocketDisconnect):
                     await send(
                         "conversation.error",
-                        **({"scope": "web_turn"} if query else {}),
+                        **({"scope": "web_turn"} if web_turn else {}),
                         message=str(exc.detail)
                         if isinstance(exc, HTTPException)
                         else str(exc)[:155]
@@ -897,6 +958,7 @@ async def conversation(ws):
                     await cancel()
                     turn += 1
                     transient.clear()
+                    last_search = None
                     avatar, handle = c.avatar, c.conversation_id
                     await send("avatar.selected", avatar=c.avatar)
                 elif c.type in ("user.message", "user.speech.started"):

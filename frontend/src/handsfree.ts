@@ -22,6 +22,13 @@ export class VoiceGate {
     this.locked = false;
     this.level = 0;
   }
+  // Playback monitoring already confirmed the onset. Do not run a second
+  // attack or lose the first syllable to the previous turn's lock.
+  takeOver(frames: ArrayBuffer[]): Decision {
+    this.resume();
+    this.recording = frames.slice();
+    return { kind: "start", frames };
+  }
   feed(block: ArrayBuffer): Decision {
     if (this.locked) return { kind: "wait" };
     if (block.byteLength !== 6400) throw Error("Invalid microphone frame");

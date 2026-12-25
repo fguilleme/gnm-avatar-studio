@@ -1,7 +1,17 @@
+import { animateSpeech, type Invitation } from "./speakingMotion.ts";
 import { TurnTiming } from "./turnTiming.ts";
 import { clamp, smooth, type Pose, type Weights } from "./motion.ts";
 import { speechCornerGain } from "./speech.ts";
 import { faces, gestures } from "./expressions.ts";
+import {
+  animateListening,
+  applyHesitation,
+  hesitationEnded,
+  type Hesitation,
+  ListeningRhythms,
+  listeningFace,
+  type ListeningBeat,
+} from "./listeningMotion.ts";
 export const natural = {
   enabled: true,
   listen: 1,
@@ -26,6 +36,7 @@ export type Plan = {
   attitude: string;
   intensity: number;
   accents: Accent[];
+  clipEnd?: number;
 };
 const valid = (x: any) =>
   x &&
@@ -46,7 +57,7 @@ export function readPlan(m: any, duration: number): Plan | undefined {
     !p.utterance_id ||
     p.utterance_id !== m.utterance_id ||
     !Array.isArray(p.accents) ||
-    p.accents.length > 2 ||
+    p.accents.length > 6 ||
     !range(duration, 0, 46)
   )
     return;
@@ -61,7 +72,7 @@ export function readPlan(m: any, duration: number): Plan | undefined {
       return;
     last = a.end;
   }
-  return p;
+  return { ...p, clipEnd: duration || undefined };
 }
 export const mix = (from: Weights, to: Weights, u: number, out: Weights) => {
   for (const k in out) out[k] = 0;
@@ -73,11 +84,20 @@ const scaled = (w: Weights, n: number) =>
 // Decision strength is not a second linear rig gain. Keep zero and full
 // scale fixed, but make the middle of the range legible on a phone. Keep
 // the original angles and let the measured articulation lead during speech.
-function facialTarget(name: string, strength: number, speaking = false) {
+function facialTarget(
+  name: string,
+  strength: number,
+  speaking = false,
+  style: Temperament = "balanced",
+) {
   const drive = strength + (speaking ? 0.6 : 1) * strength * (1 - strength);
   const target = scaled(faces[name], drive);
   for (const axis of ["pitch", "yaw", "roll"])
     if (target[axis]) target[axis] = faces[name][axis] * strength;
+  if (style === "reserved" && warmFaces.has(name)) {
+    for (const k of ["lip_corner_puller_l", "lip_corner_puller_r"])
+      if (target[k]) target[k] *= 0.66;
+  }
   return target;
 }
 const lengths: Record<string, number> = {
@@ -118,6 +138,23 @@ const adverse = new Set([
 // Only combine compatible, already-observed decisions. Each mask describes
 // what can survive the change, never a second gesture, jaw or head rotation.
 const brows = /brow_/;
+const cheeks = /^cheek_raiser_|^lid_tightener_/;
+const warmFaces = new Set([
+  "amused",
+  "relieved",
+  "happy",
+  "restrained",
+  "admiring",
+  "tender",
+  "proud",
+]);
+const worriedFaces = new Set([
+  "concerned",
+  "compassion",
+  "afraid",
+  "sad",
+  "disappointed",
+]);
 const upper = /brow_|^lid_tightener_|^cheek_raiser_/;
 const warmth = /brow_|^lid_tightener_|^cheek_raiser_|^lip_corner_puller_/;
 const compatible: Record<string, Record<string, RegExp>> = {
@@ -134,21 +171,28 @@ const compatible: Record<string, Record<string, RegExp>> = {
   compassion: { concerned: brows, curious: brows },
   surprised: { curious: brows },
 };
-type Layer = { name: string; start: number; delta: Weights; prior: Weights };
+type Layer = {
+  name: string;
+  start: number;
+  delta: Weights;
+  prior: Weights;
+  soften?: number;
+};
 function layer(
   primary: string,
   target: Weights,
   previous: string,
   prior: Weights,
   start: number,
+  mask = compatible[primary]?.[previous],
+  faceShare = 0.3,
 ): Layer | undefined {
-  const mask = compatible[primary]?.[previous];
   if (!mask) return;
   const delta: Weights = {};
   for (const k in prior) {
     if (!mask.test(k) || !prior[k]) continue;
     // Convex per-muscle blend, not a sum. The new intent stays dominant.
-    const share = k.startsWith("lip_") ? 0.18 : 0.3;
+    const share = k.startsWith("lip_") ? 0.18 : faceShare;
     delta[k] = share * (prior[k] - (target[k] || 0));
   }
   if (Object.keys(delta).length) return { name: previous, start, delta, prior };
@@ -165,9 +209,104 @@ function addLayer(
   if (!k) return "";
   for (const name in secondary.delta)
     out[name] = (out[name] || 0) + k * secondary.delta[name];
+  if (secondary.soften) {
+    const ease = 1 - 0.6 * k * secondary.soften;
+    if (out.roll) out.roll *= ease;
+    if (out.outer_brow_raiser_l) out.outer_brow_raiser_l *= ease;
+  }
   return secondary.name;
 }
+// Horizon can insert several weak observations between distress and relief.
+// Keep only the original brow target, never the displayed composite or text.
+type Concern = {
+  name: string;
+  brows: Weights;
+  start: number;
+};
+function remaining(concern: Concern, t: number) {
+  return 1 - smooth(clamp((t - concern.start - 3800) / 2200));
+}
+
+export const temperaments = {
+  balanced: "Balanced",
+  gentle: "Gentle",
+  playful: "Playful",
+  reserved: "Reserved",
+};
+export type Temperament = keyof typeof temperaments;
+
+// Colour a confirmed expression, never choose one. Both clocks are relative
+// to the original cue, so a revised transcript does not replay the gesture.
+function inflect(
+  pose: Weights,
+  style: Temperament,
+  face: string,
+  age: number,
+  strength: number,
+  side: number,
+) {
+  if (style === "balanced" || !strength) return;
+  const warm = warmFaces.has(face);
+  const serious = worriedFaces.has(face);
+  const arc = (at: number, up: number, release: number, down: number) =>
+    smooth(clamp((age - at) / up)) *
+    (1 - smooth(clamp((age - release) / down)));
+  const add = (key: string, value: number) => {
+    if (value) pose[key] = (pose[key] || 0) + strength * value;
+  };
+  if (style === "gentle" && (warm || serious)) {
+    // Soften the eyes before the cheeks rise. No smile on difficult news.
+    const soften = arc(60, 260, 440, 390);
+    const hold = arc(210, 310, 690, 440);
+    for (const s of ["l", "r"]) {
+      add("inner_brow_raiser_" + s, (serious ? 0.26 : 0.17) * soften);
+      add("eyes_closed_" + s, 0.17 * soften);
+      if (warm) add("cheek_raiser_" + s, 0.2 * hold);
+    }
+    add("roll", side * 2.8 * hold);
+    if (face === "restrained") add("neckLean", 1.95 * hold);
+  } else if (face === "restrained") {
+    // Own the glance for both received and spoken thanks. Do not stack
+    // a generic shy glance over the dip already used by Balanced.
+    if (style === "reserved") {
+      const dip = arc(60, 190, 480, 250);
+      for (const s of ["l", "r"]) {
+        add(s + "y", -0.34 * dip);
+        add(s + "x", side * 0.09 * dip);
+      }
+    } else {
+      // A fleeting smile in one cheek, without a wink or a laugh.
+      const aside = arc(80, 175, 315, 235);
+      for (const s of ["l", "r"]) add(s + "x", side * 0.25 * aside);
+      add("cheek_raiser_" + (side > 0 ? "l" : "r"), 0.22 * aside);
+    }
+  } else if (style === "playful" && light.has(face)) {
+    const near = side > 0 ? "l" : "r";
+    add("outer_brow_raiser_" + near, 0.42 * arc(25, 155, 290, 280));
+    add(
+      "lid_tightener_" + (side > 0 ? "r" : "l"),
+      0.32 * arc(115, 160, 370, 310),
+    );
+    add("roll", -side * 3.5 * arc(120, 280, 490, 380));
+  } else if (style === "reserved" && (warm || face === "curious")) {
+    // Look down briefly, then meet the other person's eyes again.
+    const glance = arc(40, 160, 295, 300);
+    for (const s of ["l", "r"]) {
+      add(s + "y", -0.29 * glance);
+      add(s + "x", side * 0.17 * glance);
+      add("lid_tightener_" + s, 0.16 * arc(300, 240, 560, 310));
+    }
+  }
+}
+const light = new Set(["amused", "happy", "proud", "admiring"]);
+
 type Cue = {
+  temperament: Temperament;
+  previousAccent?: string;
+  invitation?: Invitation;
+  movement: boolean;
+  variation: number;
+  end?: number;
   layer?: Layer;
   start: number;
   duration: number;
@@ -179,11 +318,21 @@ type Cue = {
 function sampleCue(cue: Cue, time: number, out: Weights) {
   const u = smooth(clamp((time - cue.start) / cue.duration));
   mix(cue.from, cue.to, u, out);
+  animateSpeech(out, cue, time, u);
+  inflect(
+    out,
+    cue.temperament,
+    cue.attitude,
+    (time - cue.start) * 1000,
+    u * clamp(cue.intensity / 0.55),
+    cue.variation % 2 ? -1 : 1,
+  );
   return addLayer(out, cue.layer, time, u);
 }
 export class Reactions {
   readonly timingLog = new TurnTiming();
   settings = { ...natural };
+  temperament: Temperament = "balanced";
   server = true;
   semanticGesturesOnly = false;
   get enabled() {
@@ -201,6 +350,11 @@ export class Reactions {
   labels = "";
   timing = "";
   private layer?: Layer;
+  private concern?: Concern;
+  private hesitation?: Hesitation;
+  private listening?: ListeningBeat;
+  private trace?: { label: string; start: number };
+  private rhythms = new ListeningRhythms();
   gesture = "none";
   reason = "";
   engine = "";
@@ -212,11 +366,14 @@ export class Reactions {
     this.rand = rand;
   }
   setRandom(rand: () => number) {
+    this.rhythms.reset();
     this.rand = rand;
   }
   configure(id: string) {
+    this.rhythms.reset();
     this.clear();
     this.settings = { ...natural };
+    this.temperament = "balanced";
     this.server = true;
     this.semanticGesturesOnly = false;
     this.engine = "";
@@ -261,13 +418,23 @@ export class Reactions {
   private gap = -1;
   private stamps = new Map<number, number>();
   private finalAt = 0;
+  private lastReading = "";
+  private stoppedAt = -Infinity;
   private releasingSpeech = false;
   private clip?: {
     clock: Pick<HTMLMediaElement, "currentTime" | "ended">;
     plan: Plan;
     cues: Cue[];
+    heard?: string;
+    join?: { at: number; from: Weights };
   };
   clear() {
+    this.trace = undefined;
+    this.lastReading = "";
+    this.concern = undefined;
+    this.hesitation = undefined;
+    this.listening = undefined;
+    this.side = 1;
     this.releasingSpeech = false;
     this.secondary = "";
     this.nuance = this.decision = this.labels = this.timing = "";
@@ -296,6 +463,10 @@ export class Reactions {
     this.phase = "armed";
   }
   begin(turn: number, typed = false) {
+    this.trace = undefined;
+    this.lastReading = "";
+    this.concern = undefined;
+    this.hesitation = undefined;
     if (typed) this.clear();
     this.turn = turn;
     this.bytes = 0;
@@ -307,6 +478,9 @@ export class Reactions {
     if (typed) this.finish();
   }
   finish(t = performance.now()) {
+    this.trace = undefined;
+    if (this.hesitation) this.hesitation.stop ??= t;
+    if (this.phase !== "thinking") this.stoppedAt = t;
     this.finalAt = t;
     this.phase = "thinking";
     this.revision = 0;
@@ -478,9 +652,132 @@ export class Reactions {
     this.timing = m.pair_ms
       ? `Queue ${Math.round(m.queue_ms ?? 0)} · Duo ${Math.round(m.pair_ms)} · Context ${Math.round(m.context_ms ?? 0)} ms`
       : "";
-    const same = m.attitude === this.attitude && t < this.until;
+    // Final transcription uses a fresh Listener and can repeat a reading
+    // without the partial's "confirmed" prefix. Accept its revision and
+    // diagnostics without reopening the mouth or restarting the attack.
+    const reading =
+      this.engine.startsWith("Horizon") && !m.correction
+        ? JSON.stringify([
+            m.attitude,
+            m.intensity,
+            this.decision.replace(/^confirmed /, ""),
+            m.labels ?? [],
+            m.nuance ?? "",
+          ])
+        : "";
     if (
+      m.phase === "thinking" &&
+      reading &&
+      reading === this.lastReading &&
+      this.listening &&
+      m.gesture === "none"
+    )
+      return true;
+    this.lastReading = m.phase === "listening" ? reading : "";
+    const same = m.attitude === this.attitude && t < this.until;
+    const face = listeningFace(
+      this.engine,
+      m.phase,
+      this.decision,
+      m.attitude,
+      m.intensity,
+      m.labels,
+    );
+    const memory = this.concern;
+    const waiting =
+      m.phase === "listening" &&
+      this.engine.startsWith("Horizon") &&
+      !m.correction &&
+      (m.attitude === "concerned" || m.attitude === "compassion") &&
+      [
+        "incomplete",
+        "tentative resolution",
+        "tentative current clause",
+        "tentative linked context",
+      ].includes(this.decision);
+    if (!waiting && (!face || m.correction || this.listening?.face !== face))
+      this.concern = undefined;
+    // Only an actual unfinished clause can interrupt eye contact. Tentative
+    // updates can preserve that hesitation, but must never trigger it again.
+    const h = this.hesitation;
+    if (
+      waiting &&
+      memory &&
+      this.decision === "incomplete" &&
+      this.settings.frequency > 0 &&
+      remaining(memory, t) &&
+      (!h || hesitationEnded(h, t))
+    ) {
+      this.hesitation = {
+        start: t,
+        side: this.side,
+        deadline: memory.start + 6000,
+      };
+    } else if (h && !waiting && h.stop === undefined) {
+      const answer = face === "relieved" || worriedFaces.has(face);
+      if (
+        m.correction ||
+        !answer ||
+        (h.outcome && face !== this.listening?.face)
+      )
+        h.stop = t;
+      else if (!h.outcome && t < h.deadline)
+        h.outcome = { at: t, relief: face === "relieved" };
+    }
+    const label = m.labels?.[0];
+    // These have opposite postures. A secondary guess must not reverse one.
+    const spark =
+      face === "happy" &&
+      !m.correction &&
+      (label === "surprise" || label === "excitement")
+        ? label
+        : undefined;
+    const newBeat =
       !same ||
+      face !== (this.listening?.face ?? "") ||
+      spark !== this.listening?.spark;
+    const trusted =
+      m.phase === "listening" && !m.correction && this.settings.frequency > 0;
+    const priorLabel =
+      trusted && this.trace && t - this.trace.start < 3200
+        ? this.trace.label
+        : undefined;
+    // A separate resolution can arrive without the fear label. Keep the
+    // dominant cue across its tentative reading, never the words themselves.
+    const afterScare = priorLabel === "fear" || priorLabel === "nervousness";
+    // Bridge only an expected tentative reading. A topic change, repair or
+    // negation consumes the trace; duplicates never extend its lifetime.
+    if (
+      trusted &&
+      ((face === "embarrassed" && label === "embarrassment") ||
+        (face === "concerned" && label === "caring") ||
+        (face === "afraid" && label === "fear") ||
+        (face === "hesitant" && label === "nervousness"))
+    ) {
+      if (this.trace?.label !== label) this.trace = { label, start: t };
+    } else if (!(
+      waiting &&
+      ((this.decision === "tentative resolution" && afterScare) ||
+        (this.decision === "tentative current clause" &&
+          ((priorLabel === "embarrassment" && label === "amusement") ||
+            (priorLabel === "caring" && label === "disapproval"))))
+    ))
+      this.trace = undefined;
+    let shade: ListeningBeat["shade"];
+    if (face === "amused" && priorLabel === "embarrassment")
+      shade = "embarrassed";
+    if (face === "skeptical" && priorLabel === "caring") shade = "caring";
+    if (
+      trusted &&
+      face === "relieved" &&
+      this.decision === "confirmed resolution" &&
+      (label === "fear" || label === "nervousness" || (!label && afterScare))
+    )
+      shade = "worried";
+    const removeShade = m.correction && this.listening?.shade;
+    if (
+      newBeat ||
+      removeShade ||
       Math.abs(this.strength - m.intensity) > 0.05 ||
       this.nuance !== (m.nuance ?? "")
     ) {
@@ -489,7 +786,35 @@ export class Reactions {
       const settled = t - this.at >= this.attack;
       this.at = t;
       this.from = { ...this.pose };
-      this.target = facialTarget(m.attitude, m.intensity);
+      if (removeShade && this.listening) this.listening.shade = undefined;
+      if (newBeat)
+        this.listening =
+          face && m.phase === "listening"
+            ? {
+                face,
+                shade,
+                start: t,
+                rhythm: m.correction
+                  ? "natural"
+                  : this.rhythms.next(face, this.rand),
+                side: this.side,
+                spark,
+                style: trusted ? this.temperament : "balanced",
+                movement: !m.correction && this.settings.frequency > 0,
+              }
+            : undefined;
+      this.target = facialTarget(
+        face || m.attitude,
+        m.intensity,
+        false,
+        trusted && face ? this.temperament : "balanced",
+      );
+      // Grief softens, but does not erase, the underlying concern.
+      if (face === "sad") {
+        const worry = facialTarget(m.attitude, m.intensity);
+        this.target.brow_lowerer_l = worry.brow_lowerer_l;
+        this.target.brow_lowerer_r = 0.78 * worry.brow_lowerer_r;
+      }
       // A simultaneous semantic nuance is part of the target itself, unlike
       // the fading carry-over from a previous clause. No extra gesture or jaw.
       if (this.nuance) {
@@ -546,6 +871,32 @@ export class Reactions {
           prior.start,
         );
       }
+      if (!m.correction && newBeat && worriedFaces.has(face)) {
+        this.concern = {
+          name: m.attitude,
+          start: t,
+          brows: Object.fromEntries(
+            Object.entries(this.target).filter(([key]) => brows.test(key)),
+          ),
+        };
+      }
+      if (
+        !this.layer &&
+        memory &&
+        !m.correction &&
+        face === "relieved" &&
+        newBeat &&
+        t - memory.start >= 330 &&
+        remaining(memory, t) > 0
+      ) {
+        this.layer = layer(
+          "relieved",
+          this.target,
+          memory.name,
+          scaled(memory.brows, remaining(memory, t)),
+          t / 1000,
+        );
+      }
       this.strength = m.intensity;
       this.attack = changing ? 330 : m.attack_ms;
     }
@@ -567,6 +918,7 @@ export class Reactions {
       // A word repair can preserve a resolution on both windows. Never
       // promote a reversed interpretation or the first optimistic partial.
       const warm =
+        this.listening?.shade !== "embarrassed" &&
         !caution &&
         m.intensity >= 0.35 &&
         ["current clause", "linked context", "resolution"].includes(reason) &&
@@ -602,6 +954,14 @@ export class Reactions {
         }
       }
     }
+    // The uneasy release already animates the lids. A second full blink
+    // would hide the gentle eye contact or the reserved glance.
+    if (
+      gesture === "slow_blink" &&
+      this.listening?.shade === "worried" &&
+      (this.listening.style === "gentle" || this.listening.style === "reserved")
+    )
+      gesture = "none";
     if (
       !corrected &&
       (!same ||
@@ -621,14 +981,27 @@ export class Reactions {
     plan: Plan | undefined,
     clock: Pick<HTMLMediaElement, "currentTime" | "ended">,
   ) {
-    if (
-      !this.enabled ||
-      (this.phase === "speaking" &&
-        this.clip?.plan.utterance_id === plan?.utterance_id)
-    )
-      return;
+    if (!this.enabled || (plan && plan.turn !== this.turn)) return;
+    if (this.phase === "speaking" && this.clip?.plan === plan) return;
+    const prior = this.clip;
+    const refining = prior && prior.plan.utterance_id === plan?.utterance_id;
+    // Only the visible trace of a trusted reading in this turn can colour
+    // an opening. Never resurrect a faded expression from its label.
+    const heard = refining
+      ? prior.heard
+      : this.phase === "thinking" && this.lastReading && plan?.segment === 0
+        ? this.listening?.face
+        : undefined;
+    const join = refining
+      ? { at: clock.currentTime, from: { ...this.pose } }
+      : undefined;
     this.releasingSpeech = false;
     this.phase = "speaking";
+    this.trace = undefined;
+    this.lastReading = "";
+    this.concern = undefined;
+    this.hesitation = undefined;
+    this.listening = undefined;
     this.secondary = "";
     this.nuance = this.decision = this.labels = this.timing = "";
     this.layer = undefined;
@@ -641,23 +1014,85 @@ export class Reactions {
     // Precompute each starting pose at its exact audio boundary, including
     // unfinished blends. This remains deterministic on pause, replay or seek.
     const leading = plan.accents[0]?.attitude === plan.attitude;
+    const variation = plan.turn + plan.segment;
+    const movement = this.settings.frequency > 0;
+    const temperament = movement ? this.temperament : "balanced";
     const cues: Cue[] = [
       {
         start: 0,
         duration: 0.24,
-        from: { ...this.pose },
-        to: leading ? {} : facialTarget(plan.attitude, plan.intensity, true),
+        end:
+          plan.attitude === "curious" && !plan.accents.length
+            ? plan.clipEnd
+            : undefined,
+        variation,
+        movement,
+        temperament,
+        from: refining ? prior.cues[0].from : { ...this.pose },
+        to: leading
+          ? {}
+          : facialTarget(plan.attitude, plan.intensity, true, temperament),
         attitude: leading ? "neutral" : plan.attitude,
         intensity: leading ? 0 : plan.intensity,
       },
     ];
+    const carry = (cue: Cue) => {
+      if (!heard || !cue.intensity) return;
+      const question = cue.attitude === "curious";
+      if (question) {
+        if (
+          !movement ||
+          !this.settings.listen ||
+          cue.intensity < 0.35 ||
+          cue.start > 0.45 ||
+          (cue.end !== undefined && cue.end - cue.start < 0.32)
+        )
+          return;
+      } else if (!["attentive", "thoughtful"].includes(cue.attitude)) return;
+      const from = cues[0].from;
+      const worried = worriedFaces.has(heard);
+      if (!worried && !warmFaces.has(heard)) return;
+      cue.layer = layer(
+        cue.attitude,
+        cue.to,
+        heard,
+        from,
+        0,
+        worried ? brows : cheeks,
+        question ? 0.42 : 0.3,
+      );
+      // Ease the questioning tilt in proportion to the remaining concern.
+      // Don't copy the listener's head motion or add a new gesture.
+      if (question && worried && cue.layer)
+        cue.layer.soften = clamp(
+          1.6 *
+            Math.max(from.inner_brow_raiser_r || 0, from.brow_lowerer_l || 0),
+        );
+    };
+    if (!leading) carry(cues[0]);
     for (const a of plan.accents) {
       const from: Weights = {};
       const prev = cues[cues.length - 1];
       sampleCue(prev, a.start, from);
-      const to = facialTarget(a.attitude, a.intensity, true);
+      const style = a.end - a.start >= 0.32 ? temperament : "balanced";
+      const to = facialTarget(a.attitude, a.intensity, true, style);
       cues.push({
         ...a,
+        temperament: style,
+        // The global plan isn't an aligned accent. Never infer proximity
+        // from the arrival time of two clips or an unverified end time.
+        previousAccent:
+          movement &&
+          cues.length > 1 &&
+          prev.end !== undefined &&
+          prev.end - prev.start >= 0.32 &&
+          a.start - prev.end <= 0.45 &&
+          prev.intensity >= 0.35 &&
+          a.intensity >= 0.35
+            ? prev.attitude
+            : undefined,
+        variation: variation + cues.length - 1,
+        movement,
         from,
         to,
         layer:
@@ -668,8 +1103,26 @@ export class Reactions {
             : undefined,
         duration: Math.max(0.16, Math.min(0.28, (a.end - a.start) * 0.8)),
       });
+      if (leading && cues.length === 2) carry(cues[1]);
     }
-    this.clip = { clock, plan, cues };
+    // A question before another accent isn't a handoff. Leave space for
+    // the opening reaction to fade before colouring the final words.
+    const last = cues[cues.length - 1];
+    if (
+      last.attitude === "curious" &&
+      last.intensity >= 0.35 &&
+      last.end !== undefined &&
+      last.end - last.start >= 2 &&
+      temperament !== "balanced"
+    ) {
+      // Curiosity alone is not a reason to tease. Require a light preceding
+      // accent or a confirmed, still-visible positive listening reaction.
+      const opening = cues[leading ? 1 : 0];
+      const context = last === opening ? last.layer?.name : last.previousAccent;
+      if (temperament !== "playful" || (context && light.has(context)))
+        last.invitation = temperament;
+    }
+    this.clip = { clock, plan, cues, join, heard };
   }
   // Normal playback drains gently. Explicit stops and avatar changes still
   // use clear() immediately, with no delayed callback to affect the next turn.
@@ -678,12 +1131,15 @@ export class Reactions {
     else this.clear();
   }
   end(t = performance.now()) {
+    this.lastReading = "";
+    this.concern = undefined;
+    this.hesitation = undefined;
     this.releasingSpeech = !!this.clip;
     this.secondary = "";
     this.nuance = this.decision = this.labels = this.timing = "";
     this.clip = undefined;
     this.phase = "thinking";
-    this.finalAt = -Infinity;
+    this.stoppedAt = this.finalAt = -Infinity;
     this.from = { ...this.pose };
     this.target = {};
     this.at = this.until = t;
@@ -733,12 +1189,100 @@ export class Reactions {
       this.attitude = cues[i].attitude;
       this.strength = cues[i].intensity;
       this.secondary = sampleCue(cues[i], sec, this.pose);
+      // A progressive sheet can arrive halfway through a clause. Join at
+      // the audible position instead of replaying the smile from time zero.
+      const join = this.clip.join;
+      if (join && sec >= join.at && sec < join.at + 0.16)
+        mix(
+          join.from,
+          { ...this.pose },
+          smooth((sec - join.at) / 0.16),
+          this.pose,
+        );
     } else {
       const u = smooth(clamp((t - this.at) / this.attack));
       mix(this.from, this.target, u, this.pose);
+      if (this.listening)
+        animateListening(
+          this.pose,
+          this.target,
+          this.listening,
+          t,
+          this.at,
+          this.attack,
+          u,
+        );
+      if (
+        this.listening?.movement &&
+        !this.listening.shade &&
+        !this.listening.spark
+      )
+        inflect(
+          this.pose,
+          this.temperament,
+          this.listening.face,
+          t - this.listening.start,
+          u * clamp(this.strength / 0.55),
+          this.listening.side,
+        );
       this.secondary = addLayer(this.pose, this.layer, t / 1000, u);
       const fade = 1 - smooth(clamp((t - this.until) / this.release));
-      for (const key in this.pose) this.pose[key] *= fade;
+      // Keep the existing attack and the exact release level at mic stop.
+      // Let the lips go on time; only the cheeks or brows trail the phrase.
+      const stopped = this.stoppedAt;
+      const beat =
+        this.phase === "thinking" && this.lastReading && this.listening;
+      const warm = beat && warmFaces.has(beat.face);
+      const worried = beat && worriedFaces.has(beat.face);
+      const trail =
+        warm || worried
+          ? (1 - smooth(clamp((stopped - this.until) / this.release))) *
+            (1 -
+              smooth(
+                clamp(
+                  (t - Math.max(stopped, this.until)) / (warm ? 1480 : 1870),
+                ),
+              ))
+          : 0;
+      for (const key in this.pose) {
+        const linger =
+          (warm && cheeks.test(key)) || (worried && brows.test(key));
+        this.pose[key] *= linger ? Math.max(fade, trail) : fade;
+      }
+      // Crossfade the thinking preset's frown and glance, not the reaction
+      // itself. Explicit pose controls still have priority on each axis.
+      if (warm && trail && p.state === "thinking") {
+        const ease =
+          1 -
+          0.8 * trail * Math.min(gain, 1) * smooth(clamp((t - stopped) / 240));
+        for (const key in o) {
+          if (!o[key] || key in p.weights) continue;
+          if (
+            /^(brow_lowerer_|outer_brow_raiser_|lip_pressor_|mouth_left$|dimpler_r$)/.test(
+              key,
+            ) ||
+            ((key === "lx" || key === "rx") && !p.lx && !p.rx) ||
+            ((key === "ly" || key === "ry") && !p.ly && !p.ry)
+          )
+            o[key] *= ease;
+        }
+      }
+      // A low floor under the natural release, not a held frown. It can
+      // only decay, even if an unfinished sentence is reported repeatedly.
+      if (this.concern) {
+        const trace = this.concern;
+        const release =
+          this.phase === "listening"
+            ? 1
+            : 1 - smooth(clamp((t - this.stoppedAt) / 300));
+        const weight = release * remaining(trace, t);
+        const strength = weight * 0.44 * smooth(clamp((t - trace.start) / 500));
+        for (const key in trace.brows)
+          this.pose[key] = Math.max(
+            this.pose[key] || 0,
+            strength * trace.brows[key],
+          );
+      }
     }
     const apply = (
       w: Weights,
@@ -751,7 +1295,12 @@ export class Reactions {
         if (
           !w[key] ||
           key in p.weights ||
-          (voicePose && /^(jaw|tongue|lip_(?!corner))/.test(key))
+          (voicePose &&
+            /^(jaw|mouth_|tongue|chin_|upper_lip_|lower_lip_|lip_(?!corner))/.test(
+              key,
+            )) ||
+          ((p.lx || p.rx) && /^(lx$|rx$|eyes_look_(left|right)_)/.test(key)) ||
+          ((p.ly || p.ry) && /^(ly$|ry$|eyes_look_(up|down)_)/.test(key))
         )
           continue;
         let v = w[key] * k;
@@ -771,6 +1320,10 @@ export class Reactions {
           key.startsWith("lip_corner")
         )
           v *= speechCornerGain;
+        if (key === "neckLean" || key === "breath") {
+          if (p.pitch || !head) continue;
+          v *= Math.min(1, head);
+        }
         if (key === "roll" || key === "pitch" || key === "yaw") {
           if (p[key]) continue;
           v = w[key] * headGain * head * (key === "roll" ? side : 1);
@@ -816,6 +1369,20 @@ export class Reactions {
       motionGain * (1 - recoil),
       (gain - motionGain) * (1 - recoil),
     );
+    if (
+      this.hesitation &&
+      !hesitationEnded(this.hesitation, t) &&
+      this.settings.frequency > 0 &&
+      !voicePose
+    )
+      applyHesitation(
+        o,
+        p,
+        this.hesitation,
+        t,
+        motionGain * (1 - recoil),
+        head,
+      );
     if (name === "none") return;
     const duration = gestureDuration(name),
       u = elapsed / duration;

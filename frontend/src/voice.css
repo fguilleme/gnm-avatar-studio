@@ -181,6 +181,19 @@
 .talktop details:not([open]) .dismiss {
   display: none;
 }
+.talk .web-status,
+.talk .web-host {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c1cdd3;
+}
+.talk .web-status[data-empty="true"] {
+  color: #ffce90;
+}
+.talk .web-host {
+  color: #bef6cd;
+}
 .talk .web-sources {
   margin: 0 0 6px;
   padding: 0 12px;
@@ -192,6 +205,18 @@
   overflow: auto;
   max-height: 20dvh;
   pointer-events: auto;
+  overscroll-behavior: contain;
+}
+.talk .web-sources summary {
+  position: sticky;
+  top: 0;
+  background: #13181d;
+}
+/* Keep the caption reader mounted and measured behind the open source list. */
+.talk:has(.web-sources[open]) .caption-box {
+  visibility: hidden;
+  position: absolute;
+  inset-inline: 0;
 }
 .talk .web-sources summary,
 .talk .web-sources a {

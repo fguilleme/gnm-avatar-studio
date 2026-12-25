@@ -69,6 +69,8 @@ Après redémarrage, le Player affiche ces noms dans l’ordre pour Fish. La pre
 
 Avec PolyStrata sans agent et une voix Qwen française ou Fish, **Player → Settings → Voice → Low latency · Hands-free** est cochée par défaut. Démarrez **Hands-free** pour ouvrir le microphone. La lecture précède la validation phonétique. Les balises Fish sont facultatives et la voix distante reste facturable. Aucune modification du moteur installé n’est nécessaire. L’anticipation de Whisper pendant le silence exige en plus le [profil Vulkan partagé](#whisper-large-v3-sur-gpu) : choisissez `large-vulkan`, pas `turbo-vulkan`.
 
+Pour couper la parole à l’avatar, cochez **Settings → Voice → Interrupt by speaking · Hands-free**, puis démarrez **Hands-free**. Cette option est désactivée par défaut et mémorisée par avatar sur cet appareil. Le micro reste actif pendant la réponse. Le navigateur compare localement le micro à la voix diffusée et conserve le début de votre intervention. Si le haut-parleur déclenche de fausses interruptions, utilisez des écouteurs. **Stop** ferme le micro.
+
 ### Whisper Large V3 sur GPU
 
 À la première installation, le mode automatique cherche un GPU NVIDIA (CUDA), puis un GPU AMD ou Intel (Vulkan, français). Sur ces parcours, **Whisper Large v3 complet** traite les aperçus et la transcription finale. Sans GPU compatible détecté, le mode automatique signale le passage à `small` sur CPU. `GNM_ACCEL` règle la compilation de llama.cpp et de Qwen TTS, pas Whisper.

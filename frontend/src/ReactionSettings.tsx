@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
-import { expressive, maxGain, natural, type Reactions } from "./reactions";
+import {
+  expressive,
+  maxGain,
+  natural,
+  type Reactions,
+  type Temperament,
+} from "./reactions";
 import { ReactionDebug } from "./ReactionDebug";
 export function ReactionSettings({
   rx,
+  temperament,
   id,
   onChange,
 }: {
   rx: Reactions;
+  temperament: Temperament;
   id: string;
   onChange: (value: typeof natural) => void;
 }) {
@@ -104,7 +112,13 @@ export function ReactionSettings({
       </button>
       <a
         aria-label="Expression studio · simulation"
-        href={"/player?talk=1&demo=1&id=" + id}
+        href={
+          "/player?talk=1&demo=1&id=" +
+          id +
+          (temperament && temperament !== "balanced"
+            ? "&temperament=" + temperament
+            : "")
+        }
       >
         Simulate reactions →
       </a>

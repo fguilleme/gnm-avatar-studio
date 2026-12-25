@@ -280,6 +280,69 @@ def test_automatic_web_waits_for_final(monkeypatch, tmp_path):
     asyncio.run(check())
 
 
+def test_web_final_discards_non_web_draft(monkeypatch, tmp_path):
+    calls, audio, searches = [], [], []
+    final = "Léa, va chercher sur Internet les anneaux de Saturne"
+    wire(monkeypatch, tmp_path, calls, audio, final)
+
+    async def lookup(kind, terms, language):
+        searches.append((kind, terms, language))
+        return []
+
+    monkeypatch.setattr(dialogue.web_lookup, "lookup", lookup)
+
+    async def check():
+        cfg = dict(CFG, web="auto")
+        ws, task = await start(cfg)
+        try:
+            await wait(lambda: calls)
+            assert not searches and not audio
+            reply = await submit(ws, cfg)
+            assert searches == [("search", "les anneaux de Saturne", "fr")]
+            assert "pas pu vérifier" in reply
+            assert calls == [PHRASE] and history() == []
+            assert [a[0] for a in audio] == [reply.replace("’", "'")]
+        finally:
+            await finish(ws, task)
+
+    asyncio.run(check())
+
+
+def test_reserved_style_leaves_room_for_the_other_speaker():
+    cfg = dialogue.Command(seq=1, type="user.message", **CFG)
+    assert cfg.delivery == CFG["persona"]
+    quiet = cfg.model_copy(update={"temperament": "reserved"})
+    assert "une seule phrase" in quiet.delivery
+    assert "sans question" in quiet.delivery
+    assert quiet.persona == cfg.persona
+
+
+def test_temperament_changes_delivery_not_the_user_turn(monkeypatch, tmp_path):
+    calls, audio = [], []
+    wire(monkeypatch, tmp_path, calls, audio)
+
+    async def stream(client, base, body):
+        system, user = body["messages"]
+        assert user == {"role": "user", "content": PHRASE}
+        calls.append(system["content"])
+        yield "Bleu."
+
+    monkeypatch.setattr(dialogue.polystrata, "_stream", stream)
+
+    async def check():
+        ws, task = await start(dict(CFG, temperament="gentle"))
+        try:
+            await wait(lambda: calls)
+            assert await submit(ws, dict(CFG, temperament="playful")) == "Bleu."
+            assert len(calls) == 2 and len(audio) == 1
+            assert all(CFG["persona"] in prompt for prompt in calls)
+            assert "douceur" in calls[0] and "malice" in calls[1]
+        finally:
+            await finish(ws, task)
+
+    asyncio.run(check())
+
+
 def test_changed_settings(monkeypatch, tmp_path):
     calls, audio = [], []
     wire(monkeypatch, tmp_path, calls, audio)

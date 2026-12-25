@@ -83,6 +83,7 @@ def test_native_fast_voice(monkeypatch, engine, expressive):
             tts_engine=engine,
             fast_voice=True,
             fish_expression=expressive,
+            reactions=True,
         )
         raw = (
             "[happy] Bravo, ça y est ! [curious] C'est dans quel domaine, ce poste ?"
@@ -98,6 +99,13 @@ def test_native_fast_voice(monkeypatch, engine, expressive):
         )
         calls = []
         sent = []
+        from backend.classifier import Decision
+
+        class Quiet:
+            async def classify(self, *args):
+                return Decision()
+
+        monkeypatch.setattr(dialogue.classifier, "get_classifier", Quiet)
         transport = provider(monkeypatch, raw, calls)
         for mod in (speech_api, voice):
             monkeypatch.setattr(mod, "REMOTE_TTS", speech_api.FISH)
@@ -151,6 +159,13 @@ def test_native_fast_voice(monkeypatch, engine, expressive):
             await finish(ws, task)
         assert ws.events[-1]["type"] == "assistant.audio.completed", ws.events[-1]
         assert sent == [raw]
+        chunks = [e for e in ws.events if e["type"] == "assistant.audio.chunk"]
+        plan = chunks[0].get("expression")
+        assert plan and not plan["accents"]
+        assert plan["utterance_id"] == chunks[0]["utterance_id"]
+        assert plan["turn"] == chunks[0]["turn"] and plan["segment"] == 0
+        assert plan["attitude"] == ("happy" if expressive else "attentive")
+        assert "expression" not in chunks[1]
         assert ("[happy]" in calls[0]["messages"][0]["content"]) == expressive
         completed = next(
             e for e in ws.events if e["type"] == "assistant.response.completed"
@@ -167,3 +182,59 @@ def test_native_fast_voice(monkeypatch, engine, expressive):
         ]
 
     asyncio.run(go())
+
+
+def test_affection_pride_and_disappointment_follow_the_spoken_words():
+    from backend import fish_direction as fd, fast_voice
+
+    for language in ("fr", "en", "ru"):
+        for tag in ("proud", "tender", "disappointed"):
+            assert f"[{tag}]" in fd.instruction(language)
+    raw = "[disappointed] Dommage. [proud] Bravo ! [tender] Je tiens à toi."
+    d = fd.parse(raw, polystrata.split_spoken)
+    assert d.text == "Dommage. Bravo ! Je tiens à toi."
+    assert d.speech(str.strip) == "[empathetic] Dommage. [happy] Bravo ! Je tiens à toi."
+    words = [
+        dict(text=x, start=i, end=i + 0.8)
+        for i, x in enumerate("Dommage Bravo Je tiens à toi".split())
+    ]
+    opening = fast_voice.opening(d, None, 1, 0, "x")
+    assert opening["attitude"] == "disappointed" and not opening["accents"]
+    clip = dict(utterance_id="x", duration=6, words=words)
+    plan = fast_voice.expression(d, "fr", clip, 1, 0)
+    assert [(a["start"], a["attitude"]) for a in plan["accents"]] == [
+        (0, "disappointed"),
+        (1, "proud"),
+        (2, "tender"),
+    ]
+    for tag in ("proud", "tender"):
+        denied = fd.parse(f"[{tag}] Je ne sais pas.", polystrata.split_spoken)
+        assert denied.caption == denied.text == denied.speech(str.strip)
+
+
+def test_finer_direction_uses_only_existing_voice_controls():
+    from backend import fish_direction as fd, fast_voice
+
+    raw = "[thoughtful] Bon. [admiring] Magnifique ! [amused] Bravo !"
+    d = fd.parse(raw, polystrata.split_spoken)
+    assert d.text == "Bon. Magnifique ! Bravo !"
+    assert d.caption == raw
+    assert d.speech(str.strip) == "Bon. [happy] Magnifique ! [happy] Bravo !"
+    words = [
+        dict(text=x, start=i, end=i + 0.8)
+        for i, x in enumerate(["Bon", "Magnifique", "Bravo"])
+    ]
+    plan = fast_voice.expression(
+        d, "fr", dict(utterance_id="a", duration=3, words=words), 1, 0
+    )
+    assert [a["attitude"] for a in plan["accents"]] == [
+        "thoughtful",
+        "admiring",
+        "amused",
+    ]
+    for tag in ("amused", "grateful", "admiring", "happy"):
+        d = fd.parse(f"[{tag}] Je ne sais pas.", polystrata.split_spoken)
+        assert d.caption == d.text == d.speech(str.strip)
+    # An untagged continuation must not bypass the uncertainty veto.
+    d = fd.parse("[happy] Bravo [neutral] si tu y arrives.", polystrata.split_spoken)
+    assert d.caption == d.text

@@ -1,3 +1,4 @@
+import { TemperamentSelect } from "./TemperamentSelect";
 import { PersonaEditor } from "./PersonaEditor";
 import { PanelJumps } from "./PanelJumps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import { speech } from "./speech";
 import { conversationId, selection, type Engine } from "./avatarProfile";
 import { usePlayerProfile } from "./usePlayerProfile";
 import { Mic } from "lucide-react";
+import { BargeIn } from "./bargeIn";
 import { VoiceGate } from "./handsfree";
 import { readPlan, type Plan } from "./reactions";
 import { ReactionSettings } from "./ReactionSettings";
@@ -24,6 +26,33 @@ import type { Avatar } from "./main";
 import type { View } from "./Stage";
 import "./voice.css";
 import previewURL from "./mic-worklet.js?url&no-inline";
+type WebSource = { title: string; url: string; host: string };
+function sourceLinks(sources: unknown): WebSource[] {
+  const links = new Map<string, WebSource>();
+  if (!Array.isArray(sources)) return [];
+  for (const source of sources) {
+    if (typeof source?.url !== "string" || typeof source.title !== "string")
+      continue;
+    try {
+      const url = new URL(source.url);
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        links.has(url.href)
+      )
+        continue;
+      links.set(url.href, {
+        title: source.title,
+        url: url.href,
+        host: url.hostname.replace(/^www\./, ""),
+      });
+    } catch {
+      // A malformed result must not prevent playback or microphone rearming.
+    }
+  }
+  return [...links.values()];
+}
 const labels = {
   idle: "Ready",
   listening: "Listening",
@@ -84,6 +113,13 @@ export default function Talk({
     mood = useRef({ emotion: "neutral", intensity: 0.38 });
   const [connected, O] = useState(false),
     [auto, setAuto] = useState(false),
+    [barge, setBarge] = useState(() => {
+      try {
+        return localStorage.getItem("barge:" + id) === "on";
+      } catch {
+        return false;
+      }
+    }),
     [active, R] = useState(false),
     [text, T] = useState(""),
     [{ caption, fromUser }, setCaption] = useState({
@@ -113,11 +149,13 @@ export default function Talk({
     voice: selected.voice,
     tts_engine: engine,
     persona: profile.persona,
+    temperament: profile.temperament,
   });
   currentProfile.current = {
     voice: selected.voice,
     tts_engine: engine,
     persona: profile.persona,
+    temperament: profile.temperament,
   };
   function showReply(caption: string) {
     setCaption({ caption, fromUser: false });
@@ -190,7 +228,13 @@ export default function Talk({
   }, []);
   const override = params.get("model");
   const choice = override ? "ani:" + override : profile.choice;
-  const [sources, setSources] = useState<{ title: string; url: string }[]>([]);
+  const [sources, setSources] = useState<WebSource[]>([]);
+  const [webStatus, setWebStatus] = useState<
+    "pending" | "found" | "empty" | "skipped" | null
+  >(null);
+  const webMs = rx.timingLog.rows.find(
+    (row) => row.label === "Web sources",
+  )?.ms;
   const [models, setModels] = useState<{
     ani: string[];
     polystrata: string | null;
@@ -242,6 +286,10 @@ export default function Talk({
     )
       floor.current++;
     if (type === "user.message" || type === "user.speech.started") {
+      setWebStatus(null);
+      setSources([]);
+      // Keep listening, the draft and the spoken reply on one delivery style.
+      rx.temperament = currentProfile.current.temperament ?? "balanced";
       rx.begin(floor.current, type === "user.message");
       if (capable.current && rx.enabled) data = { ...data, reactions: true };
     }
@@ -257,14 +305,20 @@ export default function Talk({
           ? {
               web,
               ...(preparing ? { provider, model } : {}),
-              ...(liveAudio.current && type !== "user.message"
+              ...(liveAudio.current?.progressive && type !== "user.message"
                 ? {
                     fast_voice: true,
                     fish_expression: engine === "fish" && expressive,
                   }
                 : {}),
               ...(protocol.current
-                ? currentProfile.current
+                ? {
+                    ...currentProfile.current,
+                    temperament:
+                      rx.temperament === "balanced"
+                        ? undefined
+                        : rx.temperament,
+                  }
                 : { voice: currentProfile.current.voice }),
             }
           : {}),
@@ -283,30 +337,15 @@ export default function Talk({
   function playback(status: string) {
     if (uid.current) send("playback", { utterance_id: uid.current, status });
   }
-  function clear() {
+  // Cut the reply without closing the hands-free stream. Invalidate pending
+  // play/fetch callbacks as well as already scheduled audio and visemes.
+  function cutReply() {
     liveAudio.current?.stop();
-    liveAudio.current = null;
     rx.timingLog.event("interrupt");
     rx.clear();
     epoch.current++;
     awaitingVoice.current = false;
     hasFullReply.current = false;
-    loop.current?.stop();
-    loop.current = null;
-    setAuto(false);
-    setMissed([]);
-    setSources([]);
-    setFault(false);
-    opening.current = false;
-    releaseMeter.current?.();
-    releaseMeter.current = null;
-    const r = rec.current;
-    rec.current = null;
-    if (r) {
-      if (r.state === "recording") r.stop();
-      r.stream.getTracks().forEach((x) => x.stop());
-    }
-    R(false);
     B(false);
     uid.current = "";
     const a = sound.current;
@@ -320,6 +359,27 @@ export default function Talk({
     pcm.current.reset();
     generating.current = false;
     playing.current = false;
+  }
+  function clear() {
+    cutReply();
+    liveAudio.current = null;
+    loop.current?.stop();
+    loop.current = null;
+    setAuto(false);
+    setMissed([]);
+    setSources([]);
+    setWebStatus(null);
+    setFault(false);
+    opening.current = false;
+    releaseMeter.current?.();
+    releaseMeter.current = null;
+    const r = rec.current;
+    rec.current = null;
+    if (r) {
+      if (r.state === "recording") r.stop();
+      r.stream.getTracks().forEach((x) => x.stop());
+    }
+    R(false);
   }
   function interrupt() {
     clear();
@@ -340,8 +400,10 @@ export default function Talk({
   async function handsFree() {
     if (loop.current) return interrupt();
     interrupt();
-    const e = epoch.current,
-      gate = new VoiceGate();
+    let e = epoch.current;
+    const gate = new VoiceGate(),
+      monitor = barge && protocol.current ? new BargeIn() : null;
+    let tail = 0;
     let context: AudioContext | undefined,
       stream: MediaStream | undefined,
       node: AudioWorkletNode | undefined;
@@ -362,6 +424,8 @@ export default function Talk({
         return fail("Listening paused. Restart hands-free mode.");
       rx.arm();
       gate.resume();
+      monitor?.reset();
+      tail = 0;
       listening = true;
       const track = stream.getAudioTracks()[0];
       track.enabled = true;
@@ -385,6 +449,7 @@ export default function Talk({
       resume() {
         if (!awaitingReply || !current()) return;
         awaitingReply = false;
+        if (stream) stream.getAudioTracks()[0].enabled = false;
         // Allow the speaker tail to decay before accepting the next turn.
         timer = window.setTimeout(listen, 280);
       },
@@ -393,7 +458,9 @@ export default function Talk({
     P("Starting microphone…");
     try {
       context = new AudioContext();
-      if (fast && canStream) {
+      // For duplex playback keep both paths on the microphone's Web Audio
+      // clock. Normal mode still waits for the validated timeline before push.
+      if ((fast && canStream) || monitor) {
         liveAudio.current = new LiveVoice(
           context,
           (clip) => {
@@ -418,6 +485,7 @@ export default function Talk({
             speech.bind(sheet.utterance_id, clock);
             rx.play(plan, clock);
           },
+          fast && canStream,
         );
       }
       if (!context.audioWorklet || context.sampleRate < 16000)
@@ -450,32 +518,55 @@ export default function Talk({
         if (current() && listening) P("Your turn");
       };
       node = new AudioWorkletNode(context, "whisper-preview", {
+        numberOfInputs: monitor ? 2 : 1,
         numberOfOutputs: 0,
         channelCount: 1,
         channelCountMode: "explicit",
       });
+      if (monitor && liveAudio.current) liveAudio.current.reference = node;
       node.onprocessorerror = () => fail("Microphone interrupted. Try again.");
       node.port.onmessage = ({ data }) => {
         const ws = socket.current;
-        if (!current() || !listening || track.muted || ws?.readyState !== 1)
-          return;
-        if (!(data instanceof ArrayBuffer)) {
-          rx.level(data.level);
+        if (!current() || track.muted || ws?.readyState !== 1) return;
+        const block = data.pcm ?? data;
+        if (!(block instanceof ArrayBuffer)) {
+          if (listening) rx.level(data.level);
           return;
         }
-        gate.patience = liveAudio.current
+        let onset: ArrayBuffer[] | null = null;
+        if (!listening) {
+          if (!monitor || !awaitingReply || !playing.current || !data.reference)
+            return;
+          onset = monitor.feed(
+            new Int16Array(block),
+            new Int16Array(data.reference),
+          );
+          if (!onset) return;
+          cutReply();
+          e = epoch.current;
+          send("interrupt");
+          awaitingReply = false;
+          listening = true;
+          tail = 2;
+          R(true);
+          rx.arm();
+        } else if (monitor && tail > 0) {
+          // The speaker and the room can still ring after a local stop.
+          monitor.filter(new Int16Array(block), new Int16Array(data.reference));
+          tail--;
+        }
+        gate.patience = liveAudio.current?.progressive
           ? 620
           : rx.enabled
             ? rx.settings.patience
             : 1300;
-        const result = gate.feed(data);
+        const result = onset ? gate.takeOver(onset) : gate.feed(block);
         if (meter.current)
           meter.current.value = Math.min(1, Math.sqrt(gate.level * 4));
         if (result.kind === "wait") return;
         if (result.kind === "start") {
           pcm.current.reset();
           setMissed([]);
-          setSources([]);
           showReply("");
           state("listening", true);
           P("Listening…");
@@ -483,7 +574,8 @@ export default function Talk({
         }
         if (result.kind === "end") {
           listening = false;
-          track.enabled = false;
+          track.enabled = !!monitor;
+          monitor?.reset();
           R(false);
           state("thinking");
           P("Transcribing…");
@@ -501,7 +593,7 @@ export default function Talk({
         if (canPreview.current) {
           for (const frame of result.kind === "start"
             ? result.frames
-            : [data]) {
+            : [block]) {
             const ok = ws.bufferedAmount < 64000;
             rx.sent(frame.byteLength, ok);
             if (ok) ws.send(frame);
@@ -615,20 +707,27 @@ export default function Talk({
             state("thinking");
             break;
           case "assistant.web.started":
-            P("Searching the web…");
+            setWebStatus("pending");
+            P(
+              m.kind_of_search === "news"
+                ? "Searching news…"
+                : m.kind_of_search === "weather"
+                  ? "Checking weather…"
+                  : "Searching the web…",
+            );
             break;
           case "assistant.web.unavailable":
             setSources([]);
+            setWebStatus((last) => (last === "pending" ? "empty" : "skipped"));
             showReply(m.message);
             break;
-          case "assistant.web.sources":
-            setSources(
-              m.sources.filter((s: { url: string }) =>
-                s.url.startsWith("https://"),
-              ),
-            );
-            P("Sources found");
+          case "assistant.web.sources": {
+            const links = sourceLinks(m.sources);
+            setSources(links);
+            setWebStatus(links.length ? "found" : "empty");
+            P(links.length ? "Sources found" : "No sources");
             break;
+          }
           case "assistant.response.completed":
             if (typeof m.text === "string" && m.text.trim()) {
               hasFullReply.current = true;
@@ -636,6 +735,8 @@ export default function Talk({
             }
             break;
           case "assistant.response.started":
+            // Report the Player's lookup only, never infer it from model text.
+            setWebStatus((last) => last ?? "skipped");
             hasFullReply.current = false;
             P("Responding…");
             break;
@@ -676,7 +777,11 @@ export default function Talk({
               const bytes = pcm.current.push(m);
               if (m.progressive) {
                 if (!liveAudio.current) throw Error("Live audio not armed");
-                liveAudio.current.push(m.utterance_id, bytes);
+                liveAudio.current.push(
+                  m.utterance_id,
+                  bytes,
+                  m.offset === 0 ? readPlan(m, 0) : undefined,
+                );
               }
             } catch {
               interrupt();
@@ -780,6 +885,7 @@ export default function Talk({
             ) {
               pcm.current.reset();
               generating.current = false;
+              setWebStatus((last) => (last === "pending" ? "empty" : last));
               showReply("I couldn’t finish the search. Please try again.");
               if (liveAudio.current) liveAudio.current.complete();
               else finishReply();
@@ -1061,7 +1167,16 @@ export default function Talk({
             ? "Settings unavailable"
             : connected && !loaded
               ? "Loading settings…"
-              : phase}
+              : auto && barge && protocol.current && phase === labels.speaking
+                ? "Speaking · mic on"
+                : phase}
+          {(webStatus === "skipped" || webStatus === "empty") && (
+            <span className="web-status" data-empty={webStatus === "empty"}>
+              {webStatus === "empty"
+                ? "Web · No sources"
+                : "GNM · No web search"}
+            </span>
+          )}
         </small>
         <details
           ref={settings}
@@ -1157,6 +1272,34 @@ export default function Talk({
                   ))}
                 </select>
               </label>
+              <div className="talk-model">
+                <label>
+                  <input
+                    type="checkbox"
+                    disabled={!protocol.current}
+                    checked={barge}
+                    aria-describedby="barge-hint"
+                    onChange={(event) => {
+                      const enabled = event.target.checked;
+                      interrupt();
+                      setBarge(enabled);
+                      try {
+                        localStorage.setItem(
+                          "barge:" + id,
+                          enabled ? "on" : "off",
+                        );
+                      } catch {
+                        // This session still works when storage is disabled.
+                      }
+                    }}
+                  />{" "}
+                  Interrupt by speaking · Hands-free
+                </label>
+                <span id="barge-hint">
+                  Keeps the mic on during replies. Use headphones if the speaker
+                  triggers interruptions. Saved on this device.
+                </span>
+              </div>
               {loaded && canStream && (
                 <div className="talk-model">
                   <label>
@@ -1197,6 +1340,17 @@ export default function Talk({
                 disabled={!loaded || !protocol.current}
                 onChange={(persona) => updateProfile({ persona })}
               />
+              <label>
+                Temperament
+                <TemperamentSelect
+                  value={profile.temperament ?? "balanced"}
+                  disabled={
+                    !loaded || !protocol.current || !profile.temperament
+                  }
+                  onChange={(temperament) => updateProfile({ temperament })}
+                />
+              </label>
+              <small>Reply style and adaptive expressions · next turn</small>
               <label>
                 <input
                   type="checkbox"
@@ -1254,6 +1408,7 @@ export default function Talk({
               </label>
               <ReactionSettings
                 rx={rx}
+                temperament={profile.temperament}
                 id={id}
                 onChange={(reactions) => updateProfile({ reactions })}
               />
@@ -1426,7 +1581,10 @@ export default function Talk({
       )}
       {sources.length > 0 && (
         <details className="web-sources">
-          <summary>Web sources · {sources.length}</summary>
+          <summary>
+            Web sources · {sources.length}
+            {webMs !== undefined && ` · ${Math.round(webMs)} ms`}
+          </summary>
           {sources.map((s) => (
             <a
               key={s.url}
@@ -1435,7 +1593,8 @@ export default function Talk({
               rel="noopener noreferrer"
               referrerPolicy="no-referrer"
             >
-              {s.title} ↗
+              <span className="web-host">{s.host} ↗</span>
+              {s.title}
             </a>
           ))}
         </details>

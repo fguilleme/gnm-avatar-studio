@@ -6,11 +6,15 @@ class WhisperPreview extends AudioWorkletProcessor {
   count = 0;
   index = 0;
   frame = new Int16Array(3200);
+  reference = new Int16Array(3200);
+  rendered = 0;
   process(inputs) {
     const audio = inputs[0]?.[0];
     if (!audio) return true;
+    const playback = inputs[1]?.[0];
     for (let i = 0; i < audio.length; i++) {
       this.sum += audio[i];
+      if (playback) this.rendered += playback[i];
       this.count++;
       this.phase += 16000;
       if (this.phase < sampleRate) continue;
@@ -18,6 +22,12 @@ class WhisperPreview extends AudioWorkletProcessor {
       this.frame[this.index++] = Math.round(
         32767 * Math.min(1, Math.max(-1, this.sum / this.count)),
       );
+      if (inputs.length > 1) {
+        this.reference[this.index - 1] = Math.round(
+          32767 * Math.min(1, Math.max(-1, this.rendered / this.count)),
+        );
+        this.rendered = 0;
+      }
       this.sum = this.count = 0;
       this.energy += (this.frame[this.index - 1] / 32768) ** 2;
       if (this.index % 320 === 0) {
@@ -25,7 +35,12 @@ class WhisperPreview extends AudioWorkletProcessor {
         this.energy = 0;
       }
       if (this.index === 3200) {
-        this.port.postMessage(this.frame.buffer, [this.frame.buffer]);
+        const pcm = this.frame.buffer;
+        if (inputs.length > 1) {
+          const reference = this.reference.buffer;
+          this.port.postMessage({ pcm, reference }, [pcm, reference]);
+          this.reference = new Int16Array(3200);
+        } else this.port.postMessage(pcm, [pcm]);
         this.frame = new Int16Array(3200);
         this.index = 0;
       }

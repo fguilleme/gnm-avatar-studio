@@ -61,6 +61,7 @@ def check(browser, base):
     second.get_by_label("Adaptive reactions").check()
     second.get_by_label("End silence", exact=False).select_option("2100")
     second.get_by_label("Web search").select_option("manual")
+    second.get_by_label("Temperament", exact=True).select_option("gentle")
     second.locator("#persona").fill("Pianiste")
     second.locator("#persona").fill("Pianiste de jazz")
     expect(
@@ -71,6 +72,7 @@ def check(browser, base):
     second.close()
     third = open_player("Obsolete")
     expect(third.locator("#persona")).to_have_value("Pianiste de jazz")
+    expect(third.get_by_label("Temperament", exact=True)).to_have_value("gentle")
     expect(third.get_by_label("Voice", exact=True)).to_have_value("Nova")
     expect(third.get_by_label("Captions", exact=True)).not_to_be_checked()
     expect(third.get_by_label("Angle", exact=True)).to_have_value("-12")

@@ -112,7 +112,7 @@ with (
         )
         assert (
             page.get_by_role("button", name="Hands-free").is_visible()
-            and page.locator(".talktop small").is_visible()
+            and page.locator(".talktop [data-connected]").is_visible()
         )
         page.screenshot(path=out / f"hidden-{w}-{h}.png")
         tap_head()

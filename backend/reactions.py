@@ -214,11 +214,20 @@ class Listener:
             update = (" ".join(prev), self.window.tail)
             repeated = True
         current = self.window.current
+        # Two separate clauses may both start with e.g. “Je suis”. If the
+        # entire earlier clause is still present before the new one, this
+        # is neither a repair nor corroboration of that earlier hypothesis.
+        appended = (
+            not repeated
+            and bool(prev)
+            and self.window.previous[-len(prev) - len(current) :] == prev + current
+        )
         overlap = SequenceMatcher(
             None, prev, current, autojunk=False
         ).find_longest_match()
         correction = (
             not repeated
+            and not appended
             and bool(prev)
             and overlap.size >= min(2, len(prev))
             and (
@@ -229,7 +238,7 @@ class Listener:
                 or bool(set(current[len(prev) :]) & {"pas", "not", "non", "не"})
             )
         )
-        if not repeated and self.candidate and prev != self.candidate[0]:
+        if not repeated and self.candidate and (appended or prev != self.candidate[0]):
             self.candidate = None
         if self.pending:
             self.dropped += 1

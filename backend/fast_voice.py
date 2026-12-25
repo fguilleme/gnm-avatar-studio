@@ -12,7 +12,7 @@ from . import alignment, speech_api, voice, speaker
 from .articulation import timeline
 from .live_audio import as_wav
 from .classifier import Decision
-from .fish_direction import TONES
+from .fish_direction import LABELS, TONES
 
 RATE = 24000
 _pool = ThreadPoolExecutor(1, thread_name_prefix="voice-preview")
@@ -65,25 +65,40 @@ def directed_parts(direction, language):
     return [(alignment.normalize(s, language), tag) for tag, s in direction.parts]
 
 
+def delivery(tag):
+    return Decision(
+        tone=TONES.get(tag, "neutral"),
+        labels=(LABELS[tag],) if tag in LABELS else (),
+        uncertain=False,
+        confidence=1.0,
+        intensity=0.52 if tag else 0.18,
+    )
+
+
+def opening(direction, ticket, turn, segment, uid):
+    if direction:
+        d = delivery(direction.parts[0][0])
+        face, strength = speaker.speaker_face(d), d.intensity
+    else:
+        face, strength = ticket.pick()
+    return dict(
+        turn=turn,
+        segment=segment,
+        utterance_id=uid,
+        attitude=face,
+        intensity=strength,
+        accents=[],
+    )
+
+
 def expression(direction, language, clip, turn, index):
-    parts = [
-        (
-            s,
-            Decision(
-                tone=TONES.get(tag, "neutral"),
-                uncertain=False,
-                confidence=1.0,
-                intensity=0.52 if tag else 0.18,
-            ),
-        )
-        for s, tag in directed_parts(direction, language)
-    ]
+    parts = [(s, delivery(tag)) for s, tag in directed_parts(direction, language)]
     first = parts[0][1]
     return dict(
         turn=turn,
         segment=index,
         utterance_id=clip["utterance_id"],
-        attitude=speaker.SPEAKER_FACES[first.tone],
+        attitude=speaker.speaker_face(first),
         intensity=first.intensity,
         accents=speaker.aligned(parts, clip),
     )
@@ -136,9 +151,7 @@ async def stream(text, language, selected, emotion, send, segment, direction=Non
             parts = directed_parts(direction, language)
             if " ".join(s for s, _ in parts) != spoken:
                 raise ValueError("Speech mismatch")
-            spoken = " ".join(
-                (f"[{tag}] " if tag in TONES else "") + s for s, tag in parts
-            )
+            spoken = direction.speech(lambda s: alignment.normalize(s, language))
         endpoint, headers, payload, encoding = await asyncio.to_thread(
             voice._remote_request, spoken, selected
         )

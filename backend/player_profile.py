@@ -9,6 +9,7 @@ from pydantic import Field, ValidationError
 
 from .control import Strict
 
+Temperament = Literal["balanced", "gentle", "playful", "reserved"]
 Engine = Literal["qwen", "fish", "elevenlabs", "mistral", "openai", "remote", "default"]
 Voice = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f]+$")]
 
@@ -23,6 +24,7 @@ class ReactionProfile(Strict):
 
 class PlayerProfile(Strict):
     revision: int = Field(ge=0)
+    temperament: Temperament = "balanced"
     persona: str = Field(default="", max_length=1600)
     engine: Engine | Literal[""] = ""
     voices: dict[Engine, Voice] = Field(default_factory=dict)

@@ -91,6 +91,17 @@ export class TurnTiming {
           this.queue = value("queue_ms");
           mark("Whisper", value("elapsed_ms"));
           break;
+        case "assistant.web.started":
+          mark("Web search");
+          break;
+        case "assistant.web.sources":
+          mark("Web sources", since("Web search"));
+          break;
+        case "assistant.web.unavailable": {
+          const elapsed = since("Web search");
+          mark(elapsed === undefined ? "Web not run" : "No sources", elapsed);
+          break;
+        }
         case "assistant.response.started": {
           this.draft =
             m.draft_status === "reused"

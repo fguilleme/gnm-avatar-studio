@@ -99,7 +99,7 @@ def settings(c):
     return (
         c.language,
         c.web,
-        c.persona.strip(),
+        c.delivery,
         c.model,
         c.fast_voice,
         c.tts_engine,
@@ -161,7 +161,7 @@ class Draft:
             or len(self.text) >= 450
             or len(self.text.split()) < 3
             or self.thread in memory.active
-            or web_lookup.intent(self.text, self.cfg.web)
+            or any(web_lookup.resolve(self.text, self.cfg.web, self.cfg.language))
         ):
             return
         self.attempts += 1
@@ -197,7 +197,7 @@ class Draft:
                     self.cfg.language,
                     scratch,
                     web=self.cfg.web,
-                    persona=self.cfg.persona.strip(),
+                    persona=self.cfg.delivery,
                     fast_voice=self.cfg.fast_voice,
                     fish_expression=self.cfg.fast_voice
                     and self.cfg.tts_engine == "fish"

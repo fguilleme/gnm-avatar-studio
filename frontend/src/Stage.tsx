@@ -260,9 +260,11 @@ export function Stage(props: {
           }
         });
         const bone = (n: string) => g.scene.getObjectByName(n)!,
+          neck = g.scene.getObjectByName("neck"),
           head = bone("head"),
           left = bone("left_eye"),
           right = bone("right_eye");
+        const neckRest = neck?.rotation.x ?? 0;
         const names = Object.keys(meshes[0].morphTargetDictionary!);
         props.onNames(names);
         const eyes = [left, right].map((bone, i) => {
@@ -367,6 +369,7 @@ export function Stage(props: {
             }
           }
           g.scene.position.y = o.breath * 0.00048;
+          if (neck) neck.rotation.x = neckRest + (o.neckLean || 0) * rad;
           head.rotation.set(
             -(o.pitch || 0) * rad,
             (o.yaw || 0) * rad,
@@ -426,6 +429,17 @@ export function Stage(props: {
                 gesture: rx.gesture,
                 contact: rx.contact,
                 brow: o.brow_lowerer_l || 0,
+                nose: o.nose_wrinkler_l || 0,
+                closure: o.eyes_closed_l || 0,
+                gaze: o.lx || 0,
+                gazeY: o.ly || 0,
+                neck: neck ? (neck.rotation.x - neckRest) / rad : 0,
+                breath: g.scene.position.y,
+                smileR: o.lip_corner_puller_r || 0,
+                press: o.lip_pressor_l || 0,
+                inner: o.inner_brow_raiser_l || 0,
+                browR: o.brow_lowerer_r || 0,
+                cheek: o.cheek_raiser_l || 0,
                 smile: o.lip_corner_puller_l || 0,
                 eye: o.upper_lid_raiser_l || 0,
                 engine: rx.engine,
