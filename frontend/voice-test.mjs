@@ -118,6 +118,44 @@ s.attach({
 });
 assert.equal(at(3.610564).jaw_drop, 0);
 assert(at(3.610564).lip_pressor_l > 0.29);
+// A constant expression should not flicker at contact boundaries or flash
+// back to full strength on the short vowel between two protected sounds.
+{
+  const smile = new Speech();
+  const [a, stop, ou] = track.visemes;
+  const fv = { family: "FV", weights: { lip_suck_lb: 0.29, jaw_drop: 0.06 } };
+  const visemes = [
+    { ...a, start: 0, end: 0.2 },
+    { ...ou, start: 0.2, end: 0.31 },
+    { ...a, start: 0.31, end: 0.37 },
+    { ...fv, start: 0.37, end: 0.45 },
+    { ...a, start: 0.45, end: 0.49 },
+    { ...stop, start: 0.49, end: 0.56 },
+    { ...a, start: 0.56, end: 0.8 },
+  ];
+  smile.attach({ ...track, visemes });
+  smile.bind("x", clock);
+  function corners(t) {
+    clock.currentTime = t;
+    const o = { lip_corner_puller_l: 0.54, lip_corner_depressor_r: 0.35 };
+    smile.apply(o, true);
+    return [o.lip_corner_puller_l, o.lip_corner_depressor_r];
+  }
+  for (const { start } of visemes.slice(1)) {
+    const left = corners(start - 0.0005),
+      right = corners(start + 0.0005);
+    assert(
+      left.every((x, i) => Math.abs(x - right[i]) < 0.005),
+      `snap at ${start}`,
+    );
+  }
+  for (const t of [0.23, 0.38, 0.49, 0.55])
+    assert.deepEqual(corners(t), [0, 0]);
+  assert(corners(0.34)[0] < 0.06 && corners(0.47)[0] < 0.06);
+  assert(corners(0.15)[0] > 0 && corners(0.15)[0] < corners(0.1)[0]);
+  assert.deepEqual(corners(0.7), corners(0.1));
+  assert(corners(0.1)[0] > 0.15);
+}
 // A real voiced phrase should move the head without idle animation.
 import { Motion, initial, conversation } from "./src/motion.ts";
 // The listener holds eye contact and a closed smile. Thought looks aside,

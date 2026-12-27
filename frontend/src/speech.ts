@@ -65,6 +65,37 @@ function shoulder(f: Frame) {
     : duration * 0.49;
 }
 const rest: Frame = { family: "REST", start: 0, end: 0, weights: {} };
+
+function protectsCorners(f: Frame) {
+  return ["MBP", "FV", "OU"].includes(f.family) || !!f.weights.lip_pucker_l;
+}
+
+// Let expression yield to contact before it starts and recover after release.
+// Overlap both ramps across short intervening sounds. Use the audio clock so
+// pausing or seeking gives the same pose without filtering the articulation.
+function cornerFreedom(frames: Frame[], index: number, t: number) {
+  if (protectsCorners(frames[index])) return 0;
+  const ramp = 0.07;
+  let freedom = 1;
+  for (let i = index - 1; i >= 0 && t - frames[i].end < ramp; i--) {
+    if (protectsCorners(frames[i])) {
+      freedom = ease((t - frames[i].end) / ramp);
+      break;
+    }
+  }
+  for (
+    let i = index + 1;
+    i < frames.length && frames[i].start - t < ramp;
+    i++
+  ) {
+    if (protectsCorners(frames[i])) {
+      freedom *= ease((frames[i].start - t) / ramp);
+      break;
+    }
+  }
+  return freedom;
+}
+
 export class Speech {
   settings = { ...calibration };
   private sheet?: Sheet;
@@ -166,19 +197,16 @@ export class Speech {
         s.coarticulation,
     );
     const mix = ease((t - at + ahead) / Math.max(0.00001, ahead + tail));
-    const contact =
-      adaptive &&
-      (["MBP", "FV", "OU"].includes(cur.family) || cur.weights.lip_pucker_l);
-    const close = contact
-      ? 1
+    const freedom = adaptive
+      ? cornerFreedom(frames, lo - 1, t)
       : a.family === "MBP"
-        ? 1 - mix
+        ? mix
         : b.family === "MBP"
-          ? mix
-          : 0;
+          ? 1 - mix
+          : 1;
     for (const k in o)
       if (oral.test(k))
-        o[k] *= k.startsWith("lip_corner") ? speechCornerGain * (1 - close) : 0;
+        o[k] *= k.startsWith("lip_corner") ? speechCornerGain * freedom : 0;
     for (const k of this.keys) {
       const gain =
         k === "jaw_drop"
