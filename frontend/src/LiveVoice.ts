@@ -99,9 +99,39 @@ export class LiveVoice {
   preview(id: string, frames: Sheet["visemes"]) {
     const clip = this.segments.get(id);
     if (!clip || clip.final || !frames.length) return;
-    clip.sheet.visemes = clip.sheet.visemes
-      .filter((f) => f.end <= frames[0].start)
-      .concat(frames);
+    const prior = clip.sheet.visemes;
+    const end = prior.at(-1)?.end ?? 0;
+    if (frames.at(-1)!.end <= end) return;
+    // Both edges of a rolling acoustic window can contain partial phones.
+    // Join near the middle of the overlap, beyond the current pose's 83 ms
+    // anticipation, preferably on an incoming boundary. Never drop the
+    // prefix of a vowel that straddles the join.
+    if (frames[0].start < end) {
+      const target = Math.max(
+        (frames[0].start + end) / 2,
+        this.position(id) + 0.085,
+      );
+      const join = Math.min(
+        end,
+        frames.find((f) => f.start >= target)?.start ?? end,
+      );
+      const left = prior.filter((f) => f.start < join);
+      const right = frames.filter((f) => f.end > join);
+      // Absorb only *cut* fragments shorter than one acoustic step into
+      // their neighbour. An intact short stop must still close the lips.
+      const last = left.at(-1);
+      if (last && last.end > join) {
+        if (left.length > 1 && join - last.start < 0.02) left.pop();
+        left[left.length - 1] = { ...left.at(-1)!, end: join };
+      }
+      if (right[0].start < join) {
+        if (right.length > 1 && right[0].end - join < 0.02) right.shift();
+        right[0] = { ...right[0], start: join };
+      }
+      clip.sheet.visemes = left.concat(right);
+    } else {
+      clip.sheet.visemes = prior.concat(frames);
+    }
     this.sync(id);
   }
   align(sheet: Sheet, plan?: Plan) {

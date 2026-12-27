@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { LiveVoice } from "./src/LiveVoice.ts";
+import { Speech } from "./src/speech.ts";
 import { PcmStream } from "./src/pcm.ts";
 const output = [];
 const ctx = {
@@ -64,6 +65,64 @@ voice.stop();
 console.log(
   "Live PCM: immediate schedule, gap clock, drained finish and abort OK",
 );
+// The rolling decoder revisits the last 240 ms. Its first, partial phone
+// must not erase the previous vowel or replace a closure already on screen.
+{
+  const speech = new Speech();
+  let frames;
+  const live = new LiveVoice(
+    ctx,
+    () => {},
+    () => {},
+    (sheet, clock) => {
+      frames = sheet.visemes;
+      speech.attach(sheet);
+      speech.bind(sheet.utterance_id, clock);
+    },
+  );
+  const mouth = (t) => {
+    ctx.currentTime = output.at(-1)[0] + t;
+    const o = {};
+    speech.apply(o, true);
+    return o;
+  };
+  live.push("rolling", new Uint8Array(48000));
+  const a = { family: "A", weights: { jaw_drop: 0.415 } };
+  const m = { family: "MBP", weights: { lip_pressor_l: 0.25, jaw_drop: 0 } };
+  live.preview("rolling", [
+    { ...a, start: 0, end: 0.18 },
+    { ...m, start: 0.18, end: 0.28 },
+    { ...a, start: 0.28, end: 0.4 },
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const closed = mouth(0.23);
+  assert.equal(closed.lip_pressor_l, 0.25);
+  live.preview("rolling", [
+    { ...a, start: 0.16, end: 0.33 },
+    { ...m, start: 0.33, end: 0.43 },
+    { ...a, start: 0.43, end: 0.65 },
+  ]);
+  assert.equal(frames[0].start, 0);
+  assert(frames.every((f, i) => !i || f.start === frames[i - 1].end));
+  assert.deepEqual(mouth(0.23), closed);
+  assert.equal(mouth(0.39).lip_pressor_l, 0.25);
+  assert.equal(mouth(0.55).jaw_drop, 0.415);
+  // A late window ending its first stop 12 ms after the old preview
+  // must not introduce a single-frame closure between two vowels.
+  mouth(0.62);
+  live.preview("rolling", [
+    { ...a, start: 0.41, end: 0.57 },
+    { ...m, start: 0.57, end: 0.662 },
+    { ...a, start: 0.662, end: 0.96 },
+  ]);
+  assert.equal(mouth(0.656).jaw_drop, 0.415);
+  const final = [{ ...m, start: 0, end: 1 }];
+  live.align({ version: 1, utterance_id: "rolling", visemes: final });
+  live.preview("rolling", [{ ...a, start: 0, end: 1.1 }]);
+  assert.equal(frames, final);
+  assert.equal(mouth(0.7).lip_pressor_l, 0.25);
+  live.stop();
+}
 // A provisional cue is available with the first measured mouth frames.
 {
   const plans = [];
