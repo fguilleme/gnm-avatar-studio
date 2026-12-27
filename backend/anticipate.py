@@ -67,7 +67,9 @@ class EarlyFinal:
 
     async def decode(self):
         try:
-            text = await portable.recognize_vulkan_final(as_wav(self.prefix, 16000))
+            text = await portable.recognize_vulkan_final(
+                as_wav(self.prefix, 16000), early=True
+            )
             return text, portable.asr_info.get()
         except Exception:
             return None, None  # The complete upload remains authoritative.

@@ -308,7 +308,7 @@ def _final_pcm(blob):
     return pcm if pcm and _voiced(pcm) else b""
 
 
-async def recognize_vulkan_final(blob):
+async def recognize_vulkan_final(blob, *, early=False):
     """Share the warmed preview context. None alone requests the old final route."""
     from .whisper_vulkan import decoder
 
@@ -324,6 +324,8 @@ async def recognize_vulkan_final(blob):
 
     def run(data):
         wait = round((time.monotonic() - queued) * 1000)
+        if early:
+            return decoder.decode(data, final=True, early=True), wait
         return decoder.decode(data, final=True), wait
 
     text, wait = await _recognize(run, pcm, priority="final")

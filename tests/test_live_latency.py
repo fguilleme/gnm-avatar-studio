@@ -75,7 +75,8 @@ def test_shared_worker_spaces_only_followup_previews(monkeypatch):
 def test_pause_shares_one_decode_with_caption_and_local_draft(monkeypatch):
     calls, captions, offers = [], [], []
 
-    async def decode(blob):
+    async def decode(blob, *, early):
+        assert early
         calls.append(blob)
         portable.asr_info.set({"asr": "Vulkan"})
         return "La suite arrive."
@@ -114,7 +115,8 @@ def test_pause_shares_one_decode_with_caption_and_local_draft(monkeypatch):
 def test_silent_tail_reserves_gpu_and_closing_preview_keeps_final(monkeypatch):
     calls = []
 
-    async def decode(blob):
+    async def decode(blob, *, early):
+        assert early
         calls.append("full")
         await release.wait()
         portable.asr_info.set({"asr": "Vulkan"})
@@ -151,7 +153,8 @@ def test_silent_tail_reserves_gpu_and_closing_preview_keeps_final(monkeypatch):
 def test_resuming_speech_drops_old_pause_before_publish(monkeypatch):
     captions = []
 
-    async def decode(blob):
+    async def decode(blob, *, early):
+        assert early
         # Keep the first decode pending while speech resumes.
         await asyncio.sleep(0)
         portable.asr_info.set({"asr": "Vulkan"})
@@ -182,7 +185,8 @@ def test_early_full_decode(monkeypatch):
     async def run():
         calls = []
 
-        async def decode(blob):
+        async def decode(blob, *, early):
+            assert early
             calls.append(blob)
             portable.asr_info.set({"asr": "Large v3 · Vulkan", "queue_ms": 4})
             return "une phrase complète"

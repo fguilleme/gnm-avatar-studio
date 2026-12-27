@@ -65,6 +65,11 @@ extern "C" const char *transcribe(const int16_t *pcm, int n, int ac, int beam) {
 extern "C" const char *transcribe_final(const int16_t *pcm, int n) {
   return decode(pcm, n, 0, 2, true);
 }
+extern "C" const char *transcribe_final_ctx(const int16_t *pcm, int n, int ac) {
+  if (n > 160000 || ac < 256 || ac > 640 || ac % 64 || n > ac * 320)
+    return nullptr;
+  return decode(pcm, n, ac, 2, true);
+}
 extern "C" void finish() {
   if (ctx) {
     whisper_print_timings(ctx);

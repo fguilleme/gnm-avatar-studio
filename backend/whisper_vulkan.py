@@ -39,6 +39,15 @@ def _send(sock, data):
     sock.sendall(len(data).to_bytes(4, "big") + data)
 
 
+def _audio_context(samples):
+    # One encoder position spans 20 ms. Keep the entire utterance plus
+    # silence, rounding up to a small set of Vulkan graph sizes.
+    if os.getenv("GNM_VULKAN_SHORT_CONTEXT") != "1" or samples > MAX_PCM // 2:
+        return 0
+    frames = (samples + 319) // 320
+    return max(256, ((frames + 86 + 63) // 64) * 64)
+
+
 def _serve(root):
     import resource
 
@@ -48,6 +57,10 @@ def _serve(root):
     lib.start.restype = ct.c_int
     lib.transcribe.argtypes = [ct.c_char_p, ct.c_int, ct.c_int, ct.c_int]
     lib.transcribe.restype = ct.c_char_p
+    short = getattr(lib, "transcribe_final_ctx", None)
+    if short:
+        short.argtypes = [ct.c_char_p, ct.c_int, ct.c_int]
+        short.restype = ct.c_char_p
     lib.finish.argtypes = []
     lib.finish.restype = None
     if not lib.start(bytes(root / "model.bin"), 1):
@@ -56,22 +69,31 @@ def _serve(root):
         with socket.socket(fileno=0) as sock:
             while True:
                 packet = _receive(sock, MAX_FINAL + 1)
-                final = packet[:1] == b"F"
+                kind = packet[:1]
+                final = kind in (b"F", b"E")
                 pcm = packet[1:]
                 if (
-                    packet[:1] not in (b"F", b"P")
+                    kind not in (b"F", b"P", b"E")
                     or not pcm
                     or len(pcm) % 2
                     or len(pcm) > (MAX_FINAL if final else MAX_PCM)
                 ):
                     return
-                if final:
+                samples = len(pcm) // 2
+                # Rolling previews have no trailing silence yet. Shortening
+                # their context can cause Whisper to repeat incomplete clauses.
+                # Only a complete early pause (E) qualifies. Ordinary finals
+                # (F), including manual dictation and retries, stay unchanged.
+                context = _audio_context(samples) if kind == b"E" else 0
+                if context and short:
+                    text = short(pcm, samples, context)
+                elif final:
                     run = lib.transcribe_final
                     run.argtypes = [ct.c_char_p, ct.c_int]
                     run.restype = ct.c_char_p
-                    text = run(pcm, len(pcm) // 2)
+                    text = run(pcm, samples)
                 else:
-                    text = lib.transcribe(pcm, len(pcm) // 2, 0, 2)
+                    text = lib.transcribe(pcm, samples, 0, 2)
                 if text is None:
                     raise RuntimeError("Whisper decode failed")
                 _send(sock, text)
@@ -99,6 +121,8 @@ class Decoder:
             for k in ("HOME", "PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "LANG")
             if k in os.environ
         }
+        if root.name == "large-v3" and os.getenv("GNM_VULKAN_SHORT_CONTEXT") == "1":
+            env["GNM_VULKAN_SHORT_CONTEXT"] = "1"
         self.sock, child = socket.socketpair()
         with child:
             self.proc = subprocess.Popen(
@@ -119,7 +143,7 @@ class Decoder:
             self.proc.wait()
             self.proc = None
 
-    def decode(self, pcm, *, final=False):
+    def decode(self, pcm, *, final=False, early=False):
         if len(pcm) % 2 or len(pcm) > (MAX_FINAL if final else MAX_PCM):
             raise ValueError("invalid preview frame")
         if not pcm:
@@ -131,7 +155,8 @@ class Decoder:
             if cold:
                 self._start(Path(os.environ["GNM_PREVIEW_VULKAN_DIR"]))
             self.sock.settimeout(20 if final else 12 if cold else 3)
-            _send(self.sock, (b"F" if final else b"P") + bytes(pcm))
+            kind = b"P" if not final else b"E" if early else b"F"
+            _send(self.sock, kind + bytes(pcm))
             text = _receive(self.sock, 16384).decode("utf-8")
             if cold:
                 log.info("Whisper Vulkan worker ready, pid=%d", self.proc.pid)
