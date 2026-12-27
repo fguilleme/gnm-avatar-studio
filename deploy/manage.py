@@ -17,6 +17,11 @@ import urllib.request as request
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
 
+if __package__:
+    from . import inference
+else:
+    import inference
+
 SCRIPT = Path(__file__).resolve()
 HOME = SCRIPT.parents[2]
 APP = HOME / "app"
@@ -151,9 +156,16 @@ def defaults():
         if url == "local"
         else ""
     )
+    try:
+        reserve = int(
+            env.get("GNM_STRATA_VRAM_RESERVE_MIB", inference.STRATA_RESERVE_MIB)
+        )
+    except ValueError:
+        sys.exit("GNM_STRATA_VRAM_RESERVE_MIB must be a non-negative integer")
     whisper_model, whisper_device, whisper_preview, whisper_language = _whisper_settings(env)
     return dict(
         llm_engine="llama" if url == "local" else "api",
+        strata_vram_reserve_mib=reserve,
         gguf=env.get("GNM_GGUF", ""),
         hf_url="",
         hf_sha256="",
@@ -317,10 +329,6 @@ def validate_url(url, suffix):
 
 def validate(c):
     if c["llm_engine"] != ("llama" if c["url"] == "local" else "api"):
-        if __package__:
-            from . import inference
-        else:
-            import inference
         inference.validate(c)
     if c.get("tts_default", "auto") not in ("auto", "qwen"):
         sys.exit("tts_default must be auto or qwen")
@@ -753,10 +761,6 @@ def supervise(c):
                 "/health",
             )
         elif url == "local":
-            if __package__:
-                from . import inference
-            else:
-                import inference
             port = c["llm_port"]
             cwd, args = inference.command(c, HOME)
             spawn(

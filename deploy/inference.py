@@ -11,6 +11,7 @@ ENGINES = {"6": "strata", "7": "vllm", "8": "sglang"}
 PORTS = {"strata": 8081, "vllm": 8000, "sglang": 30000}
 QUANTS = ("UD-Q4_K_XL", "UD-Q3_K_XL", "UD-Q2_K_XL", "UD-IQ2_XS")
 STRATA = {f"qwen4-35b-a3b-{q.lower()}": q for q in QUANTS}
+STRATA_RESERVE_MIB = 8192
 DEFAULT_REPO = "Qwen/Qwen3-4B-Instruct-2507"
 DEFAULT_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
 PACKAGES = {"vllm": "vllm==0.35.0", "sglang": "sglang==1.0.1"}
@@ -28,6 +29,9 @@ def validate(c):
     if engine not in PORTS or c["gguf"] or c["hf_url"]:
         raise SystemExit("Invalid local LLM engine or incompatible GGUF")
     if engine == "strata":
+        reserve = c.get("strata_vram_reserve_mib", STRATA_RESERVE_MIB)
+        if type(reserve) is not int or reserve < 0:
+            raise SystemExit("strata_vram_reserve_mib must be a non-negative integer")
         if c["model"] not in STRATA:
             raise SystemExit("Choose a supported PolyStrata Qwen4 quantization")
     elif not re.fullmatch(REPO, c["model"]) or not re.fullmatch(
@@ -51,7 +55,7 @@ def strata_setup(c):
         "--context",
         "65536" if c["hermes"] else "8192",
         "--vram-reserve-mib",
-        "6144",
+        str(c.get("strata_vram_reserve_mib", STRATA_RESERVE_MIB)),
         "--host",
         "127.0.0.1",
         "--port",

@@ -61,8 +61,11 @@ def test_first_run(tmp_path, external):
     (root / "app/deploy").mkdir(parents=True)
     (root / ".portable").touch()
     entry = root / "app/deploy/manage.py"
-    copy2(Path(__file__).resolve().parents[1] / "deploy/manage.py", entry)
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    for name in ("manage.py", "inference.py"):
+        copy2(
+            Path(__file__).resolve().parents[1] / "deploy" / name, entry.parent / name
+        )
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "GNM_ACCEL": "cpu"}
     if external:
         env.update(OPENROUTER_API_KEY="test-only", RUNPOD_POD_ID="example")
     cmd = [str(entry), "init"]

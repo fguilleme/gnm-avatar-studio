@@ -70,6 +70,20 @@ def test_connect_existing(monkeypatch, number, engine, port):
         manage.validate(dict(cfg, url="http://outside.test/v1"))
 
 
+def test_strata_reserve_is_independent_of_context(monkeypatch):
+    from deploy import inference
+
+    monkeypatch.setenv("GNM_STRATA_VRAM_RESERVE_MIB", "9216")
+    cfg = choose(monkeypatch, ["6", "local", ""])
+    monkeypatch.delenv("GNM_STRATA_VRAM_RESERVE_MIB")
+    args = inference.strata_setup(manage.load_settings(json.dumps(cfg)))
+    assert args[args.index("--vram-reserve-mib") + 1] == "9216"
+    assert args[args.index("--context") + 1] == "8192"
+    for value in (-1, True, "invalid"):
+        with pytest.raises(SystemExit, match="strata_vram_reserve_mib"):
+            manage.validate(dict(cfg, strata_vram_reserve_mib=value))
+
+
 def test_legacy_modes():
     for url, engine in [("local", "llama"), (manage.ROUTER, "api")]:
         old = dict(manage.defaults(), url=url)
@@ -178,7 +192,7 @@ def test_strata_setup_matches_launch(monkeypatch):
     args = inference.strata_setup(cfg)
     assert args[args.index("--model") + 1] == "UD-Q2_K_XL"
     assert "--no-start" in args and "--no-browser" in args
-    assert "--vram-reserve-mib" in args
+    assert args[args.index("--vram-reserve-mib") + 1] == "8192"
     assert (
         "strata-qwen4-ud-q2_k_xl.json" in inference.command(cfg, Path("/opt/studio"))[1]
     )
