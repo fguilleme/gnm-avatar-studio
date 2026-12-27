@@ -285,6 +285,58 @@ assert.equal(wire.wav("next", 1, 2 / 24000).size, 48);
 const { VoiceGate } = await import("./src/handsfree.ts");
 const gate = new VoiceGate();
 const block = (level = 0) => new Int16Array(3200).fill(level).buffer;
+// The same provisional punctuation is not equally convincing on a short
+// opening, an unfinished clause and a request that covers the last word.
+function fastTurn(n = 18, patience = 1300) {
+  const mic = new VoiceGate();
+  mic.fast = true;
+  mic.patience = patience;
+  for (let i = 0; i < n; i++) mic.feed(block(1200));
+  return mic;
+}
+function silenceUntilEnd(mic) {
+  for (let i = 1; i < 15; i++) {
+    if (mic.feed(block()).kind === "end") return i * 200;
+  }
+  assert.fail("no end of turn");
+}
+assert.equal(silenceUntilEnd(fastTurn()), 1200);
+const question = "« De quelle couleur est la voiture ? »";
+for (const [words, end, ms] of [
+  [question, 3.6, 800],
+  [question, 2.8, 1200],
+  ["Je voudrais savoir si…", 3.6, 1200],
+  ["Je ne sais pas encore mais.", 3.6, 1200],
+  ["C'est ce que je voulais dire.", 3.6, 800],
+  ["Je réfléchis, euh !", 3.6, 1200],
+]) {
+  const mic = fastTurn();
+  mic.preview(words, end);
+  assert.equal(silenceUntilEnd(mic), ms, words);
+}
+const patient = fastTurn(18, 2100);
+patient.preview(question, 3.6);
+assert.equal(silenceUntilEnd(patient), 2200);
+const direct = fastTurn(9);
+direct.preview("Quelle heure est-il ?", 1.8);
+assert.equal(silenceUntilEnd(direct), 800);
+const unfinished = fastTurn(9);
+unfinished.preview("Est-ce que tu peux me dire si ?", 1.8);
+assert.equal(silenceUntilEnd(unfinished), 1200);
+const hesitant = fastTurn(8);
+hesitant.preview("Tu as vu la rue ?", 1.6);
+for (let i = 0; i < 4; i++) assert.equal(hesitant.feed(block()).kind, "voice");
+assert.equal(hesitant.feed(block(1400)).kind, "voice");
+assert.equal(silenceUntilEnd(hesitant), 1200);
+const revision = fastTurn();
+revision.preview(question, 3.6);
+revision.feed(block());
+revision.preview("De quelle couleur est la voiture et", 3.8);
+revision.preview(question, 3.6);
+assert.equal(silenceUntilEnd(revision), 1000);
+revision.resume();
+for (let i = 0; i < 18; i++) revision.feed(block(1200));
+assert.equal(silenceUntilEnd(revision), 1200);
 for (let i = 0; i < 350; i++) assert.equal(gate.feed(block(15)).kind, "wait");
 const click = new Int16Array(3200);
 click[0] = 32767;

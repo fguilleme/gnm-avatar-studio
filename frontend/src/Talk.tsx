@@ -98,7 +98,11 @@ export default function Talk({
     releaseMeter = useRef<(() => void) | null>(null),
     capable = useRef(false),
     canPreview = useRef(false),
-    loop = useRef<{ stop: () => void; resume: () => void } | null>(null),
+    loop = useRef<{
+      gate: VoiceGate;
+      stop: () => void;
+      resume: () => void;
+    } | null>(null),
     opening = useRef(false),
     rec = useRef<MediaRecorder | null>(null),
     uid = useRef(""),
@@ -434,6 +438,7 @@ export default function Talk({
       P(track.muted ? "Microphone muted" : "Your turn");
     };
     loop.current = {
+      gate,
       stop() {
         window.clearTimeout(timer);
         listening = false;
@@ -555,11 +560,8 @@ export default function Talk({
           monitor.filter(new Int16Array(block), new Int16Array(data.reference));
           tail--;
         }
-        gate.patience = liveAudio.current?.progressive
-          ? 620
-          : rx.enabled
-            ? rx.settings.patience
-            : 1300;
+        gate.fast = !!liveAudio.current?.progressive;
+        gate.patience = rx.enabled ? rx.settings.patience : 1300;
         const result = onset ? gate.takeOver(onset) : gate.feed(block);
         if (meter.current)
           meter.current.value = Math.min(1, Math.sqrt(gate.level * 4));
@@ -693,6 +695,8 @@ export default function Talk({
             rx.receive(m);
             break;
           case "transcription.partial":
+            if (loop.current && !generating.current)
+              loop.current.gate.preview(m.text, m.audio_end);
             if (
               rec.current?.state === "recording" ||
               (loop.current && !generating.current)
@@ -1315,7 +1319,7 @@ export default function Talk({
                     Low latency · Hands-free
                   </label>
                   <span id="low-latency-hint">
-                    Starts audio before validation. Shorter pause to send.{" "}
+                    Starts audio before validation. Adapts to pauses.{" "}
                     {engine === "fish"
                       ? "One Fish request for short replies. Charges may apply."
                       : "Local Qwen · French."}
