@@ -38,7 +38,14 @@ PY
 if (( fresh )) && [[ ${1:---auto} == --auto ]]; then
   PYTHONPATH=app python3 - <<'PY'
 from deploy import manage
-notice = manage.whisper_auto_notice(manage.config())
+c = manage.config()
+if c["url"] == "local":
+    if c["llm_engine"] == "strata":
+        mode = "Hermes" if c["hermes"] else "direct"
+        print(f"PolyStrata · {c['model']} · {mode} · VRAM reserve: {c['strata_vram_reserve_mib']} MiB", flush=True)
+    else:
+        print("Local GGUF via llama.cpp. Use --custom to select another engine.", flush=True)
+notice = manage.whisper_auto_notice(c)
 if notice:
     print(notice, flush=True)
 PY

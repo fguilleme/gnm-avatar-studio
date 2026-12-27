@@ -70,6 +70,85 @@ def test_connect_existing(monkeypatch, number, engine, port):
         manage.validate(dict(cfg, url="http://outside.test/v1"))
 
 
+@pytest.mark.parametrize("hermes,context", [(None, "8192"), ("1", "65536")])
+def test_fresh_auto_strata(monkeypatch, tmp_path, hermes, context):
+    from deploy import inference
+
+    monkeypatch.setattr(manage, "CFG", tmp_path / "config.json")
+    monkeypatch.setattr(manage, "TOKEN", tmp_path / "token")
+    env = {"RUNPOD_POD_ID": "pod"}
+    if hermes:
+        env["GNM_HERMES"] = hermes
+    monkeypatch.setattr(manage.os, "environ", env)
+
+    def gpu(*args):
+        if args == ("nvidia-smi", "-L"):
+            return "GPU 0: NVIDIA GeForce RTX 4090"
+        if args[:2] == ("nvidia-smi", "--query-gpu=memory.total"):
+            return "24564"
+        return ""
+
+    monkeypatch.setattr(manage, "_command_output", gpu)
+    manage.init()
+    cfg = manage.config()
+    assert cfg["llm_engine"] == "strata" and cfg["url"] == "local"
+    assert cfg["model"] == "qwen4-35b-a3b-ud-q4_k_xl"
+    assert cfg["proxy"] and not cfg["gguf"] and not cfg["key"]
+    assert (cfg["whisper"], cfg["whisper_device"]) == ("large-v3", "cuda")
+    assert manage.needs_qwen(cfg) and cfg["hermes"] == bool(hermes)
+    args = inference.strata_setup(cfg)
+    assert args[args.index("--context") + 1] == context
+    assert args[args.index("--model") + 1] == "UD-Q4_K_XL"
+    assert args[args.index("--vram-reserve-mib") + 1] == "8192"
+    assert "strata-qwen4-ud-q4_k_xl.json" in inference.command(cfg, tmp_path)[1]
+    before = manage.CFG.read_bytes()
+    env["GNM_ACCEL"] = "cpu"
+    manage.init()
+    assert manage.CFG.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "memory", ["8192", "[N/A]", "", "8192\n8192", "Warning: 24564 unavailable\n8192"]
+)
+def test_auto_does_not_pool_small_gpus(monkeypatch, memory):
+    monkeypatch.setattr(manage, "nvidia_available", lambda: True)
+    monkeypatch.setattr(manage, "_command_output", lambda *args: memory)
+    assert not manage.strata_gpu_available()
+
+
+def test_auto_uses_rocm_gpu_memory_not_host_ram(monkeypatch):
+    monkeypatch.setattr(manage, "nvidia_available", lambda: False)
+    cpu = "Agent 1\nDevice Type: CPU\nSegment: GLOBAL\nSize: 32477536 (0x1ef9160) KB\n"
+    gpu = "Agent 2\nDevice Type: GPU\nSegment: GLOBAL; FLAGS: COARSE GRAINED\n"
+    for output, available in [
+        ("", False),
+        (cpu, False),
+        (cpu + gpu + "Size: 8388608 KB", False),
+        (cpu + gpu + "Size: 33554432 (0x2000000) KB", True),
+    ]:
+        monkeypatch.setattr(manage, "_command_output", lambda *args: output)
+        assert manage.strata_gpu_available() == available
+
+
+@pytest.mark.parametrize(
+    "env,engine,model",
+    [
+        ({"GNM_ACCEL": "cpu"}, "llama", "Qwen3-4B-Instruct-2507"),
+        ({"GNM_GGUF": "/opt/demo.gguf"}, "llama", "demo"),
+        ({"GNM_LLM_MODEL": "my-alias"}, "llama", "my-alias"),
+        ({"OPENROUTER_API_KEY": "fixture"}, "api", manage.DEFAULT),
+        ({"GNM_LLM_URL": "https://example.org/v1", "GNM_LLM_MODEL": "id"}, "api", "id"),
+    ],
+)
+def test_auto_respects_explicit_choices(monkeypatch, env, engine, model):
+    monkeypatch.setattr(manage.os, "environ", env)
+    monkeypatch.setattr(manage, "whisper_auto_backend", lambda: "cpu")
+    monkeypatch.setattr(manage, "strata_gpu_available", lambda: True)
+    cfg = manage.auto_defaults()
+    assert (cfg["llm_engine"], cfg["model"]) == (engine, model)
+    assert cfg["hermes"]
+
+
 def test_strata_reserve_is_independent_of_context(monkeypatch):
     from deploy import inference
 

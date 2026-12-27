@@ -222,9 +222,42 @@ def configure(*, tts_only=False):
     init()
 
 
+def strata_gpu_available():
+    # Target 16 GiB-class cards or larger; drivers can report less than nominal.
+    minimum_mib = 15 * 1024
+    if nvidia_available():
+        sizes = _command_output(
+            "nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"
+        )
+        rows = (line.strip() for line in sizes.splitlines())
+        return any(int(s) >= minimum_mib for s in rows if s.isdecimal())
+    # Vulkan support alone does not establish HIP support. Never count CPU pools.
+    for agent in re.split(r"(?m)^\s*Agent\s+\d+\s*$", _command_output("rocminfo")):
+        if not re.search(r"Device Type:\s+GPU\b", agent):
+            continue
+        pools = re.findall(r"Segment:\s+GLOBAL[^\n]*\n\s*Size:\s+(\d+).*?\bKB\b", agent)
+        if any(int(size) >= minimum_mib * 1024 for size in pools):
+            return True
+    return False
+
+
+def auto_defaults():
+    """Only a fresh, unattended local installation may pick a different LLM."""
+    c = defaults()
+    if c["url"] != "local" or c["gguf"] or os.environ.get("GNM_LLM_MODEL"):
+        return c
+    if c["accel"] != "cpu" and strata_gpu_available():
+        c.update(
+            llm_engine="strata",
+            model=inference.DEFAULT_STRATA_MODEL,
+            hermes=os.environ.get("GNM_HERMES", "0") == "1",
+        )
+    return c
+
+
 def init():
     if not CFG.exists():
-        data = defaults()
+        data = auto_defaults()
         validate(data)
         with CFG.open("x") as out:
             json.dump(data, out, ensure_ascii=False, indent=2)

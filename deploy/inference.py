@@ -11,6 +11,7 @@ ENGINES = {"6": "strata", "7": "vllm", "8": "sglang"}
 PORTS = {"strata": 8081, "vllm": 8000, "sglang": 30000}
 QUANTS = ("UD-Q4_K_XL", "UD-Q3_K_XL", "UD-Q2_K_XL", "UD-IQ2_XS")
 STRATA = {f"qwen4-35b-a3b-{q.lower()}": q for q in QUANTS}
+DEFAULT_STRATA_MODEL = next(iter(STRATA))
 STRATA_RESERVE_MIB = 8192
 DEFAULT_REPO = "Qwen/Qwen3-4B-Instruct-2507"
 DEFAULT_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
