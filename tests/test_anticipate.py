@@ -87,7 +87,7 @@ def test_match(monkeypatch, tmp_path):
     async def check():
         ws, task = await start()
         try:
-            await asyncio.sleep(0.1)
+            await wait(lambda: calls)
             assert calls == [PHRASE]
             assert history() == [] and not audio
             assert not any(m["type"].startswith("assistant.") for m in ws.events)
