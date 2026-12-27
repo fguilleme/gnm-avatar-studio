@@ -205,6 +205,15 @@ def performance(d):
         return Performance()
 
 
+def prepare_opening(c, event):
+    if not (c.fast_voice and c.tts_engine == "qwen" and c.language == "fr"):
+        return None
+    chunks = speech_runs(event["text"].strip(), c.language)
+    if chunks and chunks[0][0] == "fr" and len(chunks[0][1]) <= 150:
+        return fast_voice.QwenOpening(chunks[0][1], c.voice, performance(event).emotion)
+    return None
+
+
 # Only on Ani's empty 422. Keep VAD on: never force Whisper to invent text on silence.
 mic_worker = ThreadPoolExecutor(1, thread_name_prefix="mic-recovery")
 
@@ -404,6 +413,7 @@ async def conversation(ws):
             start = time.perf_counter()
             stage = "Whisper" if audio else "Ani"
             tickets = []
+            opening = None
             captured_turn = turn
             attempted = bool(draft and draft.attempts)
             web_turn = False
@@ -656,15 +666,12 @@ async def conversation(ws):
                                     )
                                 await send(kind, **data)
 
-                            clip = await fast_voice.synthesize(
-                                chunk,
-                                language,
-                                c.voice,
-                                meta.emotion,
-                                announce,
-                                i,
-                                direction,
-                            )
+                            args = (chunk, language, c.voice, meta.emotion, announce)
+                            clip = None
+                            if i == 0 and opening and not remote:
+                                clip = await opening.play(*args)
+                            if clip is None:
+                                clip = await fast_voice.synthesize(*args, i, direction)
                         elif live:
                             clip = await stream_fr(
                                 chunk,
@@ -814,6 +821,8 @@ async def conversation(ws):
                                     and kind == "speech"
                                     and event["text"].strip()
                                 ):
+                                    if draft and draft.opening and count == 0:
+                                        opening, draft.opening = draft.opening, None
                                     await enqueue(event["text"], performance(event))
                                 if kind == "complete":
                                     answer = event
@@ -888,6 +897,8 @@ async def conversation(ws):
                     )
             finally:
                 drop()
+                if opening:
+                    opening.discard()
                 if reserved:
                     memory.active.discard(reserved)
                 for ticket in tickets:
@@ -1003,7 +1014,15 @@ async def conversation(ws):
                             )
                             if anticipate.route(c):
                                 draft = anticipate.Draft(
-                                    client, c, avatar, handle, transient
+                                    client,
+                                    c,
+                                    avatar,
+                                    handle,
+                                    transient,
+                                    prepare=prepare_opening
+                                    if stream_enabled
+                                    and os.getenv("GNM_ANTICIPATE_QWEN") == "1"
+                                    else None,
                                 )
                                 preview.observe = draft.offer
                             if listener and listener.horizon:

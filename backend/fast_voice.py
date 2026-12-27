@@ -5,6 +5,7 @@ import base64
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 
 import httpx
 import numpy as np
@@ -17,6 +18,61 @@ from .fish_direction import LABELS, TONES
 RATE = 24000
 _pool = ThreadPoolExecutor(1, thread_name_prefix="voice-preview")
 _warming = None
+_speculation = BoundedSemaphore(1)
+
+
+class QwenOpening:
+    """One local stream per draft. Stop at the first PCM until the turn owns it."""
+
+    def __init__(self, text, selected, emotion):
+        self.args = (text, "fr", selected, emotion)
+        self.ready = asyncio.get_running_loop().create_future()
+        self.sent = False
+        self.deadline = None
+        self.task = asyncio.create_task(self._run())
+
+    async def _hold(self, kind, **data):
+        send = await self.ready
+        self.sent = True
+        await send(kind, **data)
+
+    async def _run(self):
+        if not _speculation.acquire(False):
+            return None
+        try:
+            # Set the route in this task only, even when Fish is the default.
+            if voice.SPEECH_URL != "http://127.0.0.1:15003/v1/audio/speech":
+                return None
+            if speech_api.select_engine("qwen", self.args[2]):
+                return None
+            async with asyncio.timeout(None if self.ready.done() else 2) as deadline:
+                self.deadline = deadline
+                return await synthesize(*self.args, self._hold, 0, None)
+        except Exception:
+            if self.sent:
+                raise  # Never replay a stream that may have reached the device.
+            return None
+        finally:
+            _speculation.release()
+
+    def discard(self):
+        self.task.cancel()
+
+    async def play(self, text, language, selected, emotion, send):
+        if self.args != (text, language, selected, emotion) or (
+            self.deadline and self.deadline.expired()
+        ):
+            self.discard()
+            # Cancellation only schedules cleanup. Let the stream release its
+            # slot before the confirmed voice tries to acquire it again.
+            await asyncio.gather(self.task, return_exceptions=True)
+            return None
+        if self.task.done():
+            return None
+        self.ready.set_result(send)
+        if self.deadline:
+            self.deadline.reschedule(None)
+        return await self.task
 
 
 def warmup():

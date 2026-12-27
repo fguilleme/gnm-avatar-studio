@@ -128,7 +128,9 @@ def comparable(text):
 
 
 class Draft:
-    def __init__(self, client, c, avatar, handle, transient):
+    def __init__(self, client, c, avatar, handle, transient, prepare=None):
+        self.prepare = prepare
+        self.opening = None
         self.client, self.cfg = client, c
         self.provider = route(c)
         self.thread = memory.scope(avatar, handle, self.provider) if handle else None
@@ -140,6 +142,9 @@ class Draft:
         self.before = None
 
     def discard(self):
+        if self.opening:
+            self.opening.discard()
+            self.opening = None
         if self.task:
             self.task.cancel()
             self.task = None
@@ -216,6 +221,7 @@ class Draft:
                     and self.cfg.tts_engine == "fish"
                     and self.cfg.fish_expression,
                 )
+                first_speech = True
                 async with aclosing(stream):
                     async for event in stream:
                         if event["type"] == "complete" and not event.get("model"):
@@ -225,6 +231,10 @@ class Draft:
                                 (time.perf_counter() - self.request_at) * 1000
                             )
                             event = dict(event, draft_first_ms=first_ms)
+                        if event["type"] == "speech" and first_speech:
+                            first_speech = False
+                            if self.prepare and self.buffer is buffer:
+                                self.opening = self.prepare(self.cfg, event)
                         await buffer.put((event, scratch))
                         if event["type"] == "complete":
                             return
@@ -235,6 +245,7 @@ class Draft:
             await buffer.put(None)
 
     async def confirmed(self, normal, history, final):
+        self.prepare = None
         # The normal HTTP stream timeout takes over once the final is accepted.
         if not self.task.done() and not self.deadline.expired():
             self.deadline.reschedule(None)
@@ -264,6 +275,7 @@ class Draft:
                     return
             if spoken:
                 raise ValueError("PolyStrata: response interrupted")
+            self.discard()
             self.retry_at = time.perf_counter()
             async with aclosing(normal):
                 async for event in normal:
