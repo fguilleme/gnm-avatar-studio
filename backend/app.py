@@ -33,7 +33,9 @@ async def lifespan(app):
     model = get_classifier()
     if getattr(model, "ready", None) is not None:
         await asyncio.wrap_future(model.ready)
-    from . import portable
+    from . import portable, smart_turn
+
+    smart_turn.model = await asyncio.to_thread(smart_turn.load)
 
     if not portable.vulkan_preview_enabled():
         yield

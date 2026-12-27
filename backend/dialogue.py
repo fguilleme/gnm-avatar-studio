@@ -18,12 +18,12 @@ import numpy as np
 from fastapi import HTTPException, WebSocketDisconnect
 from pydantic import Field, ValidationError
 
-from . import anticipate, fast_voice, portable
+from . import anticipate, fast_voice, portable, smart_turn
 from . import conversation_memory as memory
 from . import classifier, polystrata, reactions, speech_api, web_lookup
 from .alignment import spoken_form
 from .control import Strict
-from .live_audio import Preview
+from .live_audio import Preview, as_wav
 from .player_profile import Temperament
 from .speaker import Ticket
 from .speech_api import VOICES, create, stream_fr
@@ -69,6 +69,7 @@ _TONE = {
 
 class Command(Strict):
     seq: int = Field(gt=0)
+    pcm_bytes: int | None = Field(default=None, gt=0, le=320000, multiple_of=1280)
     stream: bool = False
     recover: bool = False
     fast_voice: bool = False
@@ -939,6 +940,10 @@ async def conversation(ws):
                         conversation_protocol=1,
                         fast_voice=not bool(os.getenv("GNM_HERMES_PYTHON")),
                         preview_hz=16000,
+                        smart_turn=smart_turn.model is not None
+                        and os.getenv("GNM_VULKAN_FINAL") == "1"
+                        and portable.vulkan_preview_enabled()
+                        and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
                         pcm_hz=24000,
                         reaction_protocol=1,
                         reaction_engine=getattr(
@@ -994,6 +999,7 @@ async def conversation(ws):
                                 fast=bool(engine or c.fast_voice)
                                 and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
                                 early=early,
+                                turn_model=smart_turn.model,
                             )
                             if anticipate.route(c):
                                 draft = anticipate.Draft(
@@ -1005,7 +1011,20 @@ async def conversation(ws):
                         await send(c.type)
                 elif c.type == "user.speech.ended":
                     invalidate()
+                    capture = None
                     if preview:
+                        # The ordered WebSocket already carried every frame, including
+                        # the last one. Never promote a truncated sliding window.
+                        if (
+                            c.pcm_bytes is not None
+                            and c.fast_voice
+                            and c.language == "fr"
+                            and c.text == "audio/wav"
+                            and early
+                            and smart_turn.model is not None
+                            and c.pcm_bytes == preview.count == len(preview.samples)
+                        ):
+                            capture = as_wav(bytes(preview.samples), 16000)
                         await preview.close()
                         preview = None
                     if c.text not in (
@@ -1021,8 +1040,19 @@ async def conversation(ws):
                             message="Invalid capture type or order",
                         )
                         continue
-                    audio_config = c
-                    await send(c.type)
+                    if c.pcm_bytes is not None:
+                        audio_config = None
+                        if not capture:
+                            drop()
+                            await send(
+                                "conversation.error", message="Incomplete PCM capture"
+                            )
+                            continue
+                        await send(c.type)
+                        job = asyncio.create_task(run(c, capture, sender()))
+                    else:
+                        audio_config = c
+                        await send(c.type)
                 elif c.type == "state":
                     await send("conversation.state", state=c.state)
                 elif c.type == "expression" and c.performance:

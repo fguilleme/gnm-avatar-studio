@@ -36,12 +36,14 @@ class Preview:
     # One request per recording at a time; coalesce frames, never queue old windows.
     _FAST_MAX_DELAY = 1.6
 
-    def __init__(self, client, send, fast=None, *, early=None):
+    def __init__(self, client, send, fast=None, *, early=None, turn_model=None):
         profile = os.getenv("GNM_PREVIEW_PROFILE", "").strip().lower()
         self.fast = profile == "fast" if fast is None else bool(fast)
-        self.first = _setting("FIRST_MS", 700, 600, 1500) / 1000
-        # Leave headroom for the full decode on the shared serial GPU worker.
-        self.step = _setting("STEP_MS", 700 if early else 500, 400, 1500) / 1000
+        # 700 ms rounded up to 800 ms with 200 ms blocks. Preserve that GPU
+        # budget with finer frames so previews don't queue ahead of final ASR.
+        cadence = 800 if early and turn_model else 700
+        self.first = _setting("FIRST_MS", cadence, 600, 1500) / 1000
+        self.step = _setting("STEP_MS", cadence if early else 500, 400, 1500) / 1000
         self.min_rms = _setting("RMS", 32, 8, 2048)
         self.client, self.send = client, send
         self.samples = bytearray()
@@ -50,6 +52,9 @@ class Preview:
         self.task = None
         self.prior = ""
         self.early: EarlyFinal | None = early
+        self.turn_model = turn_model if self.fast and early else None
+        self.turn_task = None
+        self.scored_voice = 0
         self.repeat = None
         self.observe: Callable[[str, float], None] | None = None
         self._closed = False
@@ -69,6 +74,17 @@ class Preview:
         if self.early:
             previous = self.early.task
             self.early.feed(pcm)
+            if self.turn_model and len(pcm) == 1280 and self.count <= 320000:
+                voice = self.early.voiced
+                if (
+                    voice > self.scored_voice
+                    and self.count - voice >= 480 * 32
+                    and (not self.turn_task or self.turn_task.done())
+                ):
+                    self.scored_voice = voice
+                    self.turn_task = asyncio.create_task(
+                        self._hint(bytes(self.samples[-256000:]), voice, self.count)
+                    )
             shared = self.early.task
             if self.fast and shared:
                 # The full decoder and previews run on the same GPU worker.
@@ -104,6 +120,23 @@ class Preview:
         self.last = time.monotonic()
         self.sent = self.count
         self.task = asyncio.create_task(self.decode())
+
+    async def _hint(self, pcm, voice, end):
+        if self.turn_model is None:
+            return
+        try:
+            score = await asyncio.to_thread(self.turn_model.score, pcm)
+            if (
+                score is not None
+                and 0 <= score <= 1
+                and not self._closed
+                and self.early
+                and self.early.voiced == voice
+            ):
+                await self.send("turn.hint", probability=score, audio_end=end / 32000)
+        except Exception:
+            # A missed hint must not delay the final WAV or break captions.
+            self.turn_model = None
 
     def _fast_delay(self):
         base = self.step if self._fast_submitted else self.first
@@ -220,6 +253,10 @@ class Preview:
 
     async def close(self):
         self._closed = True
+        if self.turn_task:
+            self.turn_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.turn_task
         if self.task:
             self.task.cancel()
             with suppress(asyncio.CancelledError):
