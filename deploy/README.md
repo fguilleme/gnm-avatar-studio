@@ -14,7 +14,9 @@ curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/in
 
 Pour la reconnaissance vocale sur GPU, voir [Whisper Large V3 sur GPU](#whisper-large-v3-sur-gpu) avant de lancer l’installation.
 
-**Mode automatique** : la commande ci-dessus reste inchangée (`--auto` est facultatif). **Mode personnalisé** : depuis un terminal interactif, lancez :
+**Mode automatique** (`--auto`, facultatif) : pour une nouvelle installation locale, Studio sélectionne **PolyStrata · Qwen4 35B A3B · UD-Q4_K_XL** en conversation directe si `nvidia-smi` ou `rocminfo` détecte au moins 15 Gio sur un même GPU. Ce seuil de sélection ne garantit pas la mémoire libre. Sinon, ou avec `GNM_ACCEL=cpu`, Studio garde llama.cpp et Qwen3 4B. Une configuration existante n’est pas migrée.
+
+PolyStrata utilise un contexte de 8 192 tokens en direct (`GNM_HERMES=1` : 65 536 avec agent). La réserve de VRAM pour Whisper et la synthèse vocale est un réglage indépendant : 8 192 Mio par défaut, pas un plafond strict. Pour choisir une autre quantification, un moteur ou une API, lancez le **mode personnalisé** dans un terminal interactif :
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh -s -- --custom
@@ -22,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/in
 
 L’assistant affiche un récapitulatif avant confirmation. Les clés sont saisies sans écho. Les choix sont indépendants :
 
-- **LLM 1–3** : llama.cpp avec Qwen3 4B par défaut, un GGUF public sur Hugging Face (révision et SHA-256 vérifiés) ou un fichier GGUF unique existant. **4–5** : OpenRouter ou API compatible Chat Completions.
+- **LLM 1–3** : llama.cpp avec Qwen3 4B fourni, un GGUF public sur Hugging Face (révision et SHA-256 vérifiés) ou un fichier GGUF unique existant. **4–5** : OpenRouter ou API compatible Chat Completions.
 - **6 PolyStrata, 7 vLLM, 8 SGLang** : `local` installe et supervise le moteur sur `127.0.0.1:18081` par défaut, sans installer llama.cpp. PolyStrata propose Qwen4 35B A3B sur CUDA ou HIP (quatre quantifications, prévoir 25–37 Go de téléchargement hors dépendances). vLLM et SGLang ont chacun leur environnement Python CUDA distinct de Studio et utilisent un dépôt public Safetensors épinglé, par défaut `Qwen/Qwen3-4B-Instruct-2507`. Prévoir de la mémoire GPU pour Whisper et la voix en plus du LLM.
 - **Serveur existant** : choisissez `existing` dans le même menu, notamment pour vLLM ou SGLang sous ROCm. Saisissez l’URL de base avec `/v1` et l’identifiant exact du modèle chargé. Studio vérifie `/models` au démarrage sans lancer ni arrêter ce serveur. Les URL proposées utilisent les ports 8081, 8000 et 30000 respectivement ; adaptez-les au serveur. Hors boucle locale, HTTPS est obligatoire.
 - **Conversation** : `direct` pour le flux texte sans agent ou `hermes` pour les modèles adaptés à un grand contexte (65 536 jetons en local, contre 8 192 en direct).
@@ -109,15 +111,15 @@ Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l
 L’assistant conserve le jeton et la bibliothèque. Après confirmation, l’ancienne configuration est sauvegardée dans `config.json.bak` (privé comme `config.json`, mode `0600`). Pour revenir en arrière, arrêtez Studio, restaurez cette copie et relancez `bash app/deploy/setup.sh` sans `--custom`. Une relance automatique ne réinitialise pas vos choix.
 
 
-Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel mi-long, Michèle et Mai Li dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go libres pour la compilation et les caches et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
+Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel mi-long, Michèle et Mai Li dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go pour la compilation et les caches, plus 25–37 Go pour les poids PolyStrata et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
 
-**Sans clé**, la conversation utilise Hermes, Qwen3 4B Instruct 2507 quantifié via llama.cpp, Whisper Large v3 sur GPU compatible (sinon `small` sur CPU) et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
+**Sans clé**, la conversation associe le LLM sélectionné (PolyStrata en direct ou llama.cpp avec Hermes), Whisper Large v3 sur GPU compatible (sinon `small` sur CPU) et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
 
-- **RunPod** : choisissez une image Ubuntu **CUDA devel** avec `nvcc` et pilotes fonctionnels pour accélérer llama.cpp et Qwen TTS. Ajoutez **17821 aux ports HTTP** du Pod, pas aux ports TCP publics. Le script détecte `RUNPOD_POD_ID`, installe dans `/workspace/gnm-avatar-studio` et affiche l’URL `https://<POD_ID>-17821.proxy.runpod.net/`. Utilisez un volume privé persistant. Le proxy doit transmettre WebSocket et conserver le Host. [Documentation RunPod](https://docs.runpod.io/pods/configuration/expose-ports).
+- **RunPod** : choisissez une image Ubuntu **CUDA devel** avec `nvcc` et pilotes fonctionnels pour PolyStrata et la compilation de Qwen TTS sur GPU. Ajoutez **17821 aux ports HTTP** du Pod, pas aux ports TCP publics. Le script détecte `RUNPOD_POD_ID`, installe dans `/workspace/gnm-avatar-studio` et affiche l’URL `https://<POD_ID>-17821.proxy.runpod.net/`. Utilisez un volume privé persistant. Le proxy doit transmettre WebSocket et conserver le Host. [Documentation RunPod](https://docs.runpod.io/pods/configuration/expose-ports).
 - **Autre serveur** : installation dans `$HOME/gnm-avatar-studio`, écoute sur la boucle locale. Depuis le poste client : `ssh -N -L 17821:127.0.0.1:17821 utilisateur@serveur`. Ouvrez ensuite `http://127.0.0.1:17821/`. Pour un téléphone, utilisez un reverse proxy HTTPS avec WebSocket et `GNM_PROXY=1`, et bloquez les accès directs au port en clair.
 - **Accès** : le jeton privé s’affiche en terminal interactif. Sinon, lancez `./gnm token` dans le dossier d’installation. Saisissez-le dans **Studio access token**. `/player?talk=1` ouvre la conversation ; activez **Hands-free** (mains libres) et autorisez le micro. HTTPS ou une origine locale sûre est nécessaire pour le micro.
 
-Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Pour tester la conversation directe en flux continu, remplacez `| sh` par `| GNM_ACCEL=cuda GNM_HERMES=0 sh`. Cette option demande une compilation CUDA pour llama.cpp et Qwen TTS et contourne Hermes. La détection du GPU pour Whisper est indépendante de `nvcc`.
+Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Avec PolyStrata, la conversation directe est déjà activée. Pour imposer la compilation CUDA de Qwen TTS, remplacez `| sh` par `| GNM_ACCEL=cuda sh`. La détection du GPU pour Whisper est indépendante de `nvcc`.
 
 **Horizon.** L’installation lance `./gnm prepare` : elle réutilise le cache, télécharge les fichiers manquants des deux modèles épinglés, vérifie les sept empreintes SHA-256 et préchauffe les modèles sur CPU. `./gnm start` ne télécharge aucun modèle Horizon. Vérifiez le moteur actif dans **Settings → Diagnostics**.
 
@@ -201,7 +203,8 @@ Les API non locales doivent utiliser HTTPS. Hermes attend une fenêtre d’au mo
 
 | Variable initiale | Champ JSON | Fonction |
 | --- | --- | --- |
-| `GNM_LLM_URL` / `GNM_LLM_MODEL` / `GNM_LLM_KEY` | `url`, `model`, `key` | `local` installe le GGUF prévu ; dans ce mode `model` est son alias, pas un téléchargement arbitraire. OpenRouter utilise `https://openrouter.ai/api/v1`. |
+| `GNM_LLM_URL` / `GNM_LLM_MODEL` / `GNM_LLM_KEY` | `url`, `model`, `key` | `local` active la sélection automatique du moteur. En local, un `GNM_LLM_MODEL` explicite est un alias pour llama.cpp, pas un modèle à télécharger. OpenRouter utilise `https://openrouter.ai/api/v1`. |
+| `GNM_STRATA_VRAM_RESERVE_MIB` | `strata_vram_reserve_mib` | PolyStrata géré uniquement : entier positif ou nul en Mio (`8192` par défaut). Appliqué à l’installation du moteur, pas au simple `./gnm start`. |
 | `GNM_GGUF` | `gguf` | Chemin absolu du GGUF avec `GNM_LLM_URL=local`. |
 | `GNM_TTS_URL` / `GNM_TTS_MODEL` / `GNM_TTS_VOICE` / `GNM_TTS_KEY` | `tts_url`, `tts_model`, `tts_voice`, `tts_key` | URL de base du TTS distant, modèle, voix et clé facultative. Ne rien définir pour Qwen local. |
 | `GNM_TTS_STYLE` | `tts_style` | `default`, `calm`, `expressive` (ElevenLabs, Mistral Voxtral, Fish Audio). |
