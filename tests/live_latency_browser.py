@@ -122,6 +122,9 @@ def run(browser, base, mode, cue):
         stats = page.evaluate("""()=>{
           const find=t=>events.find(e=>e.type===t),ms=t=>Math.round(find(t)?.stamp-last);
           return {send:ms('user.speech.ended'),asr:ms('transcription.completed'),engine:find('transcription.completed')?.asr,
+            smart:find('conversation.started')?.smart_turn===true,
+            hint:find('turn.hint')?ms('turn.hint'):null,
+            pcmBytes:find('user.speech.ended')?.pcm_bytes??null,
             early:!!find('transcription.completed')?.early_asr,queue:find('transcription.completed')?.queue_ms,
             draft:find('assistant.response.started')?.draft_status,model:ms('assistant.response.started'),
             complete:ms('assistant.response.completed'),pcm:ms('assistant.audio.chunk'),ready:ms('assistant.audio.ready'),
@@ -142,6 +145,9 @@ def run(browser, base, mode, cue):
         )
         assert stats["asr"] <= stats["pcm"] <= stats["first"]
         if mode == "fast":
+            if os.getenv("QA_EXPECT_SMART_TURN") == "1":
+                assert stats["smart"] and stats["hint"] is not None
+                assert stats["pcmBytes"] and stats["pcmBytes"] % 1280 == 0
             assert stats["first"] < stats["ready"]
             if stats["ready"] - stats["first"] > 900:
                 assert stats["beforeReady"], "No early articulation"
@@ -153,6 +159,9 @@ def run(browser, base, mode, cue):
 
 
 if __name__ == "__main__":
+    from backend import speech_api
+
+    speech_api.cache = out / "align"
     assert os.environ["GNM_LLM_URL"] == "http://127.0.0.1:8081/v1"
     assert not any(
         os.getenv(k) for k in ("GNM_TTS_URL", "GNM_LLM_KEY", "GNM_HERMES_PYTHON")

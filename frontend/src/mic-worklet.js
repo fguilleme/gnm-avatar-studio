@@ -5,8 +5,12 @@ class WhisperPreview extends AudioWorkletProcessor {
   sum = 0;
   count = 0;
   index = 0;
-  frame = new Int16Array(3200);
-  reference = new Int16Array(3200);
+  constructor(options) {
+    super();
+    this.size = options?.processorOptions?.frameMs === 40 ? 640 : 3200;
+    this.frame = new Int16Array(this.size);
+    this.reference = new Int16Array(this.size);
+  }
   rendered = 0;
   process(inputs) {
     const audio = inputs[0]?.[0];
@@ -34,14 +38,14 @@ class WhisperPreview extends AudioWorkletProcessor {
         this.port.postMessage({ level: Math.sqrt(this.energy / 320) });
         this.energy = 0;
       }
-      if (this.index === 3200) {
+      if (this.index === this.size) {
         const pcm = this.frame.buffer;
         if (inputs.length > 1) {
           const reference = this.reference.buffer;
           this.port.postMessage({ pcm, reference }, [pcm, reference]);
-          this.reference = new Int16Array(3200);
+          this.reference = new Int16Array(this.size);
         } else this.port.postMessage(pcm, [pcm]);
-        this.frame = new Int16Array(3200);
+        this.frame = new Int16Array(this.size);
         this.index = 0;
       }
     }

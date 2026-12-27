@@ -98,6 +98,7 @@ export default function Talk({
     releaseMeter = useRef<(() => void) | null>(null),
     capable = useRef(false),
     canPreview = useRef(false),
+    smartTurn = useRef(false),
     loop = useRef<{
       gate: VoiceGate;
       stop: () => void;
@@ -405,9 +406,13 @@ export default function Talk({
     if (loop.current) return interrupt();
     interrupt();
     let e = epoch.current;
-    const gate = new VoiceGate(),
-      monitor = barge && protocol.current ? new BargeIn() : null;
-    let tail = 0;
+    const monitor = barge && protocol.current ? new BargeIn() : null;
+    // Duplex echo cancellation keeps its original 200 ms reference frames.
+    const gate = new VoiceGate(
+      !monitor && fast && canStream && smartTurn.current ? 40 : 200,
+    );
+    let tail = 0,
+      sentBytes = 0;
     let context: AudioContext | undefined,
       stream: MediaStream | undefined,
       node: AudioWorkletNode | undefined;
@@ -523,6 +528,7 @@ export default function Talk({
         if (current() && listening) P("Your turn");
       };
       node = new AudioWorkletNode(context, "whisper-preview", {
+        processorOptions: { frameMs: gate.frameMs },
         numberOfInputs: monitor ? 2 : 1,
         numberOfOutputs: 0,
         channelCount: 1,
@@ -567,6 +573,7 @@ export default function Talk({
           meter.current.value = Math.min(1, Math.sqrt(gate.level * 4));
         if (result.kind === "wait") return;
         if (result.kind === "start") {
+          sentBytes = 0;
           pcm.current.reset();
           setMissed([]);
           showReply("");
@@ -584,12 +591,21 @@ export default function Talk({
           awaitingReply = true;
           generating.current = true;
           rx.timingLog.event("voice.tail", { quiet_ms: gate.quietMs });
+          // A skipped frame, a long turn or an older server needs the full WAV.
+          const bytes = result.wav.size - 44;
+          const streamed =
+            gate.frameMs === 40 &&
+            bytes <= 320000 &&
+            sentBytes + block.byteLength === bytes &&
+            ws.bufferedAmount < 64000;
+          if (streamed) ws.send(block);
           send("user.speech.ended", {
             text: "audio/wav",
+            pcm_bytes: streamed ? bytes : undefined,
             provider,
             model,
           });
-          ws.send(result.wav);
+          if (!streamed) ws.send(result.wav);
           return;
         }
         if (canPreview.current) {
@@ -598,7 +614,10 @@ export default function Talk({
             : [block]) {
             const ok = ws.bufferedAmount < 64000;
             rx.sent(frame.byteLength, ok);
-            if (ok) ws.send(frame);
+            if (ok) {
+              ws.send(frame);
+              sentBytes += frame.byteLength;
+            }
           }
         }
       };
@@ -674,6 +693,7 @@ export default function Talk({
             rx.engine = m.reaction_engine || "acoustic only";
             rx.semanticGesturesOnly = rx.engine.startsWith("Horizon");
             canPreview.current = m.preview_hz === 16000;
+            smartTurn.current = canPreview.current && m.smart_turn === true;
             protocol.current = m.conversation_protocol === 1;
             setCanFast(protocol.current && m.fast_voice === true);
             setEngines(
@@ -693,6 +713,10 @@ export default function Talk({
             break;
           case "listener.reaction":
             rx.receive(m);
+            break;
+          case "turn.hint":
+            if (loop.current && !generating.current)
+              loop.current.gate.hint(m.probability, m.audio_end);
             break;
           case "transcription.partial":
             if (loop.current && !generating.current)

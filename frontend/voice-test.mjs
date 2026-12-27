@@ -340,6 +340,97 @@ function silenceUntilEnd(mic) {
 }
 assert.equal(silenceUntilEnd(fastTurn()), 1200);
 const question = "« De quelle couleur est la voiture ? »";
+const fineBlock = (level = 0) => new Int16Array(640).fill(level).buffer;
+function fineTurn() {
+  const mic = new VoiceGate(40);
+  mic.fast = true;
+  for (let i = 0; i < 20; i++) assert.equal(mic.feed(fineBlock()).kind, "wait");
+  for (let i = 0; i < 90; i++) {
+    const result = mic.feed(fineBlock(1200));
+    if (i === 0) assert.equal(result.kind, "wait");
+    if (result.kind === "start") assert.equal(result.frames.length, 15);
+  }
+  return mic;
+}
+for (const [words, score, delay] of [
+  [question, 0.94, 520],
+  [question, 0.4, 640],
+  ["Je réfléchis, euh !", 0.99, 1040],
+]) {
+  const mic = fineTurn();
+  mic.preview(words, 4);
+  for (let ms = 40; ms <= delay; ms += 40) {
+    if (ms === 520) mic.hint(score, 4.48);
+    const result = mic.feed(fineBlock());
+    if (ms < delay) assert.equal(result.kind, "voice");
+    else {
+      assert.equal(result.kind, "end");
+      assert.equal(result.wav.size, 44 + (4000 + delay) * 32);
+    }
+  }
+}
+// A spoken alternative is a complete short question only with both choices,
+// a fresh pause transcript and enough voice. Keep a longer guard than direct WH.
+for (const [words, delay] of [
+  ["Tu préfères le rouge ou le bleu ?", 720],
+  ["Vous prenez le train ou bien le bus ?", 720],
+  ["Tu préfères le rouge ou bien ?", 1040],
+  ["Tu préfères le rouge ou le ?", 1040],
+  ["Tu préfères le rouge ou euh ?", 1040],
+  ["Tu préfères le rouge ou le bleu.", 1040],
+  ["Tu as vu la rue ?", 1040],
+]) {
+  const mic = new VoiceGate(40);
+  mic.fast = true;
+  for (let i = 0; i < 38; i++) mic.feed(fineBlock(1250));
+  for (let ms = 40; ms <= delay; ms += 40) {
+    if (ms === 400) mic.preview(words, 1.64);
+    assert.equal(mic.feed(fineBlock()).kind, ms === delay ? "end" : "voice");
+  }
+}
+for (const [frames, coverage, patience] of [
+  [36, 0.12, 1300],
+  [40, 0, 1300],
+  [40, 0.12, 2100],
+]) {
+  const mic = new VoiceGate(40);
+  mic.fast = true;
+  mic.patience = patience;
+  for (let i = 0; i < frames; i++) mic.feed(fineBlock(1250));
+  for (let i = 0; i < 24; i++) {
+    if (i === 8)
+      mic.preview(
+        "Vous préférez la mer ou la montagne ?",
+        frames * 0.04 + coverage,
+      );
+    assert.equal(mic.feed(fineBlock()).kind, "voice");
+  }
+}
+const resumed = fineTurn();
+resumed.preview(question, 4);
+for (let i = 0; i < 12; i++) resumed.feed(fineBlock());
+resumed.feed(fineBlock(1200));
+resumed.hint(0.99, 4.48);
+resumed.preview(question, 4.52);
+for (let i = 0; i < 15; i++) assert.equal(resumed.feed(fineBlock()).kind, "voice");
+assert.equal(resumed.feed(fineBlock()).kind, "end");
+const finePatient = fineTurn();
+finePatient.patience = 2100;
+finePatient.preview(question, 4);
+for (let i = 0; i < 52; i++) {
+  if (i === 12) finePatient.hint(1, 4.48);
+  assert.equal(finePatient.feed(fineBlock()).kind, "voice");
+}
+assert.equal(finePatient.feed(fineBlock()).kind, "end");
+finePatient.resume();
+finePatient.patience = 1300;
+for (let i = 0; i < 40; i++) finePatient.feed(fineBlock(1100));
+finePatient.preview("Tu as vu la rue ?", 1.6);
+for (let i = 0; i < 24; i++) {
+  if (i === 12) finePatient.hint(1, 2.08);
+  assert.equal(finePatient.feed(fineBlock()).kind, "voice");
+}
+assert.equal(finePatient.feed(fineBlock(1100)).kind, "voice");
 for (const [words, end, ms] of [
   [question, 3.6, 800],
   [question, 2.8, 1200],
