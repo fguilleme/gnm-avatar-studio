@@ -902,8 +902,6 @@ async def conversation(ws):
                     if preview:
                         try:
                             preview.feed(blob)
-                            if early:
-                                early.feed(blob)
                             if draft:
                                 draft.feed(blob)
                         except ValueError:
@@ -982,12 +980,6 @@ async def conversation(ws):
                                 if target and kind == "transcription.partial":
                                     target.offer(data["text"], data["audio_end"])
 
-                            preview = Preview(
-                                client,
-                                partial,
-                                fast=bool(engine or c.fast_voice)
-                                and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
-                            )
                             if (
                                 c.fast_voice
                                 and c.language == "fr"
@@ -996,6 +988,13 @@ async def conversation(ws):
                                 and portable.vulkan_preview_enabled()
                             ):
                                 early = anticipate.EarlyFinal()
+                            preview = Preview(
+                                client,
+                                partial,
+                                fast=bool(engine or c.fast_voice)
+                                and os.getenv("GNM_PREVIEW_PROFILE") != "classic",
+                                early=early,
+                            )
                             if anticipate.route(c):
                                 draft = anticipate.Draft(
                                     client, c, avatar, handle, transient

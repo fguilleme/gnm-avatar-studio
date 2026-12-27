@@ -29,6 +29,14 @@ class EarlyFinal:
         self.voiced = self.attempts = 0
         self.task = None
 
+    @property
+    def pausing(self):
+        # A rolling job, once running, cannot be preempted by a final job.
+        # Wait one block if the tail has just gone quiet and we can decode it.
+        return self.task is not None or (
+            self.attempts < 2 and 0 < self.voiced < len(self.samples) <= 320000
+        )
+
     def discard(self):
         if self.task:
             self.task.cancel()
@@ -48,7 +56,8 @@ class EarlyFinal:
             self.voiced
             and not self.task
             and self.attempts < 2
-            and len(self.samples) - self.voiced >= 6400
+            # A pause can begin partway through a 200 ms microphone block.
+            and len(self.samples) - self.voiced >= 120 * 32
         ):
             self.attempts += 1
             self.prefix = bytes(self.samples)

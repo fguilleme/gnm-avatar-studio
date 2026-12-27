@@ -7,9 +7,13 @@ import time
 import wave
 from collections.abc import Callable
 from contextlib import suppress
+from typing import TYPE_CHECKING
 
 import httpx
 import numpy as np
+
+if TYPE_CHECKING:
+    from .anticipate import EarlyFinal
 
 
 def as_wav(pcm: bytes, rate: int) -> bytes:
@@ -32,11 +36,12 @@ class Preview:
     # One request per recording at a time; coalesce frames, never queue old windows.
     _FAST_MAX_DELAY = 1.6
 
-    def __init__(self, client, send, fast=None):
+    def __init__(self, client, send, fast=None, *, early=None):
         profile = os.getenv("GNM_PREVIEW_PROFILE", "").strip().lower()
         self.fast = profile == "fast" if fast is None else bool(fast)
         self.first = _setting("FIRST_MS", 700, 600, 1500) / 1000
-        self.step = _setting("STEP_MS", 500, 400, 1500) / 1000
+        # Leave headroom for the full decode on the shared serial GPU worker.
+        self.step = _setting("STEP_MS", 700 if early else 500, 400, 1500) / 1000
         self.min_rms = _setting("RMS", 32, 8, 2048)
         self.client, self.send = client, send
         self.samples = bytearray()
@@ -44,6 +49,7 @@ class Preview:
         self.last = 0.0
         self.task = None
         self.prior = ""
+        self.early: EarlyFinal | None = early
         self.repeat = None
         self.observe: Callable[[str, float], None] | None = None
         self._closed = False
@@ -60,6 +66,25 @@ class Preview:
         self.samples.extend(pcm)
         del self.samples[:-320000]
         self.count += len(pcm)
+        if self.early:
+            previous = self.early.task
+            self.early.feed(pcm)
+            shared = self.early.task
+            if self.fast and shared:
+                # The full decoder and previews run on the same GPU worker.
+                # Mirror the pause result instead of queueing a second decode.
+                if shared is not previous:
+                    if self.task:
+                        self.task.cancel()
+                    self.sent = self.count
+                    self.last = time.monotonic()
+                    self.task = asyncio.create_task(
+                        self.decode(
+                            self.early.prefix, self.count / 32000, shared=shared
+                        )
+                    )
+                    self.task.add_done_callback(self._fast_done)
+                return
         if self.fast:
             self._feed_fast()
             return
@@ -100,7 +125,7 @@ class Preview:
         self._maybe_fast_schedule()
 
     def _maybe_fast_schedule(self):
-        if self._closed or self.task is not None:
+        if self._closed or self.task is not None or (self.early and self.early.pausing):
             return False
         delay = self._fast_delay()
         minimum = self.step if self._fast_submitted else self.first
@@ -136,13 +161,23 @@ class Preview:
         if self.count > self.sent:
             self._maybe_fast_schedule()
 
-    async def decode(self, snapshot=None, end=None, preview=False):
+    async def decode(self, snapshot=None, end=None, preview=False, shared=None):
         try:
             if snapshot is None:
                 snapshot = bytes(self.samples)
                 end = self.count / 32000
             # A small local model can handle previews without changing final STT.
-            if os.getenv("GNM_WHISPER_MODEL") or (
+            if shared is not None:
+                # Closing captions must not cancel the authoritative WAV check.
+                text, _ = await asyncio.shield(shared)
+                if (
+                    not text
+                    or self._closed
+                    or not self.early
+                    or self.early.task is not shared
+                ):
+                    return False
+            elif os.getenv("GNM_WHISPER_MODEL") or (
                 self.fast and preview and os.getenv("GNM_PREVIEW_WHISPER_MODEL")
             ):
                 from .portable import recognize, recognize_pcm
@@ -163,7 +198,7 @@ class Preview:
                 text = r.json()["text"].strip()
             if self.observe and not self._closed:
                 self.observe(text, end)
-            if text and text != self.prior:
+            if text and (text != self.prior or shared is not None):
                 self.prior = text
                 await self.send(
                     "transcription.partial", text=text[-450:], audio_end=end
