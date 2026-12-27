@@ -93,6 +93,14 @@ Après redémarrage, le Player affiche ces noms dans l’ordre pour Fish. La pre
 
 Avec PolyStrata sans agent et une voix Qwen française ou Fish, **Player → Settings → Voice → Low latency · Hands-free** est cochée par défaut. Démarrez **Hands-free** pour ouvrir le microphone. La lecture précède la validation phonétique. Les balises Fish sont facultatives et la voix distante reste facturable. Aucune modification du moteur installé n’est nécessaire. L’anticipation de Whisper pendant le silence exige en plus le [profil Vulkan partagé](#whisper-large-v3-sur-gpu) : choisissez `large-vulkan`, pas `turbo-vulkan`.
 
+En mode rapide, le Player attend environ une seconde de silence, ou moins si la phrase semble terminée. Pour des pauses plus longues, activez **Adaptive reactions** dans **Settings → Motion** puis choisissez **End silence → 2.1 s · Patient**. Ce réglage reste prioritaire. Pour mettre à jour une installation, reconstruisez le frontend et redémarrez le backend ensemble.
+
+Options expérimentales du serveur, désactivées par défaut :
+
+- Avec `large-vulkan` en français et **Interrupt by speaking** désactivé, définissez `GNM_SMART_TURN` sur le chemin absolu de `smart-turn-v3.2-cpu.onnx` (Pipecat `pipecat-ai/smart-turn-v3`, révision `f766f81d3cfdf7737ac64aad813d91bbfd56bf93`). Le modèle local aide à repérer la fin de phrase sans la décider seul. Aucun téléchargement automatique. Sans modèle valide, le mode habituel reste disponible.
+- `GNM_VULKAN_SHORT_CONTEXT=1` limite la fenêtre de calcul pour les prises anticipées de 10 s maximum, sans changer de modèle. Recompilez l’adaptateur `deploy/vulkan` pour en bénéficier. Une ancienne version conserve la fenêtre standard.
+- `GNM_ANTICIPATE=1` permet à PolyStrata local (`http://127.0.0.1:8081/v1`, modèle configuré, sans clé ni agent) de préparer une réponse sans recherche en ligne. Ajoutez `GNM_ANTICIPATE_QWEN=1` pour préparer aussi le premier segment avec Qwen français local (`http://127.0.0.1:15003`). Aucun son n’est envoyé avant confirmation de la transcription. Une reprise de parole annule le brouillon.
+
 Pour couper la parole à l’avatar, cochez **Settings → Voice → Interrupt by speaking · Hands-free**, puis démarrez **Hands-free**. Cette option est désactivée par défaut et mémorisée par avatar sur cet appareil. Le micro reste actif pendant la réponse. Le navigateur compare localement le micro à la voix diffusée et conserve le début de votre intervention. Si le haut-parleur déclenche de fausses interruptions, utilisez des écouteurs. **Stop** ferme le micro.
 
 ### Whisper Large V3 sur GPU

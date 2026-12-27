@@ -93,6 +93,14 @@ After restart, Player lists these names in order under Fish. The first is the de
 
 In Player, select PolyStrata without an agent, then start **Hands-free**. On supported configurations, **Settings → Voice → Low latency · Hands-free** is checked by default for a new avatar. Uncheck it to return to normal mode. It shortens the end-of-turn pause and plays audio before phonetic validation, so errors may be audible. **Stop** cancels the reply and microphone. Manual dictation is unchanged.
 
+In low-latency mode, Player waits for about a second of silence, or less if the sentence sounds complete. For longer pauses, enable **Adaptive reactions** under **Settings → Motion** and select **End silence → 2.1 s · Patient**. This setting takes precedence. When upgrading, rebuild the frontend and restart the backend together.
+
+Experimental server options, off by default:
+
+- With French `large-vulkan` and **Interrupt by speaking** off, set `GNM_SMART_TURN` to the absolute path of `smart-turn-v3.2-cpu.onnx` (Pipecat `pipecat-ai/smart-turn-v3`, revision `f766f81d3cfdf7737ac64aad813d91bbfd56bf93`). This local model helps detect the end of a turn but never decides alone. There is no automatic download. Without a valid model, the usual mode remains available.
+- `GNM_VULKAN_SHORT_CONTEXT=1` reduces the processing window for early recognition of utterances up to 10 seconds long, without switching models. Rebuild the `deploy/vulkan` adapter to use it. Older adapters keep the standard window.
+- `GNM_ANTICIPATE=1` lets local PolyStrata (`http://127.0.0.1:8081/v1`, configured model, no key or agent) draft a reply without web searches. Add `GNM_ANTICIPATE_QWEN=1` to also prepare the opening with local French Qwen (`http://127.0.0.1:15003`). No audio is sent before the transcript is confirmed. Resuming speech discards the draft.
+
 To interrupt a reply, enable **Settings → Voice → Interrupt by speaking · Hands-free**, then start **Hands-free**. This option is off by default and remembered per avatar on this device. The microphone stays active during playback. The browser compares the microphone with playback locally and retains the beginning of your interruption. Use headphones if speaker echo causes false interruptions. **Stop** closes the microphone.
 
 Local French Qwen starts synthesis on the first usable sentence. Fish receives short single-language replies in one request to avoid gaps between sentences. Fish receives text and may bill you. **Expressive Fish** adds voice cues to captions but is not required for low latency. For a shared Vulkan preview and final decoder, choose [large-vulkan](#whisper-large-v3-on-gpu), not `turbo-vulkan`.
