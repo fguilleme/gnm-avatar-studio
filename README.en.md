@@ -265,6 +265,16 @@ The server separates providers. It keeps up to six exchanges for PolyStrata and 
 
 Portable setup option **7** installs and starts Qwen alongside the configured remote provider. For unattended first-time setup, set `GNM_TTS_DEFAULT=qwen` together with `GNM_TTS_URL`, `GNM_TTS_MODEL`, `GNM_TTS_VOICE` and the required key on the server. Existing installations retain their current mode until reconfigured. `GET /api/v1/speech` lists configured engines in `tts_engines` without testing remote synthesis.
 
+### Personal memory
+
+With local PolyStrata running directly, without an agent or API key, open **Player → Settings → Chat → Personal memory → Create personal profile** once. The avatar can then remember facts, preferences and projects in your personal profile, separate from its shared settings.
+
+1. **Automatic memory:** Say “My cat’s name is Pixel.” After the reply, select **Refresh** to see what the avatar remembered.
+2. **Explicit priority:** Say “Remember this” immediately after that exchange to prioritize your previous message, or say “Remember that my cat’s name is Pixel” in one go. You can also use **Prioritize** or **Unpin**.
+3. **Check recall:** Select **New conversation** with the same avatar and ask “What’s my cat’s name?” The new thread keeps that avatar’s memories without sharing them with other avatars.
+
+Choose **Link another device**, then use **Pairing code → Join profile** on your second device. Keep the single-use code private. **Refresh** shows the latest memories. Up to 32 memories per avatar are stored on your Studio server. Editing, forgetting or pausing clears that avatar’s linked chat histories. Remote speech services can receive remembered facts in the reply. See [privacy and deletion details](docs/memory.md#english).
+
 ## Customize your installation
 
 **Multilingual quotes.** The Player can speak Japanese, Chinese, Korean or Russian passages within a reply and return to the selected language. The model is asked to use the original script without a phonetic transcription unless explicitly requested. With subtitles turned on, the full reply stays visible once received, even if lip sync rejects a clip twice locally or once with remote speech. The Player flags the unplayed passage and continues. It cannot reconstruct the original script if the model only returns romanized text. Detection is based on script: Han-only passages are treated as Chinese even in a Japanese context. With local TTS, quotes use the selected voice and the local `qwen-tts` executable, which can add a short pause. Japanese kanji readings use Fugashi and UniDic Lite. This does not change the language selector.

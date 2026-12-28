@@ -239,6 +239,16 @@ Le serveur sépare les fournisseurs. Il conserve jusqu’à six échanges pour P
 
 En installation portable, le choix **7** installe et démarre Qwen en plus du fournisseur distant. Pour une première installation non interactive, définissez `GNM_TTS_DEFAULT=qwen` avec `GNM_TTS_URL`, `GNM_TTS_MODEL`, `GNM_TTS_VOICE` et la clé requise côté serveur. Les installations existantes conservent leur mode tant que vous ne le modifiez pas. `GET /api/v1/speech` annonce les moteurs configurés dans `tts_engines`, sans tester la synthèse distante.
 
+### Mémoire personnelle
+
+Avec PolyStrata local sans agent ni clé, ouvrez **Player → Settings → Chat → Personal memory → Create personal profile** une seule fois. L’avatar peut alors retenir des faits, des préférences et des projets dans votre profil personnel, distinct de ses réglages partagés.
+
+1. **Mémorisation automatique** : dites « Mon chat s’appelle Pixel. » Après la réponse, cliquez sur **Refresh** pour vérifier ce que l’avatar a retenu.
+2. **Renforcement explicite** : dites « Retiens ça » juste après cet échange pour donner la priorité à votre phrase précédente, ou directement « Retiens bien que mon chat s’appelle Pixel. » Vous pouvez aussi utiliser **Prioritize** ou **Unpin**.
+3. **Vérification** : choisissez **New conversation** avec le même avatar et demandez « Comment s’appelle mon chat ? » Le nouveau fil conserve les souvenirs de cet avatar, sans les partager avec les autres.
+
+Pour un autre appareil, choisissez **Link another device**, puis saisissez le code dans **Pairing code → Join profile** sur le second appareil. Gardez ce code à usage unique confidentiel. Le serveur stocke jusqu’à 32 souvenirs par avatar et par profil. Modifier ou effacer un souvenir ou mettre la mémoire en pause réinitialise les fils liés à cet avatar. Un service de synthèse distant peut recevoir les souvenirs mentionnés dans une réponse. Voir [limites, confidentialité et suppression](docs/memory.md#français).
+
 ## Personnalisation et exploitation
 
 **Citations multilingues.** Le Player peut lire un passage japonais, chinois, coréen ou russe au milieu d’une réponse, puis revenir à la langue choisie. Le modèle reçoit la consigne de privilégier l’écriture d’origine, sans transcription phonétique sauf demande explicite. Avec les sous-titres activés, la réponse complète reste visible une fois reçue, même si la synchronisation labiale refuse un extrait audio après deux essais en local ou un seul avec le TTS distant. Le Player signale alors le passage non lu et continue. Il ne peut pas retrouver les caractères d’origine si le modèle fournit uniquement une romanisation. La détection repose sur l’écriture : un passage en idéogrammes seuls est traité comme du chinois, même si le contexte est japonais. Avec le TTS local, les citations utilisent la voix sélectionnée et le moteur local `qwen-tts` ; une courte pause est possible. La lecture des kanjis utilise Fugashi et UniDic Lite. Cela ne change pas les langues proposées dans les réglages.

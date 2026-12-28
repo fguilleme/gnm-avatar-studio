@@ -125,6 +125,10 @@ Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variab
 
 **Mémoire sur RunPod.** Gardez le dossier d’installation sur un volume privé persistant, y compris `app/avatars/.conversations/player.sqlite3`. Sauvegardez également `app/avatars/<id>/profile.json` : il contient le persona, les voix et les réglages du Player, partagés entre tous les utilisateurs du Studio. Pour migrer, ouvrez chaque avatar depuis son navigateur d’origine avant de le configurer ailleurs. Le navigateur conserve l’identifiant du fil par avatar pour une origine précise. Si le nom d’hôte du Pod change, la base seule ne suffit pas à reprendre le fil. Utilisez une adresse HTTPS stable dès la première connexion.
 
+**Souvenirs personnels facultatifs.** Avec PolyStrata local direct sans clé ni agent, **Settings → Chat → Personal memory → Create personal profile** crée un profil privé distinct des réglages partagés. La mémorisation est ensuite automatique par avatar. Voir [comment renforcer et vérifier un souvenir](../README.md#mémoire-personnelle).
+
+La base SQLite contient les souvenirs en clair. Protégez le volume et les sauvegardes. Associez un second navigateur de confiance avant de perdre l’accès au premier. Le code à usage unique expire après cinq minutes. Voir [limites et suppression](../docs/memory.md#français).
+
 ## Tips · Préparer un portrait studio et des vues de côté avec ChatGPT
 
 Une bonne photo de face peut suffire. Si vous avez aussi de vraies photos de côté, privilégiez-les : une IA doit imaginer les parties du visage qu’elle ne voit pas. **ChatGPT est facultatif** et cette étape n’est pas locale. N’envoyez une photo qu’avec l’accord de la personne. Pour tout garder sur votre serveur, passez directement à l’import dans Studio.
