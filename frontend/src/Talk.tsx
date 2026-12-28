@@ -1,5 +1,6 @@
 import { TemperamentSelect } from "./TemperamentSelect";
 import { PersonaEditor } from "./PersonaEditor";
+import { PersonalMemory, memoryDevice } from "./PersonalMemory";
 import { PanelJumps } from "./PanelJumps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { conversation, type State } from "./motion";
@@ -138,6 +139,7 @@ export default function Talk({
     [blocked, B] = useState(false),
     [saved, setSaved] = useState(true);
   const protocol = useRef(false);
+  const personal = useRef(false);
   const [canFast, setCanFast] = useState(false);
   const { profile, status, loaded, updateProfile, flush, retry } =
     usePlayerProfile(id, engines, rx);
@@ -309,6 +311,10 @@ export default function Talk({
         ...(lookup
           ? {
               web,
+              memory_device:
+                personal.current && provider === "polystrata"
+                  ? memoryDevice()
+                  : undefined,
               ...(preparing ? { provider, model } : {}),
               ...(liveAudio.current?.progressive && type !== "user.message"
                 ? {
@@ -695,6 +701,7 @@ export default function Talk({
             canPreview.current = m.preview_hz === 16000;
             smartTurn.current = canPreview.current && m.smart_turn === true;
             protocol.current = m.conversation_protocol === 1;
+            personal.current = m.personal_memory === true;
             setCanFast(protocol.current && m.fast_voice === true);
             setEngines(
               m.tts_engines || [
@@ -1520,6 +1527,9 @@ export default function Talk({
                     : ""}
                 </span>
               </label>
+              {online && personal.current && provider === "polystrata" && (
+                <PersonalMemory key={id} id={id} interrupt={interrupt} />
+              )}
               <div className="talk-model">
                 <button
                   type="button"
