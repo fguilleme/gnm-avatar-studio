@@ -25,6 +25,7 @@ def database():
     )
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with closing(sqlite3.connect(directory / "player.sqlite3", timeout=2)) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
         db.execute(
             "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, updated INTEGER NOT NULL, session TEXT, history TEXT NOT NULL)"
         )
@@ -41,10 +42,14 @@ def load(key):
 
 
 def save(key, session, history):
-    now = int(time.time())
     with database() as db:
-        db.execute("DELETE FROM threads WHERE updated<?", (now - TTL,))
-        db.execute(
-            "INSERT OR REPLACE INTO threads VALUES (?,?,?,?)",
-            (key, now, session, json.dumps(history[-12:], ensure_ascii=False)),
-        )
+        checkpoint(db, key, session, history)
+
+
+def checkpoint(db, key, session, history):
+    now = int(time.time())
+    db.execute("DELETE FROM threads WHERE updated<?", (now - TTL,))
+    db.execute(
+        "INSERT OR REPLACE INTO threads VALUES (?,?,?,?)",
+        (key, now, session, json.dumps(history[-12:], ensure_ascii=False)),
+    )

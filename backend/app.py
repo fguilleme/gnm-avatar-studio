@@ -24,6 +24,7 @@ from .speech_api import router as speech_routes
 from .editor import register
 from .fit import ROOT, normalize
 from .worker import write
+from . import personal_memory
 
 
 @asynccontextmanager
@@ -129,6 +130,11 @@ def session(r: Request):
             secure=r.url.scheme == "https" or os.getenv("GNM_SECURE_COOKIE") == "1",
         )
     return res
+
+
+@app.post("/api/v1/memory")
+def memories(r: Request, change: personal_memory.Change):
+    return personal_memory.manage(change, r.headers.get("x-gnm-device", ""))
 
 
 @app.get("/api/v1/conversation/models")
@@ -314,6 +320,7 @@ def purge_avatar(key: str):
         d = trash_folder() / directory(key).name
         if not finished(d):
             raise HTTPException(404, "Avatar not found")
+        personal_memory.purge_avatar(key)
         shutil.rmtree(d)
         return {"id": key}
 

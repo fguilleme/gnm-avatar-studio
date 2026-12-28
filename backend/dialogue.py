@@ -20,6 +20,7 @@ from pydantic import Field, ValidationError
 
 from . import anticipate, fast_voice, portable, smart_turn
 from . import conversation_memory as memory
+from . import personal_memory
 from . import classifier, polystrata, reactions, speech_api, web_lookup
 from .alignment import spoken_form
 from .control import Strict
@@ -96,6 +97,9 @@ class Command(Strict):
     persona: str = Field(default="", max_length=1600)
     temperament: Temperament = "balanced"
     conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    memory_device: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", repr=False
+    )
     avatar: str = Field(default="", max_length=32)
     status: Literal["playing", "paused", "ended", "error"] = "ended"
     state: Literal[
@@ -522,11 +526,16 @@ async def conversation(ws):
                         }[c.language]
                         await send("assistant.web.unavailable", message=notice)
                 # Search turns must not read or pollute a private dialogue.
-                thread = (
-                    memory.scope(avatar, handle, provider)
-                    if handle and not web_turn
-                    else None
-                )
+                book = thread = None
+                if handle and not web_turn:
+                    if not c.memory_device:
+                        thread = memory.scope(avatar, handle, provider)
+                    elif poly and personal_memory.available():
+                        book = await asyncio.to_thread(
+                            personal_memory.snapshot, c.memory_device, avatar
+                        )
+                        if book:
+                            thread = book.thread(handle, provider)
                 if thread:
                     if thread in memory.active:
                         raise ValueError(
@@ -539,7 +548,9 @@ async def conversation(ws):
                     stage = "PolyStrata" if poly else "Ani"
                 else:
                     session, history = (
-                        (None, []) if web_turn else transient.get(provider, (None, []))
+                        (None, [])
+                        if web_turn or c.memory_device
+                        else transient.get(provider, (None, []))
                     )
                 answer = None
                 started = False
@@ -762,6 +773,11 @@ async def conversation(ws):
                                 history if poly else [],
                                 sources=hits,
                                 persona=c.delivery,
+                                **(
+                                    {"memories": book.context}
+                                    if book and book.context
+                                    else {}
+                                ),
                                 **({"fast_voice": True} if fast else {}),
                                 **({"fish_expression": True} if expressive else {}),
                                 web=c.web,
@@ -772,7 +788,7 @@ async def conversation(ws):
                             if poly or hits
                             else ani_events(client, payload)
                         )
-                        if draft and draft.before == history:
+                        if draft and draft.before == history and draft.book == book:
                             source = draft.confirmed(source, history, text)
                         else:
                             drop()
@@ -838,7 +854,7 @@ async def conversation(ws):
                                             # A disconnect cannot cancel a running SQLite write.
                                             checkpoint = asyncio.create_task(
                                                 asyncio.to_thread(
-                                                    memory.save,
+                                                    book.save if book else memory.save,
                                                     thread,
                                                     session,
                                                     history,
@@ -849,7 +865,14 @@ async def conversation(ws):
                                             )
                                             reserved = None
                                             await asyncio.shield(checkpoint)
-                                        else:
+                                            if book:
+                                                personal_memory.schedule(
+                                                    book,
+                                                    text,
+                                                    answer.get("model"),
+                                                    history,
+                                                )
+                                        elif not c.memory_device:
                                             transient[provider] = session, history
                                     break
                         if not answer:
@@ -949,6 +972,7 @@ async def conversation(ws):
                         voices=VOICES,
                         tts_engines=speech_api.engines(),
                         conversation_protocol=1,
+                        personal_memory=personal_memory.available(),
                         fast_voice=not bool(os.getenv("GNM_HERMES_PYTHON")),
                         preview_hz=16000,
                         smart_turn=smart_turn.model is not None

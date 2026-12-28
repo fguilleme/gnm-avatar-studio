@@ -9,6 +9,7 @@ import numpy as np
 
 from . import conversation_memory as memory, polystrata, portable, web_lookup
 from .live_audio import as_wav
+from . import personal_memory
 
 
 def last_voice(pcm):
@@ -117,6 +118,7 @@ def settings(c):
         c.fast_voice,
         c.tts_engine,
         c.fish_expression,
+        c.memory_device,
     )
 
 
@@ -133,6 +135,8 @@ class Draft:
         self.opening = None
         self.client, self.cfg = client, c
         self.provider = route(c)
+        self.avatar, self.handle = avatar, handle
+        self.book = None
         self.thread = memory.scope(avatar, handle, self.provider) if handle else None
         self.transient = transient
         self.count = self.voiced = self.end = self.attempts = 0
@@ -194,6 +198,14 @@ class Draft:
     async def generate(self, text, buffer, deadline):
         try:
             async with deadline:
+                if self.cfg.memory_device:
+                    self.book = await asyncio.to_thread(
+                        personal_memory.snapshot, self.cfg.memory_device, self.avatar
+                    )
+                    if not self.book or not self.handle:
+                        self.failed = True
+                        return
+                    self.thread = self.book.thread(self.handle, self.provider)
                 _, previous = (
                     await asyncio.to_thread(memory.load, self.thread)
                     if self.thread
@@ -216,6 +228,11 @@ class Draft:
                     scratch,
                     web=self.cfg.web,
                     persona=self.cfg.delivery,
+                    **(
+                        {"memories": self.book.context}
+                        if self.book and self.book.context
+                        else {}
+                    ),
                     fast_voice=self.cfg.fast_voice,
                     fish_expression=self.cfg.fast_voice
                     and self.cfg.tts_engine == "fish"
