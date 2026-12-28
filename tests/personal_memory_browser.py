@@ -90,6 +90,30 @@ def check(browser, base):
     expect(b.get_by_text("Mon chat s’appelle Prune.")).to_be_visible()
     click(a, "Refresh")
     expect(a.get_by_text("Mon chat s’appelle Prune.")).to_be_visible()
+    if os.getenv("QA_LOCAL_MEMORY") == "1":
+        # Continue from the editing browser, without reconnecting or starting over.
+        click(b, "Done")
+        facts = [
+            "Je vis en Bretagne avec mon chien Oscar.",
+            "Je prépare un voyage au Japon pour le mois de mai.",
+        ]
+        for fact, suffix in zip(facts, ["", " Et toi, tu aimes voyager ?"]):
+            send(b, fact + suffix)
+            for _ in range(30):
+                click(a, "Refresh")
+                if a.get_by_text(fact, exact=True).is_visible():
+                    break
+                a.wait_for_timeout(350)
+            expect(a.get_by_text(fact, exact=True)).to_be_visible()
+        expect(a.locator(".memory-entry")).to_have_count(3)
+        expect(a.get_by_text("Mon chat s’appelle Prune.")).to_be_visible()
+        click(b, "Personal memory")
+        expect(b.locator(".memory-entry")).to_have_count(3)
+        for fact in facts:
+            entry = a.locator(".memory-entry").filter(has_text=fact)
+            click(entry, "Forget")
+            expect(entry).to_have_count(0)
+        print("Two automatic additions after edit synced without losing priority")
     assert a.locator("dialog[open]").evaluate("e=>e.scrollWidth<=e.clientWidth")
     assert a.locator("dialog[open] p").evaluate_all(
         "ps=>ps.every(p=>p.scrollHeight<=p.clientHeight+1)"

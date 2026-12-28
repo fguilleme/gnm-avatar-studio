@@ -148,6 +148,54 @@ def test_fenced_json():
         pm.parse("Here are instructions: " + json.dumps(rows))
 
 
+def test_automatic_whole_statement_after_manual_correction(api, monkeypatch):
+    x = api("create")["device"]
+    pm.merge(pm.snapshot(x, A), [("Mon chat", None)], False)
+    old = pm.snapshot(x, A)
+    api("edit", x, item=old.items[0]["id"], revision=old.revision, text=FACT)
+    sentence = "Je m’appelle Jules et je vis en Bretagne avec mon chien Oscar."
+
+    async def suggest(text, items, model):
+        return [
+            {"quote": "Je m'appelle Jules"},
+            {"quote": "je vis en Bretagne"},
+            {"quote": "mon chien Oscar"},
+        ]
+
+    monkeypatch.setattr(pm, "suggest", suggest)
+
+    async def run():
+        pm.schedule(pm.snapshot(x, A), sentence, "local")
+        await asyncio.gather(*pm.pending)
+
+    asyncio.run(run())
+    assert [(i["text"], i["priority"]) for i in api("read", x)["items"]] == [
+        (FACT, True),
+        (sentence, False),
+    ]
+
+
+def test_keep_statements_not_questions(api, monkeypatch):
+    x = api("create")["device"]
+    project = "Je prépare un voyage au Japon pour le mois de mai."
+    preference = "Je préfère le thé vert"
+    question = "Tu aimes le café ?"
+
+    async def suggest(text, items, model):
+        # A question must not be stored even when the model selects its words.
+        return [{"quote": s} for s in (project, preference, "Tu aimes le café")]
+
+    monkeypatch.setattr(pm, "suggest", suggest)
+
+    async def run():
+        for message in (question, project + " " + question, preference + ", et toi ?"):
+            pm.schedule(pm.snapshot(x, A), message, "local")
+            await asyncio.gather(*pm.pending)
+
+    asyncio.run(run())
+    assert {i["text"] for i in api("read", x)["items"]} == {project, preference}
+
+
 def test_explicit_without_model_roundtrip(api, monkeypatch):
     x = api("create")["device"]
 
@@ -167,6 +215,36 @@ def test_explicit_without_model_roundtrip(api, monkeypatch):
     asyncio.run(run())
     (entry,) = api("read", x)["items"]
     assert entry["priority"] and entry["text"] == "je préfère le thé."
+
+
+def test_polite_memory_request_is_not_a_recall_question(api, monkeypatch):
+    x = api("create")["device"]
+    calls = []
+
+    async def suggest(*args):
+        calls.append(True)
+        return []
+
+    monkeypatch.setattr(pm, "suggest", suggest)
+
+    async def run():
+        for message in (
+            "Peux-tu retenir que ma couleur préférée est le bleu ?",
+            "Mémorise que je suis architecte.",
+            "Tu te souviens que je suis pilote ?",
+            "Peux-tu retenir mon mot de passe ?",
+            "Ne mémorise pas que je suis pilote.",
+            "Mémorise pas ça : je suis pilote.",
+        ):
+            pm.schedule(pm.snapshot(x, A), message, "local")
+            await asyncio.gather(*pm.pending)
+
+    asyncio.run(run())
+    assert not calls
+    assert {(i["text"], i["priority"]) for i in api("read", x)["items"]} == {
+        ("ma couleur préférée est le bleu", True),
+        ("je suis architecte.", True),
+    }
 
 
 def test_reinforce_previous_user_only(api):
