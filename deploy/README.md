@@ -6,6 +6,8 @@
 
 Création d’avatars 3D à partir d’un portrait, édition de la coiffure et du maquillage, export GLB et Player conversationnel avec synchronisation labiale. Application indépendante, non affiliée à Google.
 
+[Voir les quatre démonstrations vidéo du Player](../README.md#démonstrations-vidéo) : français, russe, anglais et chinois mandarin. La démonstration en mandarin utilise une configuration expérimentale distincte de l’installation standard.
+
 ## Installation en une commande
 
 ```sh

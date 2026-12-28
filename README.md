@@ -14,7 +14,25 @@ Création d’avatars 3D à partir d’un portrait, édition de la coiffure et d
 
 ## Démonstrations vidéo
 
-Deux conversations mains libres enregistrées sur iPhone. Ouvrez une vidéo et activez le son pour entendre la voix de l’avatar.
+**Nouvel An 2027.** À une minute de minuit, Robert propose de faire un vœu. Choisissez une vignette pour ouvrir la conversation complète avec le son et les sous-titres du Player (MP4).
+
+<table align="center">
+  <tr>
+    <td align="center"><a href="docs/videos/Michele-2027-FR.mp4?raw=true"><img src="docs/videos/Michele-2027-FR.jpg" width="210" alt="Voir la vidéo en français, 42 secondes"><br><strong>Français</strong> · Michèle</a></td>
+    <td align="center"><a href="docs/videos/Aurelie-2027-RU.mp4?raw=true"><img src="docs/videos/Aurelie-2027-RU.jpg" width="210" alt="Voir la vidéo en russe, 49 secondes"><br><strong>Russe</strong> · Aurélie</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/videos/Michele-2027-EN.mp4?raw=true"><img src="docs/videos/Michele-2027-EN.jpg" width="210" alt="Voir la vidéo en anglais, 59 secondes"><br><strong>Anglais</strong> · Michèle</a></td>
+    <td align="center"><a href="docs/videos/Mei-Li-2027-ZH.mp4?raw=true"><img src="docs/videos/Mei-Li-2027-ZH.jpg" width="210" alt="Voir la vidéo en chinois mandarin, 50 secondes"><br><strong>Mandarin</strong> · Mei Li</a></td>
+  </tr>
+</table>
+
+Chaque capture montre cinq échanges en continu dans Chromium, en mode **Hands-free** à faible latence. Les répliques de Robert, préparées à l’avance, passent par un micro virtuel. PolyStrata génère les réponses de l’avatar en direct. Les deux voix viennent de Fish Audio : Robert et Léa. Les temps de réponse sont conservés.
+
+La version en chinois mandarin utilise une configuration expérimentale, non incluse dans l’installation standard.
+
+<details>
+<summary>Deux autres conversations enregistrées sur iPhone</summary>
 
 <details>
 <summary>▶ Français · L’avatar raconte une histoire · 0:51</summary>
@@ -27,6 +45,8 @@ https://github.com/user-attachments/assets/8b72425e-ec3d-4ccf-80f4-21bcaa36d61b
 <summary>▶ Anglais · Conversation en direct · 0:49</summary>
 
 https://github.com/user-attachments/assets/02d2cfcd-5dec-40bf-9e12-8b9aff50fa74
+
+</details>
 
 </details>
 

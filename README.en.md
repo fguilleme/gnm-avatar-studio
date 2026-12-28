@@ -14,7 +14,25 @@ Create a 3D avatar from a portrait, style its hair and makeup, and export it as 
 
 ## Video demos
 
-Two hands-free conversations recorded on an iPhone. Expand a video and unmute it to hear the avatar speak.
+**New Year 2027.** With a minute to go until midnight, Robert suggests making a wish. Choose a thumbnail to open the full conversation with audio and the Player’s on-screen captions (MP4).
+
+<table align="center">
+  <tr>
+    <td align="center"><a href="docs/videos/Michele-2027-FR.mp4?raw=true"><img src="docs/videos/Michele-2027-FR.jpg" width="210" alt="Watch the French video, 42 seconds"><br><strong>French</strong> · Michèle</a></td>
+    <td align="center"><a href="docs/videos/Aurelie-2027-RU.mp4?raw=true"><img src="docs/videos/Aurelie-2027-RU.jpg" width="210" alt="Watch the Russian video, 49 seconds"><br><strong>Russian</strong> · Aurélie</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/videos/Michele-2027-EN.mp4?raw=true"><img src="docs/videos/Michele-2027-EN.jpg" width="210" alt="Watch the English video, 59 seconds"><br><strong>English</strong> · Michèle</a></td>
+    <td align="center"><a href="docs/videos/Mei-Li-2027-ZH.mp4?raw=true"><img src="docs/videos/Mei-Li-2027-ZH.jpg" width="210" alt="Watch the Mandarin Chinese video, 50 seconds"><br><strong>Mandarin</strong> · Mei Li</a></td>
+  </tr>
+</table>
+
+Each continuous Chromium recording shows five exchanges in low-latency **Hands-free** mode. Robert’s prerecorded lines play through a virtual microphone. PolyStrata generates the avatar’s replies live. Fish Audio supplies both voices: Robert and Léa. The recordings keep the actual pauses between turns.
+
+The Mandarin Chinese demo uses an experimental configuration not included in the standard installation.
+
+<details>
+<summary>Two more conversations recorded on an iPhone</summary>
 
 <details>
 <summary>▶ English · Live conversation · 0:49</summary>
@@ -27,6 +45,8 @@ https://github.com/user-attachments/assets/02d2cfcd-5dec-40bf-9e12-8b9aff50fa74
 <summary>▶ French · The avatar tells a story · 0:51</summary>
 
 https://github.com/user-attachments/assets/8b72425e-ec3d-4ccf-80f4-21bcaa36d61b
+
+</details>
 
 </details>
 
