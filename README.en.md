@@ -56,6 +56,24 @@ https://github.com/user-attachments/assets/8b72425e-ec3d-4ccf-80f4-21bcaa36d61b
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
+### Docker
+
+Fresh Linux x86-64 hosts use **Docker by default**. Install Bash, Git and a local Docker Engine accessible to your user. If Docker is unavailable the installer stops without installing host packages. RunPod, existing containers and existing native installations use native mode. To choose explicitly, put `--docker` or `--native` before `--custom` or the Whisper preset. Use a new `GNM_HOME` to change modes; existing installations are never converted.
+
+```sh
+# From a local Git checkout instead of cloning the public branch (requires GNU tar)
+GNM_SOURCE="$PWD" sh install.sh --docker
+cd ~/gnm-avatar-studio
+./gnm status
+./gnm token
+```
+
+Open `http://127.0.0.1:17821/`. Only system dependencies go into the image. The container runs with the installer's UID/GID and mounts the private installation directory at `/gnm`. Settings, token, models, avatars and conversations survive `./gnm stop` and `./gnm start`. Linux host networking keeps local APIs reachable. Keep ports free and leave `GNM_PROXY=0` unless protected by an HTTPS proxy: `GNM_PROXY=1` binds all interfaces. No Docker socket is mounted. Docker administrators can access the data and the setup container's environment.
+
+`GNM_DOCKER_GPU` defaults to `auto`. First-install options: `cpu` (no GPU), `vulkan` (AMD/Intel render devices), `rocm` (AMD with `/dev/kfd`), `cuda` (NVIDIA Container Toolkit). The selection persists. Use container paths for custom models, e.g. `/gnm/gguf/model.gguf`. `./gnm stop && ./gnm install` rebuilds the environment and restarts Studio. `GNM_SOURCE` installs a snapshot without `.git`; the `git -C app pull` instructions below apply only to cloned installations.
+
+### Options
+
 For GPU speech recognition, see [Whisper Large V3 on GPU](#whisper-large-v3-on-gpu) before installing.
 
 **Automatic mode** (`--auto`, optional): on a fresh local installation, Studio selects **PolyStrata · Qwen4 35B A3B · UD-Q4_K_XL** with direct streaming when `nvidia-smi` or `rocminfo` reports at least 15 GiB on a single GPU. This selection threshold does not guarantee free memory. Otherwise, or with `GNM_ACCEL=cpu`, Studio uses llama.cpp with Qwen3 4B. Existing configurations are not migrated.
@@ -157,9 +175,9 @@ For both APIs use HTTPS or loopback HTTP. Omit credentials and `/chat/completion
 The wizard keeps your token and library. After confirmation the previous configuration is backed up as `config.json.bak` (private like `config.json`, mode `0600`). To roll back, stop Studio, restore the backup and run `bash app/deploy/setup.sh` without `--custom`. Automatic reruns do not reset your choices.
 
 
-Use a dedicated **Linux x86-64** server with `curl`, internet access, and root or sudo privileges. We recommend Ubuntu 24.04, at least 16 GB of RAM, and about 30 GB for builds and caches plus 25–37 GB for PolyStrata model downloads. Review [install.sh](install.sh) and the [deployment scripts](deploy/) before running remote code with elevated privileges.
+Use a dedicated **Linux x86-64** server with `curl` and internet access. Native mode requires root or sudo on Ubuntu or Debian. We recommend at least 16 GB of RAM and about 30 GB for builds and caches plus 25–37 GB for PolyStrata model downloads. Review [install.sh](install.sh) and the [deployment scripts](deploy/) before running remote code with elevated privileges.
 
-The installer installs system packages with `apt`, downloads the source code and model weights, builds the inference engines, installs Hazel mi-long, Michèle and Mai Li in an empty library, and starts Studio. This can take several minutes. You don't need Docker, systemd, a hosted LLM account, or a subscription.
+The installer installs system packages with `apt` inside the image (on the host for `--native`), downloads the source code and model weights, builds the inference engines, installs Hazel mi-long, Michèle and Mai Li in an empty library, and starts Studio. This can take several minutes. You don't need systemd, a hosted LLM account, or a subscription.
 
 **By default, no API key is required.** The local setup pairs the selected LLM (PolyStrata in direct mode or llama.cpp with Hermes) with Whisper Large v3 on a compatible GPU (otherwise `small` on CPU) for speech recognition, and Qwen3-TTS 0.6B for speech synthesis.
 
@@ -189,7 +207,7 @@ Keep the tunnel open and visit `http://127.0.0.1:17821/`. For phone access, use 
 
 ### Sign in and start talking
 
-The installer prints a private access token in an interactive terminal. To retrieve it later, run `./gnm token` from the installation directory. Enter it in **Studio access token**. Open `/player?talk=1` on your Studio server, select **Hands-free**, and grant microphone access. The microphone requires HTTPS or a trusted local origin.
+Run `./gnm token` from the installation directory to retrieve your private access token. Enter it in **Studio access token**. Open `/player?talk=1` on your Studio server, select **Hands-free**, and grant microphone access. The microphone requires HTTPS or a trusted local origin.
 
 On a fresh Pod, run the installer in the root terminal without `sudo` to preserve the Pod environment. With PolyStrata, direct streaming is already enabled. To require a CUDA build of Qwen TTS, replace `| sh` with `| GNM_ACCEL=cuda sh`. Whisper GPU detection is independent of `nvcc`.
 

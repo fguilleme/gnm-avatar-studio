@@ -3,7 +3,10 @@
 install_gnm() (
   set -eu
   umask 077
-  usage='Usage: sh install.sh [--auto|--custom|--large-cuda|--large-vulkan|--turbo-cuda|--turbo-vulkan] or curl ... | sh -s -- --custom'
+  usage='Usage: sh install.sh [--docker|--native] [--auto|--custom|--large-cuda|--large-vulkan|--turbo-cuda|--turbo-vulkan]
+New Linux hosts use Docker (local daemon, Git and Bash). RunPod, containers and existing native installs stay native.'
+  runtime=
+  case "${1:-}" in --docker|--native) runtime=${1#--}; shift ;; esac
   [ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
   case "${1:---auto}" in
     --auto|--large-cuda|--large-vulkan|--turbo-cuda|--turbo-vulkan) ;;
@@ -16,12 +19,25 @@ install_gnm() (
   if [ -n "${RUNPOD_POD_ID:-}" ]; then base=/workspace; fi
   dest=${GNM_HOME:-$base/gnm-avatar-studio}
   case "$dest" in /*) ;; *) echo 'GNM_HOME must be absolute' >&2; exit 1;; esac
-  # Only resume our own private checkout. Never execute another user's files as root.
+  # Never reinterpret native virtualenvs or manager PIDs inside Docker (or vice versa).
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     [ ! -L "$dest" ] && [ "$(stat -c '%u:%a' "$dest")" = "$(id -u):700" ] && [ -f "$dest/.portable" ] || { echo "Choose a new GNM_HOME; not overwriting $dest" >&2; exit 1; }
-  else
+    previous=native
+    if [ -f "$dest/.docker" ]; then previous=docker; fi
+    [ "${runtime:-$previous}" = "$previous" ] || { echo "Existing $previous installation: choose a new GNM_HOME to change runtime." >&2; exit 2; }
+    runtime=$previous
+  elif [ -z "$runtime" ]; then
+    runtime=docker
+    if [ -n "${RUNPOD_POD_ID:-}" ] || [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then runtime=native; fi
+  fi
+  if [ "$runtime" = docker ]; then
+    command -v docker >/dev/null && docker info >/dev/null 2>&1 || { echo 'Docker Engine unavailable. Start a local Docker daemon or use --native.' >&2; exit 1; }
+    command -v git >/dev/null && command -v bash >/dev/null || { echo 'Docker installation requires Git and Bash.' >&2; exit 1; }
+  fi
+  if [ ! -e "$dest" ]; then
     mkdir -p -m 700 "$dest"
     : > "$dest/.portable"
+    if [ "$runtime" = docker ]; then : > "$dest/.docker"; fi
   fi
   cd "$dest"
   case "${1:-}" in
@@ -45,7 +61,7 @@ install_gnm() (
       set -- --auto
       ;;
   esac
-  if [ "${GNM_SKIP_APT:-0}" != 1 ]; then
+  if [ "$runtime" = native ] && [ "${GNM_SKIP_APT:-0}" != 1 ]; then
     command -v apt-get >/dev/null || { echo 'Use Ubuntu/Debian or install prerequisites and set GNM_SKIP_APT=1' >&2; exit 1; }
     sudo_cmd=''
     if [ "$(id -u)" != 0 ]; then sudo_cmd=sudo; fi
@@ -54,7 +70,19 @@ install_gnm() (
   fi
   if [ ! -f app/deploy/setup.sh ]; then
     stage=$(mktemp -d "$dest/.clone.XXXXXXXX")
-    git clone --depth 1 --branch "${GNM_REF:-main}" https://github.com/fguilleme/gnm-avatar-studio.git "$stage/app"
+    if [ "$runtime" = docker ] && [ -n "${GNM_SOURCE:-}" ]; then
+      # Explicit local snapshot, not a copy of the running checkout or its history.
+      case "$GNM_SOURCE" in /*) ;; *) echo 'GNM_SOURCE must be absolute' >&2; exit 2;; esac
+      mkdir "$stage/app"
+      git -C "$GNM_SOURCE" ls-files -z -- backend deploy examples frontend scripts install.sh start LICENSE NOTICE > "$stage/files"
+      tar -C "$GNM_SOURCE" --no-recursion --null -T "$stage/files" -cf "$stage/app.tar"
+      tar -xf "$stage/app.tar" -C "$stage/app"
+      # Also support testing the installer before the two Docker files are committed.
+      cp -p "$GNM_SOURCE/deploy/Dockerfile" "$GNM_SOURCE/deploy/docker.sh" "$stage/app/deploy/"
+      rm "$stage/files" "$stage/app.tar"
+    else
+      git clone --depth 1 --branch "${GNM_REF:-main}" https://github.com/fguilleme/gnm-avatar-studio.git "$stage/app"
+    fi
     mv -T "$stage/app" app
     rmdir "$stage"
   fi
@@ -65,6 +93,11 @@ install_gnm() (
   if [ "${GNM_WHISPER_PREVIEW:-}" = vulkan ] && [ ! -f app/deploy/whisper-vulkan.sh ]; then
     echo 'Update your existing app checkout first: git -C app pull --ff-only origin main' >&2
     exit 1
+  fi
+  if [ "$runtime" = docker ]; then
+    [ -f app/deploy/docker.sh ] && [ -f app/deploy/Dockerfile ] || { echo 'This checkout lacks Docker support. Update app/ first.' >&2; exit 1; }
+    ln -sfn app/deploy/docker.sh gnm
+    exec bash ./gnm install "${1:---auto}" </dev/null
   fi
   exec bash app/deploy/setup.sh "$@" </dev/null
 )

@@ -3,6 +3,9 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 [[ -f .portable && -f app/deploy/manage.py ]] || { echo 'Run install.sh first' >&2; exit 1; }
+if [[ -f .docker && ${GNM_IN_DOCKER:-} != 1 ]]; then
+  exec ./gnm install "$@"
+fi
 exec 9>.setup.lock
 flock -n 9 || { echo 'Installation already in progress' >&2; exit 1; }
 [[ $# -le 1 ]] || exit 2
@@ -13,7 +16,7 @@ if (( fresh )) && [[ ${GNM_SKIP_APT:-0} != 1 ]] && ! command -v vulkaninfo >/dev
   if (( EUID != 0 )); then sudo_cmd=(sudo); fi
   "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends vulkan-tools
 fi
-ln -sfn app/deploy/manage.py gnm
+if [[ ! -f .docker ]]; then ln -sfn app/deploy/manage.py gnm; fi
 case ${1:---auto} in
   --auto) ./gnm init ;;
   --custom) ./gnm configure </dev/tty ;;
@@ -70,5 +73,6 @@ source app/deploy/engines.sh
 bash app/scripts/setup.sh
 uv pip install --python app/.venv/bin/python -r app/scripts/python.lock -r app/deploy/whisper.lock
 ./gnm prepare
+if [[ -f .docker ]]; then exit 0; fi
 ./gnm start
 if [[ -t 1 ]]; then echo 'Private Studio token (save securely):'; ./gnm token; fi

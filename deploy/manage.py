@@ -1034,7 +1034,8 @@ def main(cmd):
         )
     else:
         print(f"http://127.0.0.1:{port}/ (use an SSH tunnel on remote servers)")
-    print("Show access token:", HOME / "gnm", "token")
+    launcher = "./gnm" if (HOME / ".docker").is_file() else HOME / "gnm"
+    print("Show access token:", launcher, "token")
 
 
 if __name__ == "__main__":

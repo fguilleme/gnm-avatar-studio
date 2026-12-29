@@ -14,6 +14,24 @@ Création d’avatars 3D à partir d’un portrait, édition de la coiffure et d
 curl -fsSL https://raw.githubusercontent.com/fguilleme/gnm-avatar-studio/main/install.sh | sh
 ```
 
+### Docker
+
+Sur un nouvel hôte Linux x86-64, le script utilise **Docker par défaut**. Prérequis : Bash, Git et un Docker Engine local accessible à votre utilisateur. Si Docker est inaccessible, le script s’arrête sans installer de paquets sur l’hôte. Sur RunPod, dans un conteneur ou pour reprendre une installation native, il utilise le mode natif. Pour forcer le mode, ajoutez `--docker` ou `--native` avant `--custom` ou le préréglage Whisper. Pour changer de mode, choisissez un nouveau `GNM_HOME` : aucune migration implicite.
+
+```sh
+# Depuis un dépôt Git local, sans recloner la branche publique (GNU tar requis)
+GNM_SOURCE="$PWD" sh install.sh --docker
+cd ~/gnm-avatar-studio
+./gnm status
+./gnm token
+```
+
+Ouvrez `http://127.0.0.1:17821/`. L’image ne contient que les dépendances système. Le conteneur monte le dossier privé sous `/gnm` et utilise l’UID/GID de l’installateur. Configuration, jeton, modèles, avatars et conversations survivent à `./gnm stop` puis `./gnm start`. Le réseau est celui de l’hôte Linux pour joindre les API locales. Gardez les ports libres et `GNM_PROXY=0` sauf derrière un proxy HTTPS protégé : `GNM_PROXY=1` écoute sur toutes les interfaces. Aucun socket Docker n’est monté. Les administrateurs Docker ont accès aux données et aux variables du conteneur de préparation.
+
+`GNM_DOCKER_GPU=auto` par défaut. Pour imposer un profil à la première installation : `cpu` sans GPU, `vulkan` pour les périphériques de rendu AMD/Intel, `rocm` pour AMD avec `/dev/kfd`, `cuda` pour NVIDIA avec NVIDIA Container Toolkit. Le profil est mémorisé. Les chemins de modèles personnalisés sont ceux du conteneur, par exemple `/gnm/gguf/model.gguf`. `./gnm stop && ./gnm install` reconstruit l’environnement et relance Studio. Une copie `GNM_SOURCE` est un instantané sans `.git` : les commandes `git -C app pull` ci-dessous concernent uniquement les installations clonées.
+
+### Options
+
 Pour la reconnaissance vocale sur GPU, voir [Whisper Large V3 sur GPU](#whisper-large-v3-sur-gpu) avant de lancer l’installation.
 
 **Mode automatique** (`--auto`, facultatif) : pour une nouvelle installation locale, Studio sélectionne **PolyStrata · Qwen4 35B A3B · UD-Q4_K_XL** en conversation directe si `nvidia-smi` ou `rocminfo` détecte au moins 15 Gio sur un même GPU. Ce seuil de sélection ne garantit pas la mémoire libre. Sinon, ou avec `GNM_ACCEL=cpu`, Studio garde llama.cpp et Qwen3 4B. Une configuration existante n’est pas migrée.
@@ -113,13 +131,13 @@ Pour les deux API, utilisez HTTPS ou HTTP sur la boucle locale, sans clé dans l
 L’assistant conserve le jeton et la bibliothèque. Après confirmation, l’ancienne configuration est sauvegardée dans `config.json.bak` (privé comme `config.json`, mode `0600`). Pour revenir en arrière, arrêtez Studio, restaurez cette copie et relancez `bash app/deploy/setup.sh` sans `--custom`. Une relance automatique ne réinitialise pas vos choix.
 
 
-Sur un **serveur dédié Linux x86-64** avec `curl`, Ubuntu 24.04 recommandé, accès Internet et droits root ou sudo. Le script installe des paquets apt, télécharge les sources et les poids, compile les moteurs, installe Hazel mi-long, Michèle et Mai Li dans une bibliothèque vide puis démarre Studio. Aucun Docker, systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go pour la compilation et les caches, plus 25–37 Go pour les poids PolyStrata et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
+Sur un **serveur dédié Linux x86-64** avec `curl` et accès Internet, le script installe les paquets apt dans l’image Docker ou, en mode `--native`, sur l’hôte Ubuntu/Debian avec les droits root ou sudo. Il télécharge les sources et les poids, compile les moteurs, installe Hazel mi-long, Michèle et Mai Li dans une bibliothèque vide puis démarre Studio. Aucun systemd, compte LLM ou abonnement requis. Prévoir une trentaine de Go pour la compilation et les caches, plus 25–37 Go pour les poids PolyStrata et de préférence au moins 16 Go de RAM. L’installation peut prendre plusieurs minutes. Inspectez `install.sh` et `deploy/` avant de lancer du code distant avec privilèges.
 
 **Sans clé**, la conversation associe le LLM sélectionné (PolyStrata en direct ou llama.cpp avec Hermes), Whisper Large v3 sur GPU compatible (sinon `small` sur CPU) et Qwen3-TTS 0.6B. Si `OPENROUTER_API_KEY` est déjà exportée, le premier démarrage utilise OpenRouter à la place du LLM local, ce qui peut engendrer des frais. Pour forcer le local, définissez `GNM_LLM_URL=local` sur le `sh` à droite du tube.
 
 - **RunPod** : choisissez une image Ubuntu **CUDA devel** avec `nvcc` et pilotes fonctionnels pour PolyStrata et la compilation de Qwen TTS sur GPU. Ajoutez **17821 aux ports HTTP** du Pod, pas aux ports TCP publics. Le script détecte `RUNPOD_POD_ID`, installe dans `/workspace/gnm-avatar-studio` et affiche l’URL `https://<POD_ID>-17821.proxy.runpod.net/`. Utilisez un volume privé persistant. Le proxy doit transmettre WebSocket et conserver le Host. [Documentation RunPod](https://docs.runpod.io/pods/configuration/expose-ports).
 - **Autre serveur** : installation dans `$HOME/gnm-avatar-studio`, écoute sur la boucle locale. Depuis le poste client : `ssh -N -L 17821:127.0.0.1:17821 utilisateur@serveur`. Ouvrez ensuite `http://127.0.0.1:17821/`. Pour un téléphone, utilisez un reverse proxy HTTPS avec WebSocket et `GNM_PROXY=1`, et bloquez les accès directs au port en clair.
-- **Accès** : le jeton privé s’affiche en terminal interactif. Sinon, lancez `./gnm token` dans le dossier d’installation. Saisissez-le dans **Studio access token**. `/player?talk=1` ouvre la conversation ; activez **Hands-free** (mains libres) et autorisez le micro. HTTPS ou une origine locale sûre est nécessaire pour le micro.
+- **Accès** : lancez `./gnm token` dans le dossier d’installation. Saisissez le jeton dans **Studio access token**. `/player?talk=1` ouvre la conversation ; activez **Hands-free** (mains libres) et autorisez le micro. HTTPS ou une origine locale sûre est nécessaire pour le micro.
 
 Sur un Pod neuf, utilisez le terminal root sans `sudo` pour conserver les variables du Pod. Avec PolyStrata, la conversation directe est déjà activée. Pour imposer la compilation CUDA de Qwen TTS, remplacez `| sh` par `| GNM_ACCEL=cuda sh`. La détection du GPU pour Whisper est indépendante de `nvcc`.
 
