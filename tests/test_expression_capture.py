@@ -2,28 +2,11 @@
 
 import json
 import subprocess
-from pathlib import Path
-
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
 
-_models = Path(__file__).resolve().parents[1] / "models"
-requires_topology = pytest.mark.skipif(
-    not all(
-        (_models / path).is_file()
-        for path in (
-            "v4_0/gnm_head.npz",
-            "v4_0/gnm_openxr_head.npz",
-            "prediction/v4_0/landmarks/head/edge_xxs/metadata.json",
-        )
-    ),
-    reason="requires cached GNM V4 Head, OpenXR Head and EDGE_XXS landmarks",
-)
-
-
-@requires_topology
 def test_channel_transfer():
     from scripts.expression_capture import template, transfer
 
@@ -54,7 +37,6 @@ def test_channel_transfer():
     )
 
 
-@requires_topology
 def test_pose_is_separate_from_expression():
     from scripts.expression_capture import template, transfer
 
@@ -84,7 +66,59 @@ def test_gaze_tracks_visible_iris_and_rejects_flat_patch():
     assert iris(img, outline) == pytest.approx([63, 24], abs=2)
 
 
-@requires_topology
+def test_sidelong_glance_keeps_small_drift_and_missing_iris_quiet():
+    from scripts.expression_capture import template, transfer
+
+    t, _ = template()
+    obs = np.tile(t[:, :2] * [3, -3] + [400, 1300], (80, 1, 1))
+    gaze = np.zeros((80, 2))
+    gaze[8:16, 0] = 0.015
+    gaze[24:36, 0] = 0.10
+    gaze[28:32] = np.nan
+    gaze[48:60, 0] = -0.10
+    take = transfer(obs, gaze)
+    x = np.array(take["frames"])[:, take["channels"].index("gazeX")]
+    assert abs(x[12]) < 0.025 and abs(x[70]) < 0.01
+    assert 0.43 < x[30] < 0.55
+    assert x[54] == pytest.approx(-x[30], abs=0.01)
+
+
+def test_clear_side_fixation_is_not_pulled_back_toward_camera():
+    from scripts.expression_capture import template, transfer
+
+    t, _ = template()
+    obs = np.tile(t[:, :2] * [3, -3] + [400, 1300], (80, 1, 1))
+    gaze = np.zeros((80, 2))
+    gaze[12:22, 0] = 0.105
+    gaze[32:42, 0] = -0.105
+    gaze[52, 0] = 0.105  # one noisy sample is not a fixation
+    gaze[65:72, 0] = 0.25
+    take = transfer(obs, gaze)
+    x = np.array(take["frames"])[:, take["channels"].index("gazeX")]
+    assert 0.55 < x[17] < 0.68 and x[37] == pytest.approx(-x[17], abs=0.01)
+    assert abs(x[52]) < 0.16 and np.max(np.abs(x)) <= 0.75
+
+
+@pytest.mark.parametrize(
+    "side, landmarks", [("L", [17, 18, 145]), ("R", [403, 404, 519])]
+)
+def test_cheek_lift_survives_rounding_without_an_extra_smile(side, landmarks):
+    from scripts.expression_capture import template, transfer
+
+    t, _ = template()
+    v = np.tile(t, (80, 1, 1))
+    v[20:50, landmarks, 1] += 3
+    v[30:40, 135, 0] -= 5
+    v[30:40, 510, 0] += 5
+    obs = v[:, :, :2] * [3, -3] + [400, 1300]
+    take = transfer(obs, np.zeros((80, 2)))
+    w = dict(zip(take["channels"], np.array(take["frames"]).T))
+    other = "R" if side == "L" else "L"
+    assert w["pucker"][35] > 0.6 and w["smile" + side][35] <= 0.1
+    assert w["cheek" + side][35] > w["cheek" + other][35] + 0.28
+    assert w["cheek" + side][65] == pytest.approx(w["cheek" + side][5], abs=0.01)
+
+
 def test_visible_teeth_redistribute_opening_not_extra_jaw():
     from scripts.expression_capture import enamel, template, transfer
 

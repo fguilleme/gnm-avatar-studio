@@ -36,6 +36,8 @@ def test_offline_missing(monkeypatch, tmp_path):
 
 
 def test_qwen_subprocess_does_not_receive_studio_secrets(monkeypatch, tmp_path):
+    monkeypatch.setattr(voice, "ROOT", tmp_path)
+    (tmp_path / "evidence").mkdir()
     captured = {}
     monkeypatch.setattr(voice, "QWEN", tmp_path)
     monkeypatch.setattr(voice, "REMOTE_TTS", "")

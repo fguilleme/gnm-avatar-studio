@@ -78,7 +78,8 @@ export class ListeningRhythms {
 }
 
 export type ListeningBeat = {
-  shade?: "embarrassed" | "caring" | "worried";
+  keepContact: boolean;
+  shade?: "embarrassed" | "caring" | "worried" | "laugh";
   rhythm: Rhythm;
   face: string;
   start: number;
@@ -117,6 +118,41 @@ export function animateListening(
     smooth(clamp((age - start) / duration));
   // A refinement blends out of the visible pose but never resets the clock.
   const entry = beat.start === at ? 1 : u;
+  if (beat.shade === "laugh") {
+    // From the observed laugh: chin rises before the lids close, then
+    // rebounds under a second, smaller release of the jaw. No speech poses.
+    const tempo = brisk ? 0.82 : lingering ? 1.1 : 1;
+    const size =
+      beat.style === "gentle" ? 0.66 : beat.style === "playful" ? 1.14 : 1;
+    const rise = (start: number, duration: number) =>
+      ramp(start * tempo, duration * tempo);
+    const lift = rise(60, 440) * (1 - rise(500, 360));
+    const dip = rise(570, 290) * (1 - rise(860, 340));
+    const close = rise(230, 240) * (1 - rise(580, 350));
+    const release = rise(930, 300);
+    const jaw = 1.65 * rise(55, 205) - 0.54 * rise(260, 260) + 0.35 * dip;
+    const reveal =
+      size * rise(120, 310) * (0.27 + 0.15 * dip) * (1 - rise(960, 240));
+    for (const key in target) {
+      const delay = key.endsWith(side > 0 ? "_r" : "_l") ? 36 : 0;
+      const weight =
+        key === "jaw_drop"
+          ? size * jaw * (1 - release)
+          : key.startsWith("lip_corner")
+            ? rise(95 + delay, 280) * (1 - 0.75 * release)
+            : rise(110 + delay, 320) * (1 + 0.22 * dip);
+      pose[key] += target[key] * (entry * weight - u);
+    }
+    for (const s of ["l", "r"]) {
+      const key = "eyes_closed_" + s;
+      pose[key] = (pose[key] || 0) + entry * Math.min(1, size) * 0.96 * close;
+      const lip = "upper_lip_raiser_" + s;
+      pose[lip] =
+        (pose[lip] || 0) + entry * reveal * target["lip_corner_puller_" + s];
+    }
+    pose.pitch = (pose.pitch || 0) + entry * size * (7.2 * lift - 4.8 * dip);
+    return;
+  }
   const relief = face === "relieved";
   const worried = movement && beat.shade === "worried";
   const stayClose = worried && beat.style === "gentle";
@@ -176,6 +212,14 @@ export function animateListening(
       // Share the news through the eyes first, or let just one corner
       // escape. Delay the existing smile without increasing its peak.
       if (key.startsWith("lip_corner_puller")) {
+        if (movement && face === "tender") {
+          // Keep the small closed smile through the incline. On a brisk
+          // reading the head is already returning, so release in one pass.
+          const relax = (lingering ? 810 : brisk ? 490 : 620) + lag;
+          weight *= brisk
+            ? 1 - 0.57 * ramp(relax, 315)
+            : 1 - 0.34 * ramp(relax, 315) - 0.23 * ramp(relax + 460, 300);
+        }
         if (gentle) weight *= ramp(214 + lag, 254);
         if (quietLaugh) weight *= ramp(192 + lag, 244);
         if (playful && lag) weight *= 0.32 + 0.68 * ramp(292, 256);
@@ -362,7 +406,10 @@ export function animateListening(
     const closer = ramp(206, 390) * (1 - ramp(570 + 190 * follow, 454));
     for (const s of ["l", "r"]) accent("eyes_closed_" + s, 0.88 * soften);
     accent("neckLean", 2.7 * closer);
-    accent("roll", side * 3.8 * closer);
+    // Let the incline finish after the smile, not with the forward lean.
+    const peak = lingering ? 1100 : brisk ? 670 : 940;
+    const incline = ramp(210, peak - 210) * (1 - ramp(peak, 510));
+    accent("roll", side * (brisk ? 4.1 : 6.4) * incline);
   } else if (face === "proud") {
     // Let the acknowledgement gesture own pitch. Straighten after it.
     const lift = ramp(30, 124) * (1 - ramp(190 + 52 * follow, 238));

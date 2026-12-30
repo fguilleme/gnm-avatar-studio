@@ -12,6 +12,7 @@ export function animateSpeech(
     temperament: Temperament;
     previousAccent?: string;
     invitation?: Invitation;
+    from: Weights;
     to: Weights;
     intensity: number;
     start: number;
@@ -37,12 +38,26 @@ export function animateSpeech(
   const sobering =
     previous === "amused" && (face === "concerned" || face === "compassion");
   const smileAt = exhale ? 0.33 : shyLaugh === "reserved" ? 0.25 : 0.06;
-  const t = (sec - start) / pace;
+  const elapsed = sec - start;
+  const t = elapsed / pace;
+  // Aligned accents and their eyelids share audio time, not gesture pace.
+  const audioRise = (at: number, duration: number) =>
+    smooth(clamp((elapsed - at) / duration));
   const rise = (at: number, duration: number) =>
     smooth(clamp((t - at) / duration));
   const arc = (at: number, up: number, hold: number, down: number) =>
     rise(at, up) * (1 - rise(at + up + hold, down));
   const settle = rise(face === "surprised" ? 0.29 : 0.58, 0.64);
+  if (face === "curious" && previous === "tender" && span >= 0.8) {
+    // Let the raised brow ask first. Crossfade the opposite frown and
+    // the still-visible cheeks more slowly than the speaking lips.
+    const duration = Math.min(span, cue.temperament === "gentle" ? 0.94 : 0.72);
+    const release = smooth(clamp((sec - start) / duration));
+    for (const key of ["cheek_raiser_l", "cheek_raiser_r", "brow_lowerer_r"]) {
+      const from = cue.from[key] || 0;
+      pose[key] = from + release * ((to[key] || 0) - from);
+    }
+  }
   // Let the eyes change first. Release the outgoing smile before pulling
   // the corners down; the cheeks can linger through the normal crossfade.
   const cornerAt = sobering ? 0.18 / pace : smileAt;
@@ -137,7 +152,29 @@ export function animateSpeech(
       const gentle = exhale && cue.temperament === "gentle";
       const reserved = exhale && cue.temperament === "reserved";
       const blink = gentle ? 0.09 : reserved ? 0.29 : 0.85;
-      both("eyes_closed", blink * arc(0.07, 0.15, 0.13, 0.24));
+      // After a surprise, sustain one release through the next syllables.
+      // Use audio seconds for the hold, not the variable gesture pace.
+      const sustained =
+        previous === "surprised" &&
+        Math.round(span * 1000) >= 1300 &&
+        intensity >= 0.55;
+      const closure = sustained
+        ? audioRise(0.04, 0.11) * (1 - audioRise(0.84, 0.17))
+        : blink * arc(0.07, 0.15, 0.13, 0.24);
+      both("eyes_closed", closure);
+      if (sustained) {
+        // The brow crests as the held blink releases, not with the smile.
+        const lift = audioRise(0.61, 0.23) * (1 - audioRise(0.86, 0.23));
+        both("inner_brow_raiser", 0.17 * lift);
+        both("outer_brow_raiser", 0.16 * lift);
+        // Follow the blink into reopening. Leave room to straighten even
+        // when the next accent starts immediately after a short release.
+        const peak = Math.min(1.02, span - 0.4);
+        const tilt =
+          audioRise(0.16, peak - 0.16) *
+          (1 - audioRise(peak, Math.min(0.66, span - peak)));
+        add("roll", side * 2.7 * tilt);
+      }
       if (reserved) add("pitch", -2.2 * follow);
       add("neckLean", (gentle ? 1.65 : reserved ? -0.85 : -2.3) * follow);
       add("breath", -0.85 * arc(0.15, 0.5, 0.07, 0.7));
@@ -214,6 +251,51 @@ export function animateSpeech(
       break;
     }
     case "curious":
+      if (previous === "amused" && span >= 1.05) {
+        // Let the laugh leave the lips first. Keep the squint on its
+        // normal clock so it never fights the incoming lid lift.
+        const remaining = 1 - smooth(clamp((sec - start) / 0.46));
+        for (const key of ["cheek_raiser_l", "cheek_raiser_r"])
+          pose[key] = remaining * (cue.from[key] || 0);
+        // A reserved speaker looks down first. Wait for eye contact
+        // rather than widening the eyes during that glance.
+        const delay = cue.temperament === "reserved" ? 0.49 : 0.15;
+        const age = sec - start - delay;
+        const lift =
+          smooth(clamp(age / 0.21)) * (1 - smooth(clamp((age - 0.24) / 0.27)));
+        both(
+          "upper_lid_raiser",
+          (cue.temperament === "gentle" ? 0.19 : 0.28) * lift,
+        );
+        // Echo the laugh's glance once the lids settle. Restore contact
+        // before the final invitation, regardless of gesture pace.
+        const spanMs = Math.round(span * 1000);
+        if (
+          spanMs >= 1750 &&
+          (cue.temperament === "balanced" || cue.temperament === "playful")
+        ) {
+          const playful = cue.temperament === "playful";
+          const aside = audioRise(0.67, 0.08) * (1 - audioRise(0.86, 0.15));
+          gaze(-(playful ? 0.43 : 0.35) * aside, 0);
+          // Close only after the eyes return. Leave the final lean clear,
+          // and keep the playful blink short even on a long question.
+          if (spanMs >= 1850) {
+            const reopen = playful ? 1.16 : Math.min(1.59, span - 0.69);
+            const held = 1 - audioRise(reopen, 0.15);
+            both("eyes_closed", audioRise(1.03, 0.09) * held);
+            // Soften the one-brow question on the glance. Let both brows
+            // rise together, releasing the frown before lifting that side.
+            const ease = audioRise(0.54, 0.24);
+            const dip = ease * (1 - audioRise(0.81, 0.29));
+            for (const key of ["inner_brow_raiser_l", "outer_brow_raiser_l"])
+              if (pose[key]) pose[key] *= 1 - 0.7 * dip;
+            if (pose.brow_lowerer_r) pose.brow_lowerer_r *= 1 - ease * held;
+            const arch = audioRise(0.89, 0.24) * held;
+            both("inner_brow_raiser", 0.23 * arch);
+            add("outer_brow_raiser_r", 0.21 * arch);
+          }
+        }
+      }
       add("neckLean", 2.6 * follow);
       add("roll", 2.4 * follow);
       // A late invitation to answer belongs on the final words, not on

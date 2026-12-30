@@ -4,6 +4,8 @@ import { url, type View } from "./Stage";
 type Settings = Record<string, number>;
 type Props = {
   current: Avatar;
+  settings: Settings;
+  onChange: (value: Settings) => void;
   setView: React.Dispatch<React.SetStateAction<View>>;
   refresh: (id: string) => Promise<void>;
 };
@@ -13,25 +15,25 @@ const presets: Record<string, Settings> = {
   "Fuller cheeks": { "Cheek volume": 29, "Lower cheek fullness": 22 },
   "Longer chin": { "Chin height": 25, "Chin projection": 12 },
 };
-export default function Morphology({ current, setView, refresh }: Props) {
+export default function Morphology({
+  current,
+  setView,
+  refresh,
+  settings,
+  onChange,
+}: Props) {
   const id = current.id,
     path = "avatars/" + id + "/",
     [schema, setSchema] = useState<Record<string, string>>({}),
     [open, setOpen] = useState(false),
-    [settings, set] = useState<Settings>(current.morphology || {}),
-    [undo, U] = useState<Settings[]>([]),
-    [redo, R] = useState<Settings[]>([]),
     [before, B] = useState(false),
     [fine, F] = useState(false),
     [status, msg] = useState(""),
     [saving, saveBusy] = useState(false),
     [name, N] = useState(current.name + " · edit"),
-    [show, compare] = useState(false),
-    drag = useRef(false);
+    [show, compare] = useState(false);
   function change(next: Settings) {
-    if (!drag.current) U((a) => [...a.slice(-49), settings]);
-    R([]);
-    set(next);
+    onChange(next);
     B(false);
   }
   useEffect(() => {
@@ -42,7 +44,12 @@ export default function Morphology({ current, setView, refresh }: Props) {
   }, [open]);
   const [touched, touch] = useState(false);
   useEffect(() => {
-    if (!touched && !before && !undo.length) return;
+    if (
+      !touched &&
+      !before &&
+      JSON.stringify(settings) === JSON.stringify(current.morphology ?? {})
+    )
+      return;
     touch(true);
     let live = true;
     msg("Evaluating GNM…");
@@ -119,28 +126,6 @@ export default function Morphology({ current, setView, refresh }: Props) {
             : "Original fit"}
         </p>
         <div className="row3">
-          <button
-            disabled={!undo.length}
-            onClick={() => {
-              R([settings, ...redo]);
-              set(undo.at(-1)!);
-              U(undo.slice(0, -1));
-              B(false);
-            }}
-          >
-            Undo
-          </button>
-          <button
-            disabled={!redo.length}
-            onClick={() => {
-              U([...undo, settings]);
-              set(redo[0]);
-              R(redo.slice(1));
-              B(false);
-            }}
-          >
-            Redo
-          </button>
           <button onClick={() => change({})}>Reset all</button>
         </div>
         <button
@@ -192,16 +177,9 @@ export default function Morphology({ current, setView, refresh }: Props) {
                     step={fine ? 0.1 : 1}
                     value={settings[k] || 0}
                     onDoubleClick={() => change({ ...settings, [k]: 0 })}
-                    onPointerDown={() => {
-                      drag.current = false;
-                    }}
-                    onPointerUp={() => (drag.current = false)}
-                    onBlur={() => (drag.current = false)}
-                    onKeyDown={() => (drag.current = false)}
-                    onChange={(e) => {
-                      change({ ...settings, [k]: +e.target.value });
-                      drag.current = e.target.matches(":active");
-                    }}
+                    onChange={(e) =>
+                      change({ ...settings, [k]: +e.target.value })
+                    }
                   />
                 </div>
               ))}

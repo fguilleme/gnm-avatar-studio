@@ -1,5 +1,13 @@
+import { tryConversation } from "./trial";
+import { playerLook } from "./appearance";
+import { lights } from "./editing";
+import { useEditing } from "./useEditing";
 import { PanelJumps } from "./PanelJumps";
+import { EyePanel } from "./EyePanel";
+import { MouthPanel } from "./MouthPanel";
 import {
+  lazy,
+  Suspense,
   useState,
   useRef,
   useEffect,
@@ -29,15 +37,26 @@ import {
 import { url, View } from "./Stage";
 import { conversation, states, initial, Pose, presets } from "./motion";
 import { Avatar, api, fullscreen } from "./main";
-import { styles, labels, groom, softBobLook, type Groom } from "./hair";
+import { labels, groom, type Groom } from "./hair";
 import { downloadGroom } from "./export";
 import { rigs, lighting } from "./light";
 import { speech } from "./speech";
 import { Pigment } from "./Pigment";
 import Morphology from "./Morphology";
-import { bare, worn, shades, type Makeup } from "./makeup";
+import {
+  bare,
+  worn,
+  shades,
+  looks,
+  tone,
+  zones,
+  type Zone,
+  type Makeup,
+} from "./makeup";
 import Library from "./Library";
-import { HairStudio } from "./HairStudio";
+import { CutPicker, HairStudio } from "./HairStudio";
+const MotionCapture = lazy(() => import("./MotionCapture"));
+
 function SpeechPanel() {
   const [clip, setClip] = useState<File>(),
     [status, setStatus] = useState("");
@@ -91,6 +110,196 @@ function SpeechPanel() {
 const emotions = Object.keys(presets);
 const title = (s: string) =>
   s[0].toUpperCase() + s.slice(1).replaceAll("_", " ");
+function MakeupPanel({
+  m,
+  apply,
+  inspect,
+  freeze,
+}: {
+  m: Makeup;
+  apply: (value: Makeup) => void;
+  inspect: View["inspectMakeup"];
+  freeze: (mode: View["inspectMakeup"]) => void;
+}) {
+  const direct = new URLSearchParams(location.search).get("makeup") === "liner";
+  const [zone, select] = useState<Zone>(direct ? "liner" : "lips");
+  const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const details = panel.current;
+    const canvas = document.querySelector("main .surface > canvas");
+    if (!direct || !details || !canvas) return;
+    details.open = true;
+    const show = () => {
+      if (canvas.getAttribute("data-ready") !== "true") return;
+      observer.disconnect();
+      frame("eyes");
+      details.querySelector(".lash-tools")?.scrollIntoView({ block: "center" });
+    };
+    const observer = new MutationObserver(show);
+    observer.observe(canvas, {
+      attributes: true,
+      attributeFilter: ["data-ready"],
+    });
+    show();
+    return () => observer.disconnect();
+  }, [direct]);
+  const labels = {
+    lips: "Lips",
+    eyes: "Shadow",
+    liner: "Eyeliner",
+    cheeks: "Blush",
+  };
+  const frame = (target: string) =>
+    document
+      .querySelector<HTMLButtonElement>(`main [data-camera-zone="${target}"]`)
+      ?.click();
+  const amount = m[zone] ?? 0;
+  return (
+    <section className="makeup">
+      <details
+        ref={panel}
+        onToggle={(e) => {
+          if (!e.currentTarget.open) freeze(undefined);
+        }}
+      >
+        <summary>Makeup</summary>
+        <div className="look-grid" aria-label="Makeup looks">
+          {[{ name: "Initial", value: bare }, ...looks].map(
+            ({ name, value }, i) => (
+              <button
+                key={name}
+                aria-pressed={
+                  i === 0
+                    ? !worn(m)
+                    : !m.wing &&
+                      !m.mascara &&
+                      zones.every(
+                        (z) =>
+                          (m[z] ?? 0) === (value[z] ?? 0) &&
+                          tone(m, z) === tone(value, z),
+                      )
+                }
+                onClick={() => {
+                  apply(value);
+                  frame("face");
+                }}
+              >
+                <i
+                  aria-hidden
+                  style={{ backgroundPosition: `${i * 20}% center` }}
+                />
+                {name}
+              </button>
+            ),
+          )}
+        </div>
+        <p>
+          Initial removes added pigments. The photo may already include makeup.
+        </p>
+        <div className="pigment-row" aria-label="Compare makeup">
+          {(["before", "after", undefined] as const).map((mode) => (
+            <button
+              key={mode ?? "live"}
+              aria-pressed={inspect === mode}
+              onClick={() => freeze(mode)}
+            >
+              {mode === "before" ? "Before" : mode ? "After" : "Live"}
+            </button>
+          ))}
+        </div>
+        <div className="pigment-row zones" aria-label="Makeup zones">
+          {zones.map((z) => (
+            <button
+              key={z}
+              aria-pressed={z === zone}
+              onClick={() => {
+                freeze(undefined);
+                select(z);
+                frame(
+                  z === "lips" ? "mouth" : z === "cheeks" ? "face" : "eyes",
+                );
+              }}
+            >
+              {labels[z]}
+            </button>
+          ))}
+        </div>
+        {zone === "liner" && (
+          <div className="lash-tools">
+            <Slider
+              name="Eyeliner"
+              value={amount}
+              on={(liner) => apply({ ...m, liner })}
+            />
+            <div className="pigment-row">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!m.wing}
+                  onChange={(e) =>
+                    apply({
+                      ...m,
+                      wing: e.target.checked,
+                      liner: e.target.checked && !amount ? 55 : amount,
+                    })
+                  }
+                />{" "}
+                Short wing
+              </label>
+              <button
+                aria-label="Clear added makeup"
+                disabled={!worn(m)}
+                onClick={() => apply(bare)}
+              >
+                Initial
+              </button>
+            </div>
+            <Slider
+              name="Mascara"
+              value={m.mascara ?? 0}
+              on={(mascara) => apply({ ...m, mascara })}
+            />
+          </div>
+        )}
+        <div role="group" aria-label="Makeup shades">
+          {(Object.keys(shades) as Makeup["shade"][]).map((shade) => (
+            <button
+              key={shade}
+              aria-pressed={!!amount && tone(m, zone) === shade}
+              onClick={() =>
+                apply({
+                  ...m,
+                  [zone]: amount || 55,
+                  tones: { ...m.tones, [zone]: shade },
+                })
+              }
+            >
+              <span
+                style={{
+                  background:
+                    zone === "liner"
+                      ? { rose: "#26171e", peach: "#452817", berry: "#100d17" }[
+                          shade
+                        ]
+                      : shades[shade].color,
+                }}
+              />
+              {shades[shade].name}
+            </button>
+          ))}
+        </div>
+        {zone !== "liner" && (
+          <Slider
+            name={labels[zone]}
+            value={amount}
+            on={(n) => apply({ ...m, [zone]: n })}
+          />
+        )}
+      </details>
+    </section>
+  );
+}
+
 function Slider({
   name,
   value,
@@ -125,9 +334,16 @@ function Slider({
   );
 }
 import { Lab } from "./Lab";
-import { acceptLook, cacheLook, type SharedLook } from "./appearance";
-function LookControls({ avatar, view, setView, onSaved }: {
+import { type Appearance, type SharedLook } from "./appearance";
+function LookControls({
+  avatar,
+  view,
+  setView,
+  onSaved,
+  savedLook,
+}: {
   avatar: Avatar;
+  savedLook: (look: SharedLook, submitted: Appearance) => void;
   view: View;
   setView: Dispatch<SetStateAction<View>>;
   onSaved: (id: string, look: SharedLook) => void;
@@ -136,8 +352,7 @@ function LookControls({ avatar, view, setView, onSaved }: {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const { hair, makeup, light } = view;
-  const latest = useRef(view);
-  latest.current = view;
+
   useEffect(() => setNotice(""), [hair, makeup, light]);
   async function save() {
     setSaving(true);
@@ -145,18 +360,20 @@ function LookControls({ avatar, view, setView, onSaved }: {
       const saved: SharedLook = await api(`avatars/${id}/look`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revision: look?.revision ?? 0, hair, makeup, light }),
+        body: JSON.stringify({
+          revision: look?.revision ?? 0,
+          hair,
+          makeup,
+          light,
+        }),
       });
       onSaved(id, saved);
-      // Do not discard newer edits made while the request was in flight.
-      const now = latest.current;
-      if (now.hair === hair && now.makeup === makeup && now.light === light) {
-        acceptLook(id, saved);
-        setNotice("Saved to avatar. Reload on other devices.");
-      } else {
-        localStorage.setItem("lookRevision:" + id, String(saved.revision));
-        setNotice("Saved. Newer edits are still local.");
-      }
+      savedLook(saved, { hair, makeup, light });
+      setNotice(
+        localStorage.getItem("lookDirty:" + id)
+          ? "Saved. Newer edits are still local."
+          : "Saved to avatar. Reload on other devices.",
+      );
     } catch (e) {
       setNotice(String(e));
     } finally {
@@ -166,11 +383,11 @@ function LookControls({ avatar, view, setView, onSaved }: {
   const draft = localStorage.getItem("lookDraft:" + id);
   function restore() {
     if (!draft) return;
-    const { hair, makeup, light } = JSON.parse(draft);
-    cacheLook(id, { hair, makeup, light });
-    localStorage.setItem("lookDirty:" + id, "1");
+    const { hair: stored, makeup, light } = JSON.parse(draft);
+    const hair = { ...groom, ...stored };
+
     localStorage.removeItem("lookDraft:" + id);
-    setView(prev => ({ ...prev, hair, makeup, light }));
+    setView((prev) => ({ ...prev, hair, makeup, light }));
   }
   return (
     <section>
@@ -180,14 +397,31 @@ function LookControls({ avatar, view, setView, onSaved }: {
       <p>Edits stay local until saved. Saving shares this look.</p>
       {notice && <p role="status">{notice}</p>}
       {look && localStorage.getItem("lookDirty:" + id) && (
-        <button disabled={saving} onClick={() => {
-          localStorage.setItem("lookDraft:" + id, JSON.stringify({ hair, makeup, light }));
-          const shared = { ...look, hair: { ...groom, ...look.hair } };
-          acceptLook(id, shared);
-          setView(prev => ({ ...prev, hair: shared.hair, makeup: shared.makeup, light: shared.light }));
-        }}>Use saved appearance</button>
+        <button
+          disabled={saving}
+          onClick={() => {
+            localStorage.setItem(
+              "lookDraft:" + id,
+              JSON.stringify({ hair, makeup, light }),
+            );
+            const shared = { ...look, hair: { ...groom, ...look.hair } };
+
+            setView((prev) => ({
+              ...prev,
+              hair: shared.hair,
+              makeup: shared.makeup,
+              light: shared.light,
+            }));
+          }}
+        >
+          Use saved appearance
+        </button>
       )}
-      {draft && <button disabled={saving} onClick={restore}>Restore local draft</button>}
+      {draft && (
+        <button disabled={saving} onClick={restore}>
+          Restore local draft
+        </button>
+      )}
     </section>
   );
 }
@@ -209,34 +443,54 @@ function useCameraToolbar(id: string) {
       timer = window.setTimeout(() => bar.setAttribute("data-idle", ""), 4000);
     }
     const ready = new MutationObserver(show);
-    ready.observe(canvas, { attributes: true, attributeFilter: ["data-ready"] });
+    ready.observe(canvas, {
+      attributes: true,
+      attributeFilter: ["data-ready"],
+    });
     show();
 
     let tap: { id: number; x: number; y: number } | undefined;
     const cancel = () => {
       tap = undefined;
     };
-    canvas.addEventListener("pointerdown", (e) => {
-      tap = e.isPrimary && e.button === 0
-        ? { id: e.pointerId, x: e.clientX, y: e.clientY }
-        : undefined;
-    }, { signal });
+    canvas.addEventListener(
+      "pointerdown",
+      (e) => {
+        tap =
+          e.isPrimary && e.button === 0
+            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
+            : undefined;
+      },
+      { signal },
+    );
     const moved = (e: PointerEvent) => {
-      if (tap && (tap.id !== e.pointerId || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8))
+      if (
+        tap &&
+        (tap.id !== e.pointerId ||
+          Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8)
+      )
         cancel();
     };
     canvas.addEventListener("pointermove", moved, { signal });
     canvas.addEventListener("pointercancel", cancel, { signal });
-    canvas.addEventListener("pointerup", (e) => {
-      moved(e);
-      if (tap) show();
-      cancel();
-    }, { signal });
+    canvas.addEventListener(
+      "pointerup",
+      (e) => {
+        moved(e);
+        if (tap) show();
+        cancel();
+      },
+      { signal },
+    );
     for (const event of ["pointerdown", "pointermove", "click", "input"])
       bar.addEventListener(event, show, { signal });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Tab") show();
-    }, { signal });
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Tab") show();
+      },
+      { signal },
+    );
     document.addEventListener("fullscreenchange", show, { signal });
     return () => {
       events.abort();
@@ -279,6 +533,7 @@ export default function Studio({
   refresh: (i?: string) => Promise<void>;
 }) {
   const toolbar = useCameraToolbar(id);
+  const [capture, setCapture] = useState(false);
   const [mode, setMode] = useState("refined"),
     [busy, setBusy] = useState(false),
     [status, message] = useState(""),
@@ -344,6 +599,7 @@ export default function Studio({
       if (pinned === id) {
         await c.delete(key);
         localStorage.removeItem("pin");
+        localStorage.removeItem("savedLook:" + id);
         pin("");
         return;
       }
@@ -355,6 +611,12 @@ export default function Studio({
         localStorage.setItem("groom:" + id, JSON.stringify(v.hair));
       if (current?.makeup && !localStorage.getItem("makeup:" + id))
         localStorage.setItem("makeup:" + id, JSON.stringify(v.makeup));
+      localStorage.setItem(
+        "savedLook:" + id,
+        JSON.stringify(playerLook(id, current)),
+      );
+      if (pinned && pinned !== id)
+        localStorage.removeItem("savedLook:" + pinned);
       localStorage.pin = id;
       pin(id);
       message("Saved to this device");
@@ -380,27 +642,45 @@ export default function Studio({
     addEventListener("remote-control", stop);
     return () => removeEventListener("remote-control", stop);
   }, []);
+  const {
+    edit,
+    update: editView,
+    saved,
+    step,
+    h,
+    forget,
+  } = useEditing(current, v, setView);
   function hair(options: Partial<Groom>) {
-    const hair = { ...v.hair, ...options };
-    setView({ ...v, hair });
-    localStorage.setItem("lookDirty:" + id, "1");
-    localStorage.setItem("groom:" + id, JSON.stringify(hair));
+    edit({ hair: { ...v.hair, ...options } });
   }
   function setLighting(patch?: Partial<View["light"]>) {
-    const light = patch ? { ...v.light, ...patch } : lighting;
-    setView((prev) => ({ ...prev, light }));
-    if (!id) return;
-    localStorage.setItem("lookDirty:" + id, "1");
-    if (!patch) localStorage.removeItem("lighting:" + id);
-    else localStorage.setItem("lighting:" + id, JSON.stringify(light));
+    edit({ light: patch ? { ...v.light, ...patch } : lighting });
   }
+  // A frozen inspection must never swallow camera, pose or timeline input.
+  useEffect(() => {
+    if (!v.inspectMakeup) return;
+    function resume(e: Event) {
+      if (e.target instanceof Element && e.target.closest(".makeup")) return;
+      setView((prev) => ({ ...prev, inspectMakeup: undefined }));
+    }
+    const events = [
+      "pointerdown",
+      "click",
+      "wheel",
+      "resize",
+      "input",
+      "remote-control",
+    ] as const;
+    events.forEach((event) => window.addEventListener(event, resume, true));
+    return () =>
+      events.forEach((event) =>
+        window.removeEventListener(event, resume, true),
+      );
+  }, [v.inspectMakeup, setView]);
   function makeup(m: Makeup) {
-    setView((prev) => ({ ...prev, makeup: m }));
-    // An explicit reset must take precedence over a bundled preset.
-    localStorage.setItem("lookDirty:" + id, "1");
-    if (worn(m) || current?.makeup || current?.look)
-      localStorage.setItem("makeup:" + id, JSON.stringify(m));
-    else localStorage.removeItem("makeup:" + id);
+    if (v.inspectMakeup)
+      setView((prev) => ({ ...prev, inspectMakeup: undefined }));
+    edit({ makeup: m });
   }
   function blink() {
     const w = p.weights;
@@ -419,6 +699,38 @@ export default function Studio({
         <small className="connection">
           {online ? "●  Local link" : "○  Disconnected"}
         </small>
+        <div className="edit-actions">
+          <button
+            aria-label="Undo edit"
+            title="Undo (Ctrl/⌘ Z)"
+            disabled={!h.canUndo}
+            onClick={() => step("undo")}
+          >
+            <RotateCcw />
+          </button>
+          <button
+            aria-label="Redo edit"
+            title="Redo (Ctrl/⌘ Shift Z)"
+            disabled={!h.canRedo}
+            onClick={() => step("redo")}
+          >
+            <RotateCcw style={{ transform: "scaleX(-1)" }} />
+          </button>
+        </div>
+        <button
+          className="try-look"
+          disabled={!current}
+          aria-label="Try in conversation"
+          onClick={() => {
+            try {
+              tryConversation(id, v.makeup, v.hair);
+            } catch (e) {
+              alert(String(e));
+            }
+          }}
+        >
+          Try<span> in conversation</span>
+        </button>
         <a className="btn" href={id ? "/player?id=" + id : "/player"}>
           <Monitor /> Player <ChevronRight />
         </a>
@@ -428,7 +740,11 @@ export default function Studio({
         <div className="tag">
           {current?.name} <small> / PBR</small>
         </div>
-        <nav ref={toolbar} className="camera-toolbar" aria-label="Camera controls">
+        <nav
+          ref={toolbar}
+          className="camera-toolbar"
+          aria-label="Camera controls"
+        >
           <button title="Front" onClick={() => look(0)}>
             Front
           </button>
@@ -512,6 +828,7 @@ export default function Studio({
             {...{ list, id, choose, refresh, onRenamed }}
             disabled={busy || caching}
             removed={(key) => {
+              forget(key);
               if (pinned === key) pin("");
               if (id === key) setAtlas(false);
               removed(key);
@@ -564,7 +881,30 @@ export default function Studio({
               </p>
             )}
           </section>
-          <h3 id="studio-Look" tabIndex={-1}>Appearance</h3>
+          <h3 id="studio-Look" tabIndex={-1}>
+            Appearance
+          </h3>
+          {current && (
+            <section className="quick-light">
+              <strong>GNM lighting</strong>
+              <div>
+                {Object.entries(lights).map(([name, value]) => (
+                  <button
+                    key={name}
+                    aria-pressed={Object.entries(value).every(
+                      ([key, n]) => v.light[key as keyof typeof value] === n,
+                    )}
+                    onClick={() => setLighting(value)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <p>
+                Changes only the rig, tone mapping, exposure and reflections.
+              </p>
+            </section>
+          )}
           {current?.hair_fit && (
             <section>
               <details>
@@ -598,89 +938,45 @@ export default function Studio({
                   Estimate from photo
                 </button>
 
-                <select
-                  aria-label="Hairstyle"
-                  value={v.hair.style}
-                  onChange={(e) => {
-                    const style = e.target.value;
-                    hair(style === "softBob" ? softBobLook : { style });
-                  }}
-                >
-                  <option value="auto">Auto · {current.hair_fit.style}</option>
-                  {styles.map((s) => (
-                    <option key={s} value={s}>
-                      {labels[s]}
-                    </option>
-                  ))}
-                </select>
-                <Pigment
-                  value={v.hair.color}
-                  photo={current.hair_fit.color}
-                  on={(color) => hair({ color })}
-                />
-                <Slider
-                  name="Hair movement"
-                  value={v.hair.sway}
-                  on={(sway) => hair({ sway })}
+                <CutPicker
+                  key={id}
+                  h={v.hair}
+                  fit={current.hair_fit}
+                  on={hair}
                 />
                 <HairStudio
+                  id={id}
+                  view={v}
                   h={v.hair}
                   on={hair}
                   photo={current.hair_fit.color}
-                  style={current.hair_fit.style}
-                />
+                  fit={current.hair_fit}
+                >
+                  <Pigment
+                    value={v.hair.color}
+                    photo={current.hair_fit.color}
+                    on={(color) => hair({ color })}
+                  />
+                  <Slider
+                    name="Hair movement"
+                    value={v.hair.sway}
+                    on={(sway) => hair({ sway })}
+                  />
+                </HairStudio>
                 <button onClick={() => hair(groom)}>Reset fit</button>
               </details>
             </section>
           )}
           {current && (
-            <section className="makeup">
-              <details>
-                <summary>Makeup</summary>
-                <div role="group" aria-label="Makeup shades">
-                  {(Object.keys(shades) as Makeup["shade"][]).map((shade) => (
-                    <button
-                      key={shade}
-                      aria-pressed={worn(v.makeup) && v.makeup.shade === shade}
-                      onClick={() =>
-                        makeup({
-                          ...(worn(v.makeup)
-                            ? v.makeup
-                            : { lips: 33, cheeks: 14, eyes: 20 }),
-                          shade,
-                        })
-                      }
-                    >
-                      <span style={{ background: shades[shade].color }} />
-                      {shades[shade].name}
-                    </button>
-                  ))}
-                </div>
-                {(
-                  [
-                    ["lips", "Lips"],
-                    ["cheeks", "Cheeks"],
-                    ["eyes", "Eyelids"],
-                  ] as const
-                ).map(([field, name]) => (
-                  <Slider
-                    key={field}
-                    name={name}
-                    value={v.makeup[field]}
-                    on={(value) => makeup({ ...v.makeup, [field]: value })}
-                  />
-                ))}
-                <button
-                  className="wide"
-                  aria-pressed={!worn(v.makeup)}
-                  onClick={() => makeup(bare)}
-                >
-                  <RotateCcw />
-                  No makeup
-                </button>
-
-              </details>
-            </section>
+            <MakeupPanel
+              key={id}
+              m={v.makeup}
+              apply={makeup}
+              inspect={v.inspectMakeup}
+              freeze={(inspectMakeup) =>
+                setView((prev) => ({ ...prev, inspectMakeup }))
+              }
+            />
           )}
           <section>
             <details>
@@ -728,16 +1024,24 @@ export default function Studio({
                 on={(reflection) => setLighting({ reflection })}
               />
               <button onClick={() => setLighting()}>Reset lighting</button>
-
             </details>
           </section>
           {current && (
-            <LookControls key={`look:${id}`} avatar={current} view={v} setView={setView} onSaved={onSaved} />
+            <LookControls
+              key={`look:${id}`}
+              avatar={current}
+              view={v}
+              setView={editView}
+              savedLook={saved}
+              onSaved={onSaved}
+            />
           )}
           {current && (
             <Morphology
               key={`morphology:${id}`}
               current={current}
+              settings={h.current.shape}
+              onChange={(shape) => edit({ shape })}
               setView={setView}
               refresh={refresh}
             />
@@ -794,6 +1098,25 @@ export default function Studio({
           )}
         </aside>
         <aside className="right" id="studio-Motion" tabIndex={-1}>
+          <button
+            style={{ margin: "12px 12px 0", width: "calc(100% - 24px)" }}
+            onClick={() => {
+              play(false);
+              setCapture(true);
+            }}
+          >
+            <ScanFace /> Motion Capture
+          </button>
+          {capture && (
+            <Suspense fallback={<small>Opening Motion Capture…</small>}>
+              <MotionCapture
+                id={id}
+                list={list}
+                view={v}
+                close={() => setCapture(false)}
+              />
+            </Suspense>
+          )}
           <h3>
             Expressions
             <button title="Reset pose" onClick={() => setPose({ ...initial })}>
@@ -876,7 +1199,9 @@ export default function Studio({
             <Slider
               name="Jaw"
               value={(p.weights.jaw_drop || 0) * 100}
-              on={(n) => update({ weights: { ...p.weights, jaw_drop: n / 100 } })}
+              on={(n) =>
+                update({ weights: { ...p.weights, jaw_drop: n / 100 } })
+              }
             />
             <div className="head-angles">
               {(["yaw", "pitch", "roll"] as const).map((k, i) => (
@@ -890,8 +1215,10 @@ export default function Studio({
                 />
               ))}
             </div>
+            <EyePanel key={id} id={id} view={v} update={editView} />
+            <MouthPanel key={id} id={id} view={v} update={editView} />
             <details>
-              <summary>Eye gaze</summary>
+              <summary>Eye gaze · legacy</summary>
               {(["lx", "ly", "rx", "ry"] as const).map((k) => (
                 <Slider
                   key={k}
@@ -926,7 +1253,9 @@ export default function Studio({
                 ))}
             </details>
           </section>
-          <h3 id="studio-Speech" tabIndex={-1}>Speech</h3>
+          <h3 id="studio-Speech" tabIndex={-1}>
+            Speech
+          </h3>
           <section>
             {current && <Lab key={id} id={id} setPose={setPose} />}
             <SpeechPanel />

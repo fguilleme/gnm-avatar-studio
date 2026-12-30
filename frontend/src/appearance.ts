@@ -1,7 +1,7 @@
 import type { Avatar } from "./main";
 import type { View } from "./Stage";
 import { groom } from "./hair";
-import { readLighting } from "./light";
+import { lighting, readLighting } from "./light";
 import { readMakeup } from "./makeup";
 
 export type Appearance = Pick<View, "hair" | "makeup" | "light">;
@@ -38,6 +38,27 @@ export function acceptLook(id: string, saved: SharedLook) {
   cacheLook(id, saved);
   localStorage.setItem("lookRevision:" + id, String(saved.revision));
   localStorage.removeItem("lookDirty:" + id);
+}
+
+// Read-only: a regular Player must never accept, consume or expose Studio edits.
+export function playerLook(id: string, avatar?: Avatar): Appearance {
+  if (avatar?.look)
+    return { ...avatar.look, hair: { ...groom, ...avatar.look.hair } };
+  if (!avatar) {
+    const pin = localStorage.getItem("savedLook:" + id);
+    if (pin)
+      try {
+        return JSON.parse(pin);
+      } catch {
+        /* legacy pin */
+      }
+  }
+  if (!localStorage.getItem("lookDirty:" + id)) return localLook(id, avatar);
+  return {
+    hair: { ...groom, ...avatar?.hair_fit?.settings },
+    makeup: readMakeup(JSON.stringify(avatar?.makeup ?? null)),
+    light: lighting,
+  };
 }
 
 export function chooseLook(id: string, avatar?: Avatar): Appearance {

@@ -13,6 +13,8 @@ import { BargeIn } from "./bargeIn";
 import { VoiceGate } from "./handsfree";
 import { readPlan, type Plan } from "./reactions";
 import { ReactionSettings } from "./ReactionSettings";
+import { EyePanel } from "./EyePanel";
+import { MouthPanel } from "./MouthPanel";
 import { followCaption } from "./captions";
 import { PcmStream } from "./pcm";
 import { LiveVoice } from "./LiveVoice";
@@ -807,6 +809,7 @@ export default function Talk({
             break;
           case "assistant.audio.chunk": {
             if (seen.has(m.utterance_id)) break;
+            if (m.turn === rx.turn) rx.gazeReady = true;
             generating.current = true;
             try {
               const bytes = pcm.current.push(m);
@@ -839,6 +842,7 @@ export default function Talk({
           case "assistant.audio.ready": {
             awaitingVoice.current = false;
             if (seen.has(m.utterance_id)) break;
+            if (m.turn === rx.turn) rx.gazeReady = true;
             seen.add(m.utterance_id);
             if (seen.size > 96) seen.delete(seen.values().next().value!);
             if (m.timeline) {
@@ -1441,6 +1445,10 @@ export default function Talk({
                   }}
                 />
               </label>
+              {!view.trial && <>
+              <EyePanel id={id} view={view} update={update} />
+              <MouthPanel id={id} view={view} update={update} />
+              </>}
               <ReactionSettings
                 rx={rx}
                 temperament={profile.temperament}

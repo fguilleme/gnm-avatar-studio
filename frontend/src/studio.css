@@ -584,6 +584,30 @@ form button {
 .identity details {
   margin: 12px 0;
 }
+.hair-renderer {
+  margin: 12px 0;
+}
+.hair-renderer :is(select, button, input[type="number"]) {
+  min-width: 0;
+  min-height: 42px;
+}
+.strand-budget {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 8px;
+}
+.strand-budget :is(input[type="range"], p) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.strand-budget input[type="range"] {
+  height: 32px;
+}
+.strand-budget input[type="number"] {
+  font-size: 16px;
+}
 .identity button {
   padding: 7px;
 }
@@ -754,6 +778,14 @@ form button {
 @media (min-width: 841px) and (max-width: 1000px) and (min-height: 481px) {
   .trash-row svg { display: none; }
 }
+.makeup .look-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0 8px}
+.makeup .look-grid button {display:flex;flex-direction:column;padding:3px 3px 6px;gap:4px;overflow:hidden;font-size:13px}
+.look-grid i {display:block;width:100%;aspect-ratio:1;background: #28222c url('./pigments.webp') no-repeat;background-size:600% 100%;border-radius:7px}
+.makeup p {font-size:13px;line-height:1.45;color:#c2c7d0;margin:8px 0 12px}
+.pigment-row {display:flex;gap:4px;margin:10px 0}
+.pigment-row button {flex:1;padding:5px 2px;min-height:42px;font-size:13px}
+.pigment-row.zones {border-top:1px solid #ffffff20;padding-top:12px}
+@media (max-width:520px){.makeup .look-grid{display:flex;overflow-x:auto;scroll-snap-type:x proximity}.makeup .look-grid button{flex:0 0 26%;scroll-snap-align:start}}
 .makeup [role="group"] {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -878,4 +910,27 @@ form button {
 @media (max-width: 355px) {
   .app .logo span, .import-portrait .drop svg { display: none; }
   .import-portrait .drop { grid-template-columns: auto; }
+}
+
+.edit-actions, .quick-light div { display:flex; gap:4px; }
+.edit-actions button { min-width:40px; min-height:40px; padding:6px; }
+.quick-light div { flex-wrap:wrap; margin-top:8px; }
+.quick-light button { flex:auto; min-height:40px; padding:8px; }
+.quick-light [aria-pressed=true], .try-look { background:#234337; border-color:#629877; color:var(--accent); }
+@media (max-width:680px), (max-height:480px) {
+  .app header .logo span, .app header .btn svg {display:none}
+  .app header .btn {padding:8px; min-height:40px}
+}
+.try-look { min-height:40px; gap:0; }
+.try-look span { white-space:pre; }
+@media (max-width:760px), (max-height:480px) {
+  .app header .logo span {display:none}
+  .app header .try-look { padding-inline:7px; }
+}
+@media (max-width:385px), (max-height:480px) {
+  .app header .try-look span {display:none;}
+}
+@media (max-width:370px), (max-height:480px) {
+  .app header .logo { font-size:0; gap:0; }
+  .app header { padding-inline:5px; gap:4px; }
 }

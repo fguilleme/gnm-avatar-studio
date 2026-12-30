@@ -61,6 +61,8 @@ export function illuminate(scene: T.Scene, renderer: T.WebGLRenderer) {
   scene.environment = map;
   let prev: typeof lighting | undefined;
   return {
+    sky,
+    key,
     update(l: typeof lighting) {
       if (prev === l) return;
       prev = l;
@@ -93,6 +95,9 @@ export function illuminate(scene: T.Scene, renderer: T.WebGLRenderer) {
 // Nothing is baked into the texture; an open eye samples its original UVs.
 const lidUV = `
 uniform vec2 gnmClosure;
+uniform sampler2D lashMap;
+uniform vec4 lashInk;
+uniform float lashWing;
 vec3 gnmLidUV(vec2 uv) {
   vec2 p = uv * 1024.0;
   float blink = p.x > 512.0 ? gnmClosure.x : gnmClosure.y;
@@ -108,7 +113,11 @@ vec3 gnmLidUV(vec2 uv) {
              0.92 * fold * (1.0 - smoothstep(16.0,26.0,abs(x))) * smoothstep(0.12,0.83,blink));
 }`;
 
-export function tissue(mat: T.MeshStandardMaterial, closure: T.Vector2) {
+export function tissue(
+  mat: T.MeshStandardMaterial,
+  closure: T.Vector2,
+  liner: ReturnType<typeof import("./lashes").lidInk>,
+) {
   const skin = mat.name === "Skin";
   if (!skin && mat.name !== "Tongue") return;
   const c = document.createElement("canvas");
@@ -137,6 +146,7 @@ export function tissue(mat: T.MeshStandardMaterial, closure: T.Vector2) {
   if (!skin) return;
   mat.roughness = 0.74;
   mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, liner.uniforms);
     s.uniforms.gnmClosure = { value: closure };
     s.fragmentShader = (lidUV + "\n" + s.fragmentShader)
       .replace(
@@ -146,6 +156,16 @@ export function tissue(mat: T.MeshStandardMaterial, closure: T.Vector2) {
           vec4 pigment = texture2D(map, lid.xy);
           if (lid.z > 0.0) pigment.rgb = mix(pigment.rgb,
               textureLod(map, vMapUv, log2(float(textureSize(map,0).x)/256.0)).rgb, lid.z);
+          // Ink follows the anatomical chart, not the photo de-stretch above.
+          if (lashInk.a > 0.) {
+            vec2 q=(vMapUv*1024.-vec2(384.,348.))/vec2(256.,32.);
+            vec2 stroke=texture2D(lashMap,q).rg;
+            float coverage= mix(stroke.r,stroke.g,lashWing);
+            if(coverage>0.) {
+              vec3 shade=mix(sqrt(max(pigment.rgb,vec3(0.))),sqrt(lashInk.rgb),lashInk.a*coverage);
+              pigment.rgb=shade*shade;
+            }
+          }
           diffuseColor *= pigment;
          #endif`,
       )

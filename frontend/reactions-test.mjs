@@ -704,6 +704,316 @@ function hear(
       .lip_pressor_l,
   );
 }
+// Joy alone can hide a smile. Dominant, confirmed amusement opens into
+// a laugh: lift before eye closure, then a smaller dip under raised cheeks.
+{
+  const cue = {
+    labels: ["amusement", "joy"],
+    nuance: "amused",
+    intensity: 0.55,
+  };
+  const react = (extra = {}, frequency = 1, style = "balanced") =>
+    hear(
+      "happy",
+      "confirmed current clause",
+      { ...cue, ...extra },
+      frequency,
+      style,
+    );
+  const { c, at } = react();
+  const lift = at(2000),
+    peak = at(2100),
+    dip = at(2460),
+    back = at(2820);
+  assert(lift.pitch > 4 && peak.pitch > lift.pitch, "laugh lifts, not a nod");
+  assert.equal(c.gesture, "none");
+  assert(peak.eyes_closed_l > 0.85 && peak.eyes_closed_r > 0.85);
+  assert(peak.jaw_drop > 0.1 && !peak.lip_pressor_r);
+  // The upper lip reveals the teeth on the rebound, not a held open jaw.
+  assert(peak.upper_lip_raiser_l > 0.14);
+  assert(dip.upper_lip_raiser_r > peak.upper_lip_raiser_r + 0.05);
+  assert(!back.upper_lip_raiser_l);
+  assert(
+    dip.pitch < -3 && dip.eyes_closed_l < 0.4 && dip.cheek_raiser_l > 0.55,
+  );
+  assert(dip.jaw_drop > peak.jaw_drop && dip.lip_corner_puller_r > 0.38);
+  assert(Math.abs(back.pitch || 0) < 0.3 && back.jaw_drop < 0.03);
+  assert(!react().at(2100, 0).pitch);
+  assert(react({}, 1, "playful").at(2100).pitch > peak.pitch);
+  for (const quiet of [
+    react({ labels: ["joy", "amusement"] }),
+    react({ labels: ["amusement", "joy", "sadness"] }),
+    react({ correction: true }),
+    react({ reason: "tentative current clause" }),
+    react({ intensity: 0.36 }),
+    react({}, 0),
+    react({}, 1, "reserved"),
+  ])
+    assert(!(quiet.at(2100).pitch > 1));
+  assert(react({ labels: ["joy", "amusement"] }).at(2260).lip_pressor_r > 0.2);
+  const repair = react();
+  const visible = repair.at(2100);
+  repair.c.sent(16000, true, 2100);
+  assert(
+    repair.c.receive(
+      { ...repair.report, revision: 2, audio_end: 2.1, correction: true },
+      2100,
+    ),
+  );
+  assert.deepEqual(repair.at(2100), visible);
+  assert(!repair.at(2460).upper_lip_raiser_l && !repair.at(2460).pitch);
+}
+// Compare the same expression on the listening and audio clocks.
+{
+  function expression(
+    face,
+    speaking,
+    style = "balanced",
+    frequency = 1,
+    duration = 1.6,
+  ) {
+    if (!speaking) {
+      const scene = hear(
+        "happy",
+        "confirmed current clause",
+        { labels: [face === "tender" ? "love" : "amusement"] },
+        frequency,
+        style,
+      );
+      return (ms) => scene.at(1600 + ms);
+    }
+    const c = new Reactions(() => 0.5);
+    c.temperament = style;
+    c.settings.frequency = frequency;
+    c.begin(msg.turn, true);
+    const clock = { currentTime: 0, ended: false };
+    const cue = { attitude: face, intensity: 0.6 };
+    c.play(
+      {
+        ...cue,
+        turn: msg.turn,
+        segment: 0,
+        utterance_id: face,
+        accents: [{ ...cue, start: 0, end: duration }],
+      },
+      clock,
+    );
+    return (ms) => {
+      clock.currentTime = ms / 1000;
+      const o = {};
+      c.apply(o, initial, 13000, 1);
+      return o;
+    };
+  }
+  // An amused aside: a brief crease over a smile, then a glance through
+  // the reopening lids. Neither clock should drive the mouth from the gaze.
+  const laugh = (...args) => expression("amused", ...args);
+  for (const speaking of [false, true]) {
+    const at = laugh(speaking);
+    const grin = at(300),
+      aside = at(580),
+      back = at(1020);
+    assert(grin.lip_corner_puller_l > 0.35 && !grin.lx);
+    assert(Math.max(grin.brow_lowerer_l || 0, grin.brow_lowerer_r || 0) > 0.12);
+    assert(Math.abs(aside.lx) > 0.43 && aside.lx === aside.rx);
+    assert(!aside.eyes_closed_l && aside.cheek_raiser_l > 0.43);
+    assert(!back.lx && !back.brow_lowerer_l && !back.brow_lowerer_r);
+    assert(!laugh(speaking, "balanced", 0)(580).lx);
+    assert(!laugh(speaking, "gentle")(580).lx);
+    assert(Math.abs(laugh(speaking, "playful")(580).lx) > Math.abs(aside.lx));
+    if (speaking) {
+      assert.deepEqual(at(580), aside);
+      assert(!aside.jaw_drop && !aside.lip_pressor_l);
+      assert(!laugh(true, "balanced", 1, 0.55)(500).lx);
+    }
+  }
+  // A tender smile reaches the brows as the eyes reopen, then the cheeks.
+  // A shy dip hidden entirely by the blink cannot be seen by the listener.
+  for (const speaking of [false, true]) {
+    const warm = (style, frequency, duration) =>
+      expression("tender", speaking, style, frequency, duration);
+    const at = warm("balanced"),
+      quiet = warm("reserved");
+    const peak = at(540),
+      late = at(780),
+      rest = at(1320);
+    assert(peak.inner_brow_raiser_l > rest.inner_brow_raiser_l + 0.15);
+    assert(
+      peak.eyes_closed_l < 0.16 &&
+        late.cheek_raiser_l > rest.cheek_raiser_l + 0.12,
+    );
+    assert(!peak.ly && !peak.lx && !peak.jaw_drop && !peak.lip_pressor_l);
+    assert(!quiet(260).ly && quiet(540).ly < -0.22 && !quiet(960).ly);
+    const gentle = warm("gentle")(540),
+      playful = warm("playful")(540);
+    assert(gentle.inner_brow_raiser_l > peak.inner_brow_raiser_l + 0.07);
+    assert(
+      gentle.roll === peak.roll && gentle.eyes_closed_l === peak.eyes_closed_l,
+    );
+    assert(
+      Math.abs(playful.outer_brow_raiser_l - playful.outer_brow_raiser_r) >
+        0.18,
+    );
+    for (const p of [gentle, playful, quiet(540)]) {
+      assert(!p.jaw_drop && !p.lip_pressor_l);
+      assert(p.lip_corner_puller_l <= peak.lip_corner_puller_l);
+    }
+    assert(!warm("reserved", 0)(540).ly);
+    if (speaking) {
+      assert.deepEqual(at(540), peak);
+      assert(!warm("reserved", 1, 0.6)(540).ly);
+    }
+  }
+}
+// Sustain a strong, aligned release after surprise through articulation.
+{
+  const release = (
+    duration = 1.8,
+    prior = "surprised",
+    intensity = 0.59,
+    frequency = 1,
+    segment = 0,
+  ) => {
+    const c = new Reactions(() => 0.5);
+    c.begin(msg.turn, true);
+    c.settings.frequency = frequency;
+    const clock = { currentTime: 0, ended: false };
+    c.play(
+      {
+        turn: msg.turn,
+        segment,
+        utterance_id: "release",
+        attitude: prior,
+        intensity: 0.6,
+        accents: [
+          { start: 0, end: 0.9, attitude: prior, intensity: 0.6 },
+          { start: 1, end: 1 + duration, attitude: "relieved", intensity },
+        ],
+      },
+      clock,
+    );
+    const speech = new Speech();
+    speech.bind("release", clock);
+    speech.attach({
+      version: 1,
+      utterance_id: "release",
+      visemes: [
+        {
+          family: "MBP",
+          start: 1.2,
+          end: 1.4,
+          weights: { lip_pressor_l: 0.32 },
+        },
+        { family: "OU", start: 1.4, end: 1.6, weights: { lip_pucker_l: 0.55 } },
+        { family: "A", start: 1.6, end: 1.8, weights: { jaw_drop: 0.4 } },
+      ],
+    });
+    return (t) => {
+      const out = {};
+      clock.currentTime = 1 + t;
+      c.apply(out, initial, 13000, 1);
+      speech.apply(out, true);
+      return out;
+    };
+  };
+  const at = release();
+  const closed = at(0.3),
+    rounded = at(0.5),
+    open = at(0.7);
+  assert(closed.eyes_closed_l > 0.9 && open.eyes_closed_r > 0.9);
+  assert(closed.lip_pressor_l === 0.32 && !closed.jaw_drop);
+  assert(rounded.lip_pucker_l === 0.55 && open.jaw_drop === 0.4);
+  // Hold through the last syllable, even at the classifier's usual 0.56.
+  const relief = release(1.3, "surprised", 0.56);
+  for (let ms = 160; ms <= 840; ms += 40) {
+    const pose = relief(ms / 1000);
+    assert(pose.eyes_closed_l > 0.85 && pose.eyes_closed_r > 0.85);
+  }
+  assert(at(1.05).eyes_closed_l < 0.12);
+  assert.deepEqual(at(0.5), rounded);
+  // The brow lifts just before the eyes reopen, then settles with them.
+  const brief = release(1.299, "surprised", 0.56);
+  // The head follows the closed eyes, peaking after the brow, then
+  // returns before the next accent even on the shortest held release.
+  const tilt = (t) => Math.abs(at(t).roll || 0);
+  assert(tilt(0.16) < 0.05 && tilt(0.44) > 0.45);
+  assert(tilt(0.84) > tilt(0.44) + 1 && tilt(1.02) > tilt(0.84));
+  assert(tilt(1.02) > 2.4 && tilt(1.02) < 3);
+  assert(tilt(1.32) > 1 && tilt(1.68) < 0.05);
+  assert(Math.abs(relief(1).roll) > 2 && !relief(1.3).roll);
+  const mirrored = release(1.8, "surprised", 0.59, 1, 1);
+  assert.equal(mirrored(1.02).roll, -at(1.02).roll);
+  assert.deepEqual(at(0.5), rounded);
+  for (const side of ["l", "r"]) {
+    const inner = "inner_brow_raiser_" + side;
+    const outer = "outer_brow_raiser_" + side;
+    const crest = relief(0.84);
+    assert(crest[inner] > relief(0.6)[inner] + 0.07);
+    assert(crest[outer] > 0.12 && crest[outer] > relief(0.96)[outer]);
+    assert.equal(relief(0.6)[inner], brief(0.6)[inner]);
+    assert.equal(relief(1.12)[inner], brief(1.12)[inner]);
+    assert(!relief(1.12)[outer] && !brief(0.84)[outer]);
+  }
+  assert.deepEqual(at(0.7), open);
+  for (const sample of [
+    release(0.9),
+    release(1.299),
+    release(2, "happy"),
+    release(2, "surprised", 0.3),
+    release(2, "surprised", 0.6, 0),
+  ]) {
+    assert(sample(0.7).eyes_closed_l < 0.15);
+    assert(!sample(0.96).roll);
+    // Residual warmth from a happy line decays without a second lift.
+    assert(sample(0.84).inner_brow_raiser_l < sample(0.6).inner_brow_raiser_l);
+    assert(
+      (sample(0.84).outer_brow_raiser_l || 0) <=
+        (sample(0.6).outer_brow_raiser_l || 0),
+    );
+  }
+}
+// The smile subsides while the listener's head is still inclining.
+{
+  const warm = (frequency = 1, extra = {}) =>
+    hear(
+      "happy",
+      "confirmed current clause",
+      { labels: ["love"], ...extra },
+      frequency,
+    );
+  const { at } = warm();
+  const smile = at(2240),
+    tilt = at(2500);
+  assert(Math.abs(tilt.roll) > Math.abs(smile.roll) + 1.2);
+  assert(tilt.lip_corner_puller_l < smile.lip_corner_puller_l * 0.62);
+  assert(tilt.lip_corner_puller_r < smile.lip_corner_puller_r * 0.62);
+  assert(tilt.cheek_raiser_l > 0.4 && !tilt.jaw_drop);
+  // Keep a small closed smile through the incline, not a second grin.
+  for (const style of ["balanced", "gentle", "reserved", "playful"]) {
+    const listen = hear(
+      "happy",
+      "confirmed current clause",
+      { labels: ["love"], intensity: 0.55, hold_ms: 1000 },
+      1,
+      style,
+    );
+    const poses = [620, 960, 1080, 1200, 1440].map((ms) =>
+      listen.at(1600 + ms),
+    );
+    for (const side of ["l", "r"]) {
+      const corners = poses.map((p) => p["lip_corner_puller_" + side]);
+      assert(corners[2] > 0.46 * corners[0] && corners[1] < 0.6 * corners[0]);
+      assert(corners[4] < 0.25 * corners[0]);
+      for (let i = 1; i < corners.length; i++)
+        assert(corners[i] <= corners[i - 1]);
+      for (const p of poses) assert(!p.jaw_drop && !p["lip_pressor_" + side]);
+    }
+  }
+  assert(!at(2500, 0).roll && !at(3160).roll);
+  assert(
+    !warm(0).at(2500).roll && !warm(1, { correction: true }).at(2500).roll,
+  );
+}
 // Interest: settle on the speaker before leaning closer, not a search
 // from side to side. Nervousness breaks eye contact before the head dips.
 {
@@ -2006,6 +2316,54 @@ for (const [listen, speak] of [
   assert(!answer("concerned", "happy")[0].brow_lowerer_l);
   assert(!answer("concerned", "attentive", true)[0].brow_lowerer_l);
 }
+// Warm handoff: a small incline follows the eyes, without anticipating
+// the first syllable or waiting for the reply to arrive.
+{
+  const scene = (style = "balanced", frequency = 1, extra = {}) => {
+    const turn = hear(
+      "happy",
+      "confirmed current clause",
+      { labels: ["joy"], ...extra },
+      frequency,
+      style,
+    );
+    turn.at(2240);
+    turn.c.finish(2300);
+    return turn;
+  };
+  const turn = scene();
+  assert(!turn.at(2300).roll);
+  const ready = turn.at(2820);
+  assert(Math.abs(ready.roll) > 3 && !ready.jaw_drop && !ready.lip_pressor_l);
+  assert(ready.lip_corner_puller_l < 0.21);
+  assert(
+    Math.abs(scene("reserved").at(2620).roll) <
+      Math.abs(turn.at(2620).roll) / 2,
+  );
+  assert(!turn.at(2820, 0).roll && !turn.at(3800).roll);
+  assert(!scene("balanced", 0).at(2820).roll);
+  assert(!scene("balanced", 1, { correction: true }).at(2820).roll);
+  const revised = scene();
+  finalReading(revised, 2500);
+  assert.deepEqual(revised.at(2820), ready);
+  const clock = { currentTime: 0, ended: false };
+  revised.c.play(
+    {
+      turn: msg.turn,
+      segment: 0,
+      utterance_id: "joy",
+      attitude: "attentive",
+      intensity: 0.3,
+      accents: [],
+    },
+    clock,
+  );
+  assert.equal(revised.at(2820).roll, ready.roll);
+  clock.currentTime = 0.36;
+  assert(!revised.at(3180).roll);
+  revised.c.clear();
+  assert.deepEqual(revised.at(3200), {});
+}
 // Same question, different lead-in: no new mouth pose, and no guessing
 // from stale labels, corrected input or a later clip.
 {
@@ -2267,6 +2625,188 @@ for (const [listen, speak] of [
     assert(!disabled.lx && !disabled.ly && !disabled.neckLean);
   }
 }
+// Let a smile soften the next question without holding the mouth.
+{
+  function ask(
+    style,
+    {
+      gap = 0.14,
+      strength = 0.51,
+      frequency = 1,
+      span = 1.86,
+      prior = "tender",
+    } = {},
+  ) {
+    const c = new Reactions();
+    c.temperament = style;
+    c.settings.frequency = frequency;
+    c.begin(id.turn, true);
+    const clock = { currentTime: 0, ended: false };
+    const first = { attitude: prior, intensity: strength };
+    const accents = [
+      { ...first, start: 0, end: 2 - gap },
+      { attitude: "curious", intensity: 0.42, start: 2, end: 2 + span },
+    ];
+    c.play({ ...id, ...first, accents }, clock);
+    return (age) => {
+      clock.currentTime = 2 + age;
+      const o = {};
+      c.apply(o, initial, 10000, 1);
+      return o;
+    };
+  }
+  for (const style of ["balanced", "gentle", "reserved", "playful"]) {
+    const say = ask(style),
+      plain = ask(style, { gap: 0.7 });
+    const at = say(0),
+      early = say(0.28);
+    for (const key of ["cheek_raiser_l", "cheek_raiser_r"]) {
+      assert(Math.abs(at[key] - say(-0.0001)[key]) < 0.001);
+      assert(at[key] >= say(0.14)[key] && say(0.14)[key] > early[key]);
+      assert(early[key] > 0.14 && early[key] > say(0.54)[key]);
+    }
+    const normal = plain(0.28);
+    assert(early.brow_lowerer_r < normal.brow_lowerer_r * 0.5);
+    assert.equal(early.outer_brow_raiser_l, normal.outer_brow_raiser_l);
+    for (const age of [0.14, 0.28, 0.54]) {
+      const a = say(age),
+        b = plain(age);
+      for (const key of [
+        "lip_corner_puller_l",
+        "lip_corner_puller_r",
+        "jaw_drop",
+        "lip_pressor_r",
+        "ly",
+        "neckLean",
+        "roll",
+      ])
+        assert.equal(a[key], b[key]);
+    }
+    assert.deepEqual(say(0.96), plain(0.96));
+    assert.deepEqual(say(0.28), early);
+  }
+  assert(
+    ask("gentle")(0.54).cheek_raiser_l >
+      ask("balanced")(0.54).cheek_raiser_l + 0.05,
+  );
+  for (const option of [{ strength: 0.2 }, { frequency: 0 }, { span: 0.48 }])
+    assert(!ask("balanced", option)(0.28).cheek_raiser_l);
+
+  // After laughter the cheeks settle, then both eyes open briefly.
+  const laugh = (style, opts) =>
+    ask(style, { prior: "amused", strength: 0.61, ...opts });
+  const withoutBrows = (o) =>
+    Object.fromEntries(
+      Object.entries(o).filter(([key]) => !key.includes("brow")),
+    );
+  for (const style of ["balanced", "gentle", "playful", "reserved"]) {
+    const at = laugh(style),
+      plain = laugh(style, { gap: 0.7 });
+    const peak = style === "reserved" ? 0.7 : 0.42;
+    const neutral = ask(style, { prior: "attentive" });
+    assert.equal(
+      plain(peak).upper_lid_raiser_l,
+      neutral(peak).upper_lid_raiser_l,
+    );
+    assert.deepEqual(at(0), plain(0));
+    for (const side of ["l", "r"]) {
+      const cheek = "cheek_raiser_" + side;
+      const lid = "upper_lid_raiser_" + side;
+      assert(at(0.28)[cheek] > 0.06 && at(0.28)[cheek] < at(0.14)[cheek]);
+      assert(at(peak)[lid] > (plain(peak)[lid] || 0) + 0.1);
+      assert(!at(0.54)[cheek]);
+    }
+    for (const age of [0.14, 0.28, peak]) {
+      const normal = plain(age),
+        after = at(age);
+      for (const key of [
+        "lip_corner_puller_l",
+        "lip_corner_puller_r",
+        "jaw_drop",
+        "lip_pressor_l",
+        "roll",
+        "neckLean",
+        "ly",
+        "ry",
+      ])
+        assert.equal(after[key], normal[key]);
+    }
+    if (style === "gentle" || style === "reserved")
+      assert.deepEqual(at(1.02), plain(1.02));
+    else assert.deepEqual(withoutBrows(at(1.02)), withoutBrows(plain(1.02)));
+    assert.deepEqual(at(1.32), plain(1.32));
+  }
+  for (const option of [{ strength: 0.2 }, { frequency: 0 }, { span: 0.7 }])
+    assert.deepEqual(
+      laugh("balanced", option)(0.42),
+      laugh("balanced", { ...option, gap: 0.7 })(0.42),
+    );
+  assert(!laugh("reserved")(0.36).upper_lid_raiser_r);
+
+  // Only a long, light question has room for a glance before the handoff.
+  const aside = laugh("balanced", { span: 1.75 });
+  const direct = laugh("balanced", { span: 1.749 });
+  const peak = aside(0.8);
+  assert(Math.abs(peak.lx) > 0.18 && peak.lx === peak.rx);
+  assert(Math.abs(laugh("playful")(0.8).lx) > Math.abs(peak.lx));
+  for (const style of ["gentle", "reserved"])
+    assert.deepEqual(laugh(style)(0.8), laugh(style, { span: 1.749 })(0.8));
+  for (const option of [{ strength: 0.2 }, { frequency: 0 }, { gap: 0.7 }])
+    assert(!laugh("balanced", option)(0.8).lx);
+  assert(!direct(0.8).lx && !ask("balanced")(0.8).lx);
+  for (const age of [0.64, 0.72, 0.8, 0.94, 1.02]) {
+    const { lx, rx } = aside(age);
+    assert.equal(lx, rx);
+    assert.deepEqual(aside(age), { ...direct(age), lx, rx });
+    if (age === 0.64 || age === 1.02) assert(!lx);
+    else if (age !== 0.8) assert(lx / peak.lx > 0 && lx / peak.lx < 1);
+  }
+  assert.deepEqual(aside(0.8), peak);
+
+  // Blink only after the aside, with room to reopen before the invitation.
+  const blink = laugh("balanced", { span: 1.85 });
+  const short = laugh("balanced", { span: 1.849 });
+  const closed = blink(1.13);
+  assert(closed.eyes_closed_l > 0.6 && !closed.lx);
+  assert.equal(closed.eyes_closed_l, closed.eyes_closed_r);
+  assert(!short(1.13).eyes_closed_l && !blink(1.32).eyes_closed_l);
+  // Let the questioning arch soften on the aside, then raise both
+  // brows without pulling the opposite one down during the blink.
+  const glance = blink(0.8);
+  assert(glance.inner_brow_raiser_l < short(0.8).inner_brow_raiser_l * 0.5);
+  assert(glance.outer_brow_raiser_l < short(0.8).outer_brow_raiser_l * 0.5);
+  assert(closed.inner_brow_raiser_l > glance.inner_brow_raiser_l + 0.15);
+  assert(closed.inner_brow_raiser_r > 0.13 && !closed.brow_lowerer_r);
+  assert(closed.outer_brow_raiser_r > 0.09);
+  assert(short(1.13).brow_lowerer_r > 0 && !short(1.13).inner_brow_raiser_r);
+  assert(!blink(1.32).inner_brow_raiser_r && blink(1.32).brow_lowerer_r > 0);
+  for (const age of [0.64, 0.8, 1.02])
+    assert.deepEqual(withoutBrows(blink(age)), withoutBrows(short(age)));
+  const long = laugh("balanced", { span: 2.5 });
+  const control = laugh("balanced", { span: 2.5, gap: 0.7 });
+  const withoutEyes = (o) =>
+    Object.entries(withoutBrows(o)).filter(
+      ([key]) => !/^(eyes_closed|upper_lid_)/.test(key),
+    );
+  for (const age of [1.13, 1.32, 1.55]) {
+    const pose = long(age);
+    assert.equal(pose.eyes_closed_l, closed.eyes_closed_l);
+    assert(pose.inner_brow_raiser_r > 0.13 && !pose.brow_lowerer_r);
+    assert.deepEqual(withoutEyes(pose), withoutEyes(control(age)));
+  }
+  assert.deepEqual(long(1.8), control(1.8));
+  assert.deepEqual(long(1.13), closed);
+  const quick = laugh("playful", { span: 2.5 });
+  assert(quick(1.13).eyes_closed_l > 0.6 && !quick(1.32).eyes_closed_l);
+  assert(
+    quick(1.13).inner_brow_raiser_r > 0.13 && !quick(1.32).inner_brow_raiser_r,
+  );
+  for (const style of ["gentle", "reserved"])
+    assert(!laugh(style)(1.13).eyes_closed_l);
+  for (const option of [{ strength: 0.2 }, { frequency: 0 }, { gap: 0.7 }])
+    assert(!laugh("balanced", option)(1.13).eyes_closed_l);
+  assert(!ask("balanced")(1.13).eyes_closed_l);
+}
 // Only adjacent aligned accents in this clip can colour the speaker's next line.
 {
   const render = (
@@ -2499,7 +3039,9 @@ for (const [listen, speak] of [
   assert(at(2.23).upper_lid_raiser_l > at(3.55).upper_lid_raiser_l * 1.6);
   const soft = at(4.29);
   assert(soft.eyes_closed_l > 0.62 && soft.cheek_raiser_l > 0.15);
-  assert(at(4.82).eyes_closed_l < 0.1);
+  // The strong surprise → relief pair now holds past a normal blink.
+  assert(at(4.82).eyes_closed_l > 0.9);
+  assert(at(5.04).eyes_closed_l < 0.1);
   assert(at(6.43).outer_brow_raiser_l > 0.28);
   const admiration = at(6.66);
   assert(admiration.cheek_raiser_l > 0.29 && admiration.neckLean > 1.1);

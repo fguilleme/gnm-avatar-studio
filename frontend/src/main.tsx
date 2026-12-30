@@ -8,9 +8,13 @@ import { initial, apply, Command } from "./motion";
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-600.css";
 import "./studio.css";
-import { readLighting } from "./light";
-import { chooseLook, type SharedLook } from "./appearance";
+
+import { trialKey, readTrial, unavailable } from './trial';
+import { playerLook, chooseLook, type SharedLook } from "./appearance";
 import { speech } from "./speech";
+import { settings as eyeSettings } from "./attention";
+import { mouthSettings } from "./mouthSettings";
+import { defaults as skin } from "./skinSettings";
 const Studio = lazy(() => import("./Studio"));
 // Legacy workers cache /player regardless of its query string. A top-level
 // /index.html?player=1 entry starts this release without activating Studio.
@@ -65,25 +69,17 @@ function App() {
     [names, onNames] = useState<string[]>([]),
     [online, setOnline] = useState(false);
   function choose(i: string, source = list) {
+    if (i === id && source === list) return;
     if(i!==id&&talking)rx.configure(i);
     select(i);
     const avatar = source.find((item) => item.id === i);
-    const { hair, makeup, light } = chooseLook(i, avatar);
-    setView((v) => ({ ...v, hair, makeup, light, preview: undefined }));
+    const { hair, makeup, light } = player ? playerLook(i, avatar) : chooseLook(i, avatar);
+    const eyes = eyeSettings(new URLSearchParams(location.search), localStorage.getItem("eyes:" + i), talking && !demo);
+    const mouth = mouthSettings(new URLSearchParams(location.search), localStorage.getItem("mouth:" + i), view.mouth?.mode);
+    setView((v) => ({ ...v, hair, makeup, light, eyes, mouth, skin, preview: undefined }));
     if (i) localStorage.setItem("current", i);
     else localStorage.removeItem("current");
   }
-  useEffect(() => {
-    if (!id) return;
-    const key = "lighting:" + id;
-    const sync = (e: StorageEvent) => {
-      if (e.storageArea !== localStorage || (e.key !== key && e.key !== null)) return;
-      const light = readLighting(localStorage.getItem(key));
-      setView((v) => ({ ...v, light }));
-    };
-    window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
-  }, [id]);
   function removed(key: string) {
     const remaining = list.filter((a) => a.id !== key);
     setList(remaining);
@@ -95,7 +91,7 @@ function App() {
     }
   }
   async function refresh(next?: string) {
-    if (player && !navigator.onLine && localStorage.pin) {
+    if (trialKey===null && player && !navigator.onLine && localStorage.pin) {
       choose(localStorage.pin);
       return;
     }
@@ -107,6 +103,15 @@ function App() {
             return api("avatars", { signal: AbortSignal.timeout(12000) });
           })
         : await api("avatars");
+      if(trialKey!==null){
+        const key=new URLSearchParams(location.search).get('id');
+        const avatar=a.find(x=>x.id===key);
+        if(!talking||demo||!avatar)throw Error(unavailable);
+        const snapshot=await readTrial(avatar.id);
+        rx.configure(avatar.id);
+        setList([avatar]); select(avatar.id); setView({...defaults,...snapshot});
+        setAuth(false); error(''); return;
+      }
       setList(a);
       const current = localStorage.getItem("current");
       const desired = next || new URLSearchParams(location.search).get("id") || current;
@@ -116,6 +121,7 @@ function App() {
       error("");
     } catch (e) {
       if (String(e).includes("Sign in")) setAuth(true);
+      else if(trialKey!==null){setAuth(false);error(unavailable)}
       else if (player && localStorage.pin) choose(localStorage.pin);
       else error(String(e));
     }
@@ -220,6 +226,7 @@ function App() {
         {err}
       </form>
     );
+  if(trialKey!==null&&!id)return <main className="player"><div className="empty" role={err?'alert':'status'}>{err||'Opening draft…'}</div></main>;
   const stage = (
     <Stage player={player} rx={talking?rx:undefined} {...{ id, pose, view, onNames }}>
       {player && id && <Scenery key={id} id={id} />}
@@ -237,9 +244,9 @@ function App() {
           <nav className={talking?'inTalk':''}>
             {!talking&&<a href={'/player?talk=1&id='+id}>Conversation</a>}
             {id && <button aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}
-            <a href="/" title="Studio">
+            {view.trial?<button onClick={()=>window.close()}>Close draft</button>:<a href="/" title="Studio">
               <SlidersHorizontal />
-            </a>
+            </a>}
             <button onClick={fullscreen}>
               <Maximize />
             </button>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { trialKey } from "./trial";
 import { legacyProfile, type Engine, type Profile } from "./avatarProfile";
 import { natural, type Reactions } from "./reactions";
 import { speech } from "./speech";
@@ -96,6 +97,7 @@ export function usePlayerProfile(id: string, engines: Engine[], rx: Reactions) {
     function change(delta: Partial<Profile>) {
       latest = { ...latest, ...delta };
       set(latest);
+      if (trialKey !== null) return;
       dirty = true;
       if (conflict) return;
       notify("saving");
@@ -107,7 +109,7 @@ export function usePlayerProfile(id: string, engines: Engine[], rx: Reactions) {
       await writes.get(id);
       let snapshot = await read();
       if (!mounted) return;
-      if (!snapshot.revision) {
+      if (trialKey === null && !snapshot.revision) {
         const { profile: local, migrated } = legacyProfile(
           id,
           engines,

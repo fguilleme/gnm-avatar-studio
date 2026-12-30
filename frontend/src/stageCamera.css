@@ -1,0 +1,60 @@
+main .surface .stage-camera-zones {
+  position: absolute;
+  z-index: 4;
+  top: 6px;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid #454751;
+  border-radius: 10px;
+  background: #15171de8;
+  box-shadow: 0 4px 16px #0004;
+  pointer-events: auto;
+}
+
+.surface .stage-camera-zones button {
+  min-height: 34px;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #eeeff4;
+  white-space: nowrap;
+}
+
+.surface .stage-camera-zones button:hover {
+  background: #34373f;
+}
+
+.surface .stage-camera-zones button:focus-visible {
+  outline: 2px solid var(--accent, #bcf5c5);
+  outline-offset: 1px;
+}
+
+@media (max-width: 520px) {
+  .surface .stage-camera-zones {
+    gap: 0;
+    max-width: calc(100% - 12px);
+  }
+
+  .surface .stage-camera-zones button {
+    min-height: 36px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface .stage-camera-zones button {
+    transition: none;
+  }
+}
+@media (max-width: 1050px), (max-height: 480px) {
+  .app main:has(.stage-camera-zones) .tag { top:auto; bottom:54px; left:10px; text-shadow:0 1px 3px #111; }
+  .app main:has(.stage-camera-zones) .fps { top:auto; bottom:54px; }
+}

@@ -1,6 +1,7 @@
 """Loopback QA: real alignment on known local WAVs; simulate remote prefetch, not HTTP audio."""
 
 import asyncio
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -37,7 +38,9 @@ def check(browser, base, stream):
             "STREAM", str(stream).lower()
         )
     )
-    p.goto(base + "/player?talk=1")
+    gaze = os.getenv("QA_GAZE") == "1"
+    options = "&eyes=full&gaze=auto&eyeTrace=1" if gaze else ""
+    p.goto(base + "/player?talk=1" + options)
     p.wait_for_selector("canvas[data-ready=true]")
     p.wait_for_selector("[data-connected=true]")
     p.evaluate(
@@ -65,10 +68,31 @@ def check(browser, base, stream):
         "!frames.some(f=>f.phase==='speaking') && events.some(e=>e.type==='listener.reaction'&&e.phase==='thinking')"
     )
     p.evaluate("a.play()")
+    if os.getenv("QA_MOUTH") == "1":
+        p.evaluate("window.beforeMouth = [a.currentSrc,document.querySelector('canvas')]")
+        p.locator(".talktop summary").first.click()
+        p.get_by_role("button", name="Mouth materials", exact=True).click()
+        times = []
+        for mode in "bca":
+            p.get_by_label("Mouth version", exact=True).select_option(mode)
+            p.wait_for_function(
+                "mode=>beforeMouth[1].dataset.mouth.startsWith(mode)", arg=mode.upper()
+            )
+            assert p.evaluate(
+                "a===document.querySelector('.talk audio') && !a.paused && "
+                "a.currentSrc===beforeMouth[0] && beforeMouth[1]===document.querySelector('canvas')"
+            )
+            times.append(p.evaluate("a.currentTime"))
+        assert times == sorted(times) and times[-1] > times[0], times
+        print("B/C/A on playing clip", times)
+        p.locator(".talktop summary").first.click()
     p.wait_for_function("a.currentTime>.43")
     p.evaluate("a.pause()")
     p.wait_for_timeout(200)
     assert p.evaluate("frames.at(-1).pos===frames.at(-5).pos")
+    if gaze:
+        paused = p.evaluate("document.querySelector('canvas').eyeHistory.slice(-4)")
+        assert len(paused) == 4 and len({row["audio"] for row in paused}) == 1
     p.evaluate("a.play()")
     p.wait_for_function(
         "frames.some(f=>f.phase==='speaking'&&f.attitude==='curious'&&f.pos>.3)"
@@ -86,6 +110,19 @@ def check(browser, base, stream):
         "FR → RU, MBP samples/max smile/peak non-contact",
         stats,
     )
+    if gaze:
+        trace = p.evaluate("document.querySelector('canvas').eyeHistory")
+        speaking = [r for r in trace if r["phase"] == "speaking" and "audio" in r]
+        assert speaking and max(r["audio"] for r in speaking) > 0.43
+        assert speaking[0]["state"] == "contact"
+        assert speaking[-1]["state"] == "contact"  # question
+        (out / f"audio-{stream}.json").write_text(json.dumps(trace, allow_nan=False))
+        print(
+            "clocked frames",
+            len(speaking),
+            "states",
+            sorted({r["state"] for r in trace}),
+        )
     p.close()
 
 

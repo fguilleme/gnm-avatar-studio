@@ -15,6 +15,9 @@ BOUNDS = {
     "fringe": (0, 100),
     "fringeDirection": (-65, 65),
     "length": (40, 145),
+    "layers": (0, 100),
+    "shrinkage": (0, 100),
+    "crownTexture": (0, 100),
     "front": (55, 140),
     "sides": (45, 150),
     "back": (40, 150),
@@ -81,8 +84,16 @@ STYLES = {
 }
 
 
+Shade = Literal["rose", "peach", "berry"]
+Zone = Literal["lips", "cheeks", "eyes", "liner"]
+
+
 class Makeup(Strict):
-    shade: Literal["rose", "peach", "berry"]
+    shade: Shade
+    wing: bool = Field(default=False, exclude_if=lambda value: not value)
+    mascara: float = Field(default=0, ge=0, le=100, exclude_if=lambda n: not n)
+    liner: float = Field(default=0, ge=0, le=100, exclude_if=lambda n: not n)
+    tones: dict[Zone, Shade] = Field(default_factory=dict, exclude_if=lambda t: not t)
     lips: float = Field(ge=0, le=100)
     cheeks: float = Field(ge=0, le=100)
     eyes: float = Field(ge=0, le=100)
@@ -97,14 +108,14 @@ class Lighting(Strict):
 
 class AvatarLook(Strict):
     revision: int = Field(ge=0)
-    hair: dict[str, float | str] = Field(min_length=1, max_length=64)
+    hair: dict[str, float | str | list[float]] = Field(min_length=1, max_length=64)
     makeup: Makeup
     light: Lighting
 
     @field_validator("hair")
     @classmethod
     def validate_hair(cls, hair):
-        if hair.get("style") not in STYLES:
+        if not isinstance(hair.get("style"), str) or hair["style"] not in STYLES:
             raise ValueError("Invalid hairstyle")
         for key, value in hair.items():
             if key == "style":
@@ -115,6 +126,42 @@ class AvatarLook(Strict):
                 )
             elif key == "fringeMode":
                 valid = value in ("curtain", "full", "swept")
+            elif key == "renderer":
+                valid = value in ("classic", "studio", "d", "e")
+            elif key == "strands":
+                valid = (
+                    isinstance(value, float)
+                    and value.is_integer()
+                    and 0 <= value <= 30000
+                )
+            elif key == "sculpt":
+                valid = isinstance(value, list) and (not value or (
+                    9 <= len(value) <= 24579 and len(value) % 6 == 3
+                    and all(n.is_integer() for n in value)
+                    and value[0] == 1 and value[1] in (0, 1)
+                    and 0 <= value[2] < 2**32
+                    and value[3::6] == sorted(set(value[3::6]))
+                    and all(
+                        0 <= i < 4096 and 240 <= keep <= 1000
+                        and max(abs(x), abs(y), abs(z)) <= 820 and 0 <= pivot <= 1000
+                        for i, keep, x, y, z, pivot in zip(*(value[j::6] for j in range(3, 9)))
+                    )
+                ))
+            elif key == "locksG":
+                valid = (
+                    isinstance(value, list)
+                    and len(value) == 10
+                    and all(0 <= n <= 100 for n in value)
+                    and 1 <= value[2] <= 3
+                    and value[8] <= 60
+                )
+            elif key in ("fringeTrim", "fringeComb"):
+                low, high = (0, 0.5) if key == "fringeTrim" else (-0.55, 0.55)
+                valid = (
+                    isinstance(value, list)
+                    and len(value) in (0, 33)
+                    and all(low <= x <= high for x in value)
+                )
             elif key in BOUNDS:
                 low, high = BOUNDS[key]
                 valid = isinstance(value, float) and low <= value <= high

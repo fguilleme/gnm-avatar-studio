@@ -101,6 +101,7 @@ export default function Library({
           "lookRevision",
           "lookDirty",
           "lookDraft",
+          "savedLook",
           "makeup",
           "lighting",
           "decor",

@@ -130,7 +130,7 @@ def check(browser, base):
     page.goto(base)
     page.wait_for_selector(ready)
     page.get_by_text("Makeup", exact=True).click()
-    page.get_by_role("button", name="No makeup", exact=True).click()
+    page.get_by_role("button", name="Initial", exact=True).click()
     page.get_by_text("Hair Studio", exact=True).click()
     style.select_option("bob")
     page.reload()

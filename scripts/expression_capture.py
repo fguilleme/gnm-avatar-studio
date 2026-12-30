@@ -169,9 +169,14 @@ def transfer(points, gaze, teeth=None):
             # Small residuals are usually pupil-localization noise; keep the
             # camera lock there, but let a clear sidelong glance override it.
             offset = measured + np.median(counter) - counter
-            weight = (
-                0.18 + 0.46 * unit((abs(offset) - 0.20) / 0.55) if col == 0 else 0.2
-            )
+            weight = 0.2
+            if col == 0:
+                weight = 0.18 + 0.46 * unit((abs(offset) - 0.20) / 0.55)
+                # Trust a clear iris excursion, not head rotation alone.
+                weight += 0.15 * unit((abs(measured) - 0.24) / 0.36)
+                # Ease out of camera lock for a sustained side fixation.
+                # Keep the peak blend below one, even at extreme yaw.
+                weight += 0.17 * unit((abs(measured) - 0.45) / 0.27)
             counter += offset * weight
         result[name] = np.clip(counter, -0.75, 0.75)
 
@@ -229,9 +234,22 @@ def transfer(points, gaze, teeth=None):
         result["tight" + s] = unit((baseline - gap_eye) * 0.17 + corner * 0.26) * (
             1 - closure
         )
-        result["cheek" + s] = unit(
-            smooth(corner, 1.35) * 1.15 + result["tight" + s] * 0.26
+        # V4 mid-cheek landmarks, outside the moving lips and eyelids.
+        # Estimate each side's rise relative to its own resting height.
+        ids = [17, 18, 145] if s == "L" else [403, 404, 519]
+        heights = xy[:, ids, 1]
+        rest_y = np.percentile(heights, 30, axis=0)
+        rise = smooth(np.median(heights - rest_y, axis=1), 1.35)
+        cheek = unit(
+            0.55 * unit(smooth(corner, 1.35))
+            + 0.45 * unit((rise - 0.25) / 2.8)
+            + 0.16 * result["tight" + s]
         )
+        # A rounded vowel can pull the tracked cheek down briefly. Let the
+        # cheek relax over several 40 ms frames, never delay the lip shape.
+        for i in range(1, len(cheek)):
+            cheek[i] = max(cheek[i], 0.78 * cheek[i - 1])
+        result["cheek" + s] = cheek
     frames = np.column_stack(list(result.values()))
     if not np.isfinite(frames).all():
         raise ValueError("Invalid motion")
@@ -240,10 +258,10 @@ def transfer(points, gaze, teeth=None):
     )
 
 
-def capture(video, crop):
+@lru_cache(maxsize=1)
+def landmark_model():
     from gnm.shape import gnm_numpy as n
     from gnm.prediction.predictors import landmarks
-    from gnm.prediction.predictors.core.rectangle import Rectangle
     from gnm.prediction.models import catalog
 
     model = landmarks.LandmarkModel.from_remote(
@@ -253,6 +271,13 @@ def capture(video, crop):
     )
     if not np.array_equal(model.decoder.metadata.landmark_indices, indices()):
         raise ValueError("Unexpected landmark topology")
+    return model
+
+
+def capture(video, crop):
+    from gnm.prediction.predictors.core.rectangle import Rectangle
+
+    model = landmark_model()
     roi = model.roi_from_box(Rectangle(top_left=[180.0, 178.0], size=[430.0, 534.0]))
     x, y, size = crop
     if not video.is_file() or min(x, y) < 0 or size < 128:

@@ -325,7 +325,8 @@ for (const start of [0, 10000]) {
     ["neutral"],
   ]);
 }
-// Two independent timed French examples: tentative, then confirmed.
+// Three independent Horizon readings. Notice the label order in the
+// two amused readings: dominant amusement vs a smile with a hint of it.
 const contrasts: Cue[] = [
   [0, "…", "attentive", "none", 0],
   [
@@ -364,6 +365,25 @@ const contrasts: Cue[] = [
     0.52,
     "confirmed current clause",
     ["confusion"],
+  ],
+  [
+    8600,
+    "Ça me fait rire !",
+    "attentive",
+    "none",
+    0.19,
+    "tentative current clause",
+    ["joy", "amusement"],
+  ],
+  [
+    9200,
+    "Ça me fait rire !",
+    "happy",
+    "none",
+    0.55,
+    "confirmed current clause",
+    ["joy", "amusement"],
+    "amused",
   ],
 ];
 // Three mic turns. The final pass is a separate Horizon decision, not a
@@ -839,7 +859,7 @@ export default function ReactionDemo({
       : turns
         ? 3 * turnLength
         : item === "contrasts"
-          ? 8000
+          ? 12000
           : loop
             ? 20000
             : sequence
@@ -1160,7 +1180,9 @@ export default function ReactionDemo({
         <option value="nuances">Listening · Nine reactions</option>
         <option value="variations">Listening · Three takes</option>
         <option value="afterglow">Listening · After the words</option>
-        <option value="contrasts">Listening · Holding back / puzzled</option>
+        <option value="contrasts">
+          Listening · Laugh / puzzled / holding back
+        </option>
         <option value="continuity">Listening · Waiting for news</option>
         {Object.entries(studies).map(([key, study]) => (
           <option key={key} value={"score:" + key}>

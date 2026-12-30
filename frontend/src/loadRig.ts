@@ -3,9 +3,14 @@ import { SkinnedMesh } from "three";
 
 // Keep the large binary transfer out of the service worker: replacing the
 // worker during startup must not interrupt a download it is forwarding.
-export async function loadRig(id: string, base: string, signal: AbortSignal) {
-  const path = base + "avatar.glb";
-  const pinned = () => localStorage.getItem("pin") === id;
+export async function loadRig(
+  id: string,
+  base: string,
+  signal: AbortSignal,
+  trialRig?: string,
+) {
+  const path = trialRig ?? base + "avatar.glb";
+  const pinned = () => !trialRig && localStorage.getItem("pin") === id;
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     const request = new AbortController();
@@ -65,8 +70,9 @@ export async function loadRig(id: string, base: string, signal: AbortSignal) {
           })
           .catch((e) => console.warn("Offline rig cache", e));
       }
-      return g;
+      return { ...g, bytes: data };
     } catch (e) {
+      if (trialRig) throw Error("Draft rig unavailable. Reopen from Studio.");
       if (signal.aborted || attempt >= 1) throw e;
     } finally {
       clearTimeout(timeout);

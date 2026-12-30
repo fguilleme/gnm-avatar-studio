@@ -1,5 +1,13 @@
 import * as T from "three";
+import { layout, unpack, reshape, type Lock } from "./coiffage.ts";
+import { opticsD } from "./hairOptics.ts";
+import { metrics } from "./hairF.ts";
+import { clusterG } from "./hairG.ts";
+import { strandsE } from "./hairStrands.ts";
+import { surface } from "./hairSurface.ts";
+import type { Detail, HairRendering } from "./hairDetail.ts";
 import type { HairMotion } from "./hairMotion.ts";
+import { HairGuides, type Fall } from "./hairGuides.ts";
 export const labels: Record<string, string> = {
   bald: "Shaved",
   buzz: "Buzz cut",
@@ -24,6 +32,10 @@ export const styles = Object.keys(labels);
 export const groom = {
   sway: 55,
   length: 100,
+  // Old fits already specify the visible drop, not stretched length.
+  layers: 0,
+  shrinkage: 0,
+  crownTexture: 0,
   front: 100,
   sides: 100,
   back: 100,
@@ -51,6 +63,9 @@ export const groom = {
   fringeMode: "curtain",
   fringe: 0,
   fringeDirection: 0,
+  fringeTrim: [] as number[],
+  fringeComb: [] as number[],
+  sculpt: [] as number[],
   sweep: 0,
   ear: 70,
   asym: 0,
@@ -75,7 +90,23 @@ export const groom = {
   line: 0,
   volume: 100,
 };
-export type Groom = typeof groom;
+export type Groom = typeof groom & HairRendering;
+// Persist the original relative controls; show and render their effective mm.
+export function textureBase(style: string) {
+  return {
+    wave: style === "softBob" ? 6 : /wavy$/i.test(style) ? 10 : 0,
+    radius: style.endsWith("Curly") ? 8 : 0,
+  };
+}
+
+export function textureSize(h: Groom, style = h.style) {
+  const base = textureBase(style);
+  return {
+    wave: Math.max(0, base.wave + h.wave),
+    radius: Math.max(0, base.radius + h.radius),
+  };
+}
+
 export const softBobLook: Partial<Groom> = {
   style: "softBob",
   length: 100,
@@ -97,10 +128,40 @@ function seeded() {
   let i = 345;
   return () => (i = (Math.imul(i, 1664525) + 0x3c6ef35f) >>> 0) / 2 ** 32;
 }
+// Stable across densities: samples span the unedited fringe, not vertex IDs.
+export const fringeBins = 33;
+export function fringeSample(
+  profile: number[],
+  slot: number,
+  min: number,
+  max: number,
+) {
+  if (!Array.isArray(profile) || profile.length !== fringeBins) return 0;
+  const x = slot * (fringeBins - 1),
+    i = Math.min(Math.floor(x), fringeBins - 2);
+  const value = T.MathUtils.lerp(profile[i], profile[i + 1], x - i);
+  return Number.isFinite(value) ? T.MathUtils.clamp(value, min, max) : 0;
+}
 // Card space is millimetres, relative to the polar grid origin. All ribbons are
 // batched as one indexed mesh. Their roots are on the subject's own scalp.
-export function cards(grid: number[][], h: Groom, mobile: boolean) {
+export function cards(
+  grid: number[][],
+  h: Groom,
+  mobile: boolean,
+  falls?: Fall[],
+  detail?: Detail,
+) {
   if (h.style === "bald") return null;
+  // Secondary sampling never advances the authored cut's random stream.
+  const extra = seeded(),
+    flyaway = seeded(),
+    locks: number[] = [],
+    copies: number[] = [];
+  const signature = layout(h),
+    edits = unpack(h.sculpt, signature),
+    authored: Lock[] = [];
+  if (edits.size) mobile = !!h.sculpt[1];
+  let serial = 0;
   const rand = seeded(),
     pos: number[] = [],
     uv: number[] = [],
@@ -117,10 +178,41 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     softBob = style === "softBob",
     bob = softBob || style === "bob" || style === "lob",
     explicit = h.fringeMode === "full" || h.fringeMode === "swept";
-  const curly = style.endsWith("Curly"),
-    wavy = style.endsWith("Wavy") || style === "wavy";
-  const wave = Math.max(0, (softBob ? 6 : wavy ? 10 : 0) + h.wave),
-    radius = Math.max(0, (curly ? 8 : 0) + h.radius);
+  const { wave, radius } = textureSize(h);
+  // Approximate the vertical projection of a wavy/helical free length.
+  // Roots stay on the scalp. Gradual onset limits contraction near the part.
+  const slope2 =
+    ((tau * radius * h.frequency) / 210) ** 2 +
+    0.5 * ((tau * wave) / h.wavelength) ** 2;
+  const contraction = Math.min(
+    0.48,
+    (1 - 1 / Math.sqrt(1 + slope2)) *
+      (1 - h.straight * 0.01) *
+      (0.45 + h.tips * 0.003),
+  );
+  function freeDrop(depth: number) {
+    return (
+      (1 - contraction * h.shrinkage * 0.01) * (1 - depth * h.layers * 0.004)
+    );
+  }
+  // Follow the curved scalp instead of curling in the horizontal plane.
+  // Neighbouring guides share a crest; fade both ends into the existing fit.
+  function crest(u: number, phase: number, length: number) {
+    if (!h.crownTexture || (!wave && !radius)) return 0;
+    const start = h.straight * 0.005;
+    const envelope =
+      T.MathUtils.smoothstep(u, start, start + 0.23) *
+      (1 - T.MathUtils.smoothstep(u, 0.74, 1));
+    const turn = tau * u * Math.min(3.5, (length * h.frequency) / 210);
+    const arc = tau * u * Math.min(3.5, length / h.wavelength);
+    return (
+      h.crownTexture *
+      0.01 *
+      envelope *
+      (Math.min(11, radius) * (0.62 + 0.58 * sin(turn + phase)) +
+        Math.min(14, wave) * (0.33 + 0.32 * cos(arc + phase)))
+    );
+  }
   const color = new T.Color(h.color || "#59351f"),
     root = h.root ? new T.Color(h.root) : color.clone().multiplyScalar(0.69),
     tip = h.tip ? new T.Color(h.tip) : color;
@@ -149,6 +241,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         ? 60
         : 78
       : 88;
+  const fringeGuides: { base: number; steps: number; slot: number }[] = [];
   function ribbon(
     path: (t: number) => T.Vector3,
     width: number,
@@ -158,6 +251,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     baseLayer = false,
     fringe = false,
     hairlineRoot = false,
+    slot?: number,
   ) {
     // Reserve more samples for actual bends, not every layer of the scalp.
     const steps =
@@ -171,9 +265,38 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
               fall ? maxFallSteps : mobile ? 36 : 40,
               Math.ceil((fall ? 24 : 17) + cycles * (mobile ? 7 : 7.6)),
             );
+    const id = serial++,
+      key = (id * 0.61803398875 + 0.345) % 1,
+      group = (Math.floor(id / 5) * 0.381966 + 0.17) % 1;
     const previous = new T.Vector3();
     const base = pos.length / 3,
       twist = (rand() - 0.5) * 0.58;
+    if (fringe && slot !== undefined) {
+      fringeGuides.push({ base, steps, slot });
+      const trim = fringeSample(h.fringeTrim, slot, 0, 0.5);
+      const bend = fringeSample(h.fringeComb, slot, -0.55, 0.55);
+      if (trim || bend) {
+        const original = path;
+        // Cut along the existing guide. Bend the free length around the
+        // fitted head, retaining the original clearance above the skin.
+        const keep = (1 - trim) * Math.cos(bend * 0.86);
+        path = (t) => {
+          const p = original(t * keep);
+          if (!bend || t <= 0) return p;
+          const a = Math.atan2(p.x, p.z);
+          const theta = Math.acos(clamp(p.y / p.length(), -1, 1));
+          const lift = p.length() - point(a, theta, 0).length();
+          return point(
+            a + bend * (1 - trim) * t * t,
+            theta,
+            Math.max(lift, 0.5),
+          );
+        };
+      }
+    }
+    const free = !baseLayer && !buzz;
+    const edit = free && edits.get(id);
+    const blunt = !!edit && edit[0] < 1000;
     const gray = rand() * 100 < h.grey,
       light = rand() * 100 < h.highlights,
       offset = 0.02 + rand() * 0.03;
@@ -191,7 +314,56 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     // Encode once per lock. Undercoat and the tiny hairs along the
     // hairline stay attached. Longer free ends follow the slower spring.
     const loose = fall && style !== "bun";
-    const length = loose ? Math.max(0, -path(1).y) : 0;
+    const originalPath = path;
+    // A clump spreads freely as it hangs, but on a curved scalp a wide
+    // ribbon reads as a single sheet. Limit its angular width smoothly.
+    const spread = (width * h.clump) / 100;
+    const clumps =
+      detail?.f?.clumps && !fringe && !baseLayer && !tied && !buzz
+        ? detail.f
+        : undefined;
+    if (clumps) {
+      // Draw the most elevated arcs towards the scalp, not the roots.
+      // A varying, shallow bend breaks up the hanging sheets near the tips.
+      const original = path;
+      path = (t) => {
+        const p = original(t),
+          u = clamp(t, 0, 1),
+          fade = smooth(u, 0, 0.17);
+        if (p.y > 12 && fade > 0) {
+          const r = p.length(),
+            floor = point(
+              Math.atan2(p.x, p.z),
+              Math.acos(clamp(p.y / r, -1, 1)),
+              4 * fit,
+            ).length();
+          const excess = Math.max(0, r - floor);
+          p.setLength(
+            r -
+              fade *
+                smooth(p.y, 12, 65) *
+                clumps.cohesion *
+                0.009 *
+                (excess - 7 * Math.tanh(excess / 7)),
+          );
+        }
+        if (loose) {
+          const tail =
+            smooth(u, 0.55, 1) * smooth(-p.y, 0, 75) * clumps.separation * 0.01;
+          p.z += tail * (5 * sin(7 * u + group * tau) + 2 * sin(key * tau));
+          p.y += tail * 6 * key * key;
+        }
+        return p;
+      };
+    }
+    // Finish F's authored clump bend before preserving segment lengths.
+    if (edit) path = reshape(path, steps, edit);
+    const length = loose ? Math.max(0, -(edit ? path : originalPath)(1).y) : 0;
+    // Root colour belongs to the scalp arc, not a fraction of the hanging
+    // length. Otherwise long side locks paint a dark band over the crown.
+    const rootRate = tied ? 1 : 1 + Math.min(2, length / (96 * fit));
+    if (loose && !tied && !baseLayer && width >= 2 && length > 65)
+      falls?.push({ base, steps });
     const freedom =
       buzz || baseLayer || width < 2
         ? 0
@@ -205,20 +377,26 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
                 ? 0.095
                 : 0.075;
     const delay = clamp(0.18 + freedom * 0.58 + twist * 0.76, 0, 1);
+    const cap = 10 * fit;
+    const scalpWidth = baseLayer ? spread : cap * Math.tanh(spread / cap);
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
         p = path(t),
         dir = path(t + 0.001)
           .sub(path(t - 0.001))
           .normalize();
+      // Part-to-temple locks start almost horizontal. A cylindrical frame
+      // here turns them edge-on and lifts one edge straight off the head.
+      // Transition to the hanging frame only below the curved scalp.
+      const onScalp = smooth(p.y / fit, 20, 64);
       const normal = p.clone();
-      if (fall) normal.y = 0;
+      if (fall) normal.y *= onScalp;
       normal.normalize();
       const side = dir
         .clone()
         .cross(normal)
         .normalize()
-        .applyAxisAngle(dir, twist);
+        .applyAxisAngle(dir, twist * (1 - 0.72 * onScalp));
       // Project the previous edge into the new tangent plane. A guide that
       // bends towards the viewer must not flip its two ribbon vertices.
       if (j) {
@@ -227,12 +405,15 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
           .clone()
           .addScaledVector(dir, -previous.dot(dir));
         if (projected.lengthSq() > 1e-8)
-          side.lerp(projected.normalize(), 0.53).normalize();
+          side.lerp(projected.normalize(), 0.53 - 0.41 * onScalp).normalize();
         if (side.dot(previous) < 0) side.negate();
       }
       previous.copy(side);
       const span =
-        ((width * h.clump) / 100) *
+        T.MathUtils.lerp(spread, scalpWidth, onScalp) *
+        (clumps && loose
+          ? 1 - clumps.separation * 0.0045 * smooth(t, 0.69, 1)
+          : 1) *
         (baseLayer
           ? 0.55 + 0.45 * Math.min(1, t * 5)
           : 0.065 + 0.935 * T.MathUtils.smoothstep(t, 0, 0.19)) *
@@ -244,28 +425,31 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
               : softBob && fall
                 ? 0.42
                 : 0.91) *
+            (blunt ? 0.32 : 1) *
             t ** (fall ? 4 : 3));
       // Taper optical coverage separately from width. The scalp guides point
       // towards the hairline, the little hairs grow in the opposite direction.
       const fine = width < 2;
-      const rootFade = T.MathUtils.smoothstep(
-        t,
-        0,
-        fine ? 0.56 : hairlineRoot ? 0.29 : 0.12,
-      );
-      const tipFade =
-        1 -
-        T.MathUtils.smoothstep(
-          t,
-          (fringe && explicit) || (softBob && fall)
-            ? 0.85
-            : baseLayer
-              ? 0.82
-              : fall
-                ? 0.8
-                : 0.68,
-          1,
-        );
+      // The extended fringe overlaps both the part and the temple locks.
+      // Feather individual roots over different distances, not the tips.
+      const rootFade =
+        fringe && explicit && slot !== undefined
+          ? smooth(t, 0.07, 0.42 + 0.19 * key)
+          : smooth(t, 0, fine ? 0.56 : hairlineRoot ? 0.29 : 0.12);
+      const tipFade = blunt
+        ? 1 - 0.22 * t ** 8
+        : 1 -
+          T.MathUtils.smoothstep(
+            t,
+            (fringe && explicit) || (softBob && fall)
+              ? 0.85
+              : baseLayer
+                ? 0.82
+                : fall
+                  ? 0.8
+                  : 0.68,
+            1,
+          );
       const coverage =
         rootFade * tipFade * (fine ? 0.68 : lane === 3 && !fringe ? 0.76 : 1);
       const bendWeight =
@@ -274,14 +458,19 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         T.MathUtils.smoothstep(t, loose ? 0.18 : 0.34, 1) *
         (loose && !tied ? T.MathUtils.smoothstep(-p.y, -29, 65) : 1);
       for (const s of [-1, 1]) {
+        if (detail) locks.push(key, group);
         flex.push(bendWeight, delay);
         const v = p.clone().addScaledVector(side, s * span);
+        // Wrap wide sections around the skull rather than building a
+        // polygonal envelope from the outside corners of flat strips.
+        if (onScalp)
+          v.setLength(T.MathUtils.lerp(v.length(), p.length(), 0.86 * onScalp));
         pos.push(v.x / 1000, v.y / 1000, v.z / 1000);
         tangents.push(dir.x, dir.y, dir.z);
         uv.push((lane + (s < 0 ? offset : 1 - offset)) / 4, 1 - t);
         const c = tone.clone();
         if (!gray)
-          c.lerp(root, Math.max(0, 1 - t * 3)).lerp(
+          c.lerp(root, Math.max(0, 1 - t * 3 * rootRate)).lerp(
             tip,
             Math.max(0, 3 * t - 2),
           );
@@ -289,7 +478,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         c.multiplyScalar(
           gain *
             (baseLayer ? 0.78 : 1) *
-            (0.73 + 0.27 * T.MathUtils.smoothstep(t, 0, 0.32)) *
+            (0.73 + 0.27 * smooth(t * rootRate, 0, 0.32)) *
             (1 + 0.08 * s * sin(t * 4 + twist * 8)),
         );
         rgba.push(
@@ -304,6 +493,59 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         idx.push(k - 2, k - 1, k, k, k - 1, k + 1);
       }
     }
+    // A sparse companion follows the exact parent binding. Use both edges
+    // to derive its local frame; the root shares the parent's centre.
+    if (
+      detail?.fibres &&
+      !buzz &&
+      !baseLayer &&
+      width >= 3 &&
+      key < (detail.quality ? 0.095 : 0.035)
+    ) {
+      const first = pos.length / 3,
+        sign = group > 0.5 ? 1 : -1,
+        reach = 1.5 + flyaway() * 5,
+        phase = flyaway() * tau;
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps,
+          k = base + j * 2;
+        const gap = 0.001 * reach * u * (0.85 + 0.45 * sin(u * 5 + phase));
+        const side = new T.Vector3()
+          .fromArray(pos, 3 * (k + 1))
+          .sub(new T.Vector3().fromArray(pos, 3 * k))
+          .normalize();
+        const mid = new T.Vector3()
+          .fromArray(pos, 3 * k)
+          .lerp(new T.Vector3().fromArray(pos, 3 * (k + 1)), 0.5);
+        const normal = mid.clone();
+        if (fall) normal.y = Math.max(0, mid.y);
+        mid
+          .addScaledVector(normal.normalize(), 0.001 * reach * sin(Math.PI * u))
+          .addScaledVector(side, sign * gap);
+        mid.addScaledVector(
+          new T.Vector3().fromArray(tangents, 3 * k),
+          0.00055 * reach * sin(phase) * u * u,
+        );
+        for (const edge of [-1, 1]) {
+          const i = k + (edge > 0 ? 1 : 0),
+            p = mid
+              .clone()
+              .addScaledVector(side, 0.00046 * edge * (1 - 0.58 * u));
+          pos.push(p.x, p.y, p.z);
+          tangents.push(...tangents.slice(3 * i, 3 * i + 3));
+          flex.push(flex[i * 2], flex[i * 2 + 1]);
+          uv.push((3.5 + edge * 0.28) / 4, 1 - u);
+          locks.push(-1 - key, group);
+          rgba.push(...rgba.slice(i * 4, i * 4 + 3), 0.57 * rgba[i * 4 + 3]);
+          copies.push(pos.length / 3 - 1, i);
+        }
+        if (j) {
+          const a = first + j * 2;
+          idx.push(a - 2, a - 1, a, a, a - 1, a + 1);
+        }
+      }
+    }
+    authored.push({ id, base, steps, free, end: pos.length / 3 });
   }
   function hairline(a: number) {
     const side = sin(a),
@@ -328,6 +570,22 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
   const cropped = short && !buzz;
   // Match the fall to the size of the fitted skull, not to the viewport.
   const fit = clamp(grid[0][0] / 100, 0.84, 1.16);
+  // Work in the tangent chart at the top of the fitted scalp. A negative
+  // longitudinal coordinate starts on the far side of the apex; the lateral
+  // offset lets neighbouring hairs pass beside one another, not through a pole.
+  function crownPoint(
+    angle: number,
+    along: number,
+    across: number,
+    rise: number,
+  ) {
+    if (!across && along >= 0) return point(angle, along, rise);
+    return point(
+      angle + Math.atan2(across, along),
+      Math.hypot(along, across),
+      rise,
+    );
+  }
   function contour(a: number) {
     const z = cos(a),
       behind = smooth(-z, 0.02, 0.64),
@@ -345,6 +603,8 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         ear * (cropped ? h.ear * 0.15 : 0),
     };
   }
+  // Keep the same pigment distribution where the two sets of locks meet.
+  const outerShade = () => 0.69 + rand() * 0.49;
   // Guides start at the subject surface, fan away from the part, then
   // follow a lifted scalp arc. Long locks transition into gravity in millimetres.
   for (let layer = 0; layer < (mobile ? 3 : 4); layer++)
@@ -423,6 +683,8 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
       );
       const length = arc * 98;
       const swept = f > 0.36 && !buzz && !bangs && layer > 0;
+      const lead = (buzz ? 0.11 : 0.22) + 0.075 * sin(phase * 2.3);
+      const offset = 0.045 * sin(phase * 3.1) + 0.12 * part * cos(a);
       function guide(t: number) {
         const u = clamp(t, 0, 1),
           crown = sin(Math.PI * u),
@@ -464,16 +726,17 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
           return p;
         }
         if (swept) {
-          // Hairline roots point back over the head, not down into the face.
-          const sweepSide = side > part ? 1 : -1;
-          const az =
-            rootAngle + sweepSide * (0.45 + 0.22 * f) * u + h.sweep * 0.003 * u;
-          const r = point(
-            az,
-            (line + 0.006 * sin(phase)) * (1 - 0.78 * u),
-            0.25 + lift * crown * 0.61,
+          // Comb back from the hairline past the crown. A sign jump at the
+          // part would split adjacent guides into two disjoint fans.
+          const start = line + 0.006 * sin(phase);
+          const wind = 0.003 * h.sweep + 0.055 * sin(phase);
+          return crownPoint(
+            0,
+            start * cos(rootAngle) * (1 - u) - (0.23 + 0.08 * sin(phase)) * u,
+            start * sin(rootAngle) * (1 - 0.45 * u) +
+              (0.22 * (part - h.flow * 0.01) + wind * 0.34) * crown,
+            0.25 + (3.4 + lift * 0.61) * crown + crest(u, phase, length),
           );
-          return r;
         }
         const vol =
           (1 - u) * h.topVolume +
@@ -494,7 +757,17 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             vol *
             0.01 +
           0.5;
-        const p = point(angle, theta, rise);
+        const relief = layer && !buzz && !tied ? crest(u, phase, length) : 0;
+        const blend = 1 - smooth(theta, 0, 0.98);
+        const p = crownPoint(
+          angle + blend * (0.32 + h.flow * 0.002) * (1 - smooth(u, 0, 0.55)),
+          theta - lead * blend,
+          (offset + 0.13 * sin(phase * 0.5) * smooth(theta, 0.18, 0.6)) * blend,
+          rise +
+            relief +
+            smooth(u, 0, 0.09) *
+              (layer ? 1.8 * blend : 2.6 * (1 - smooth(u, 0.65, 1))),
+        );
         if (!buzz && !tied && layer > 0) {
           bend(p, u, length, true);
           const r = point(
@@ -512,12 +785,13 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
       ribbon(
         guide,
         layer === 0 ? 15 : (bangs ? 3.7 : swept ? 4 : 5.5) + rand() * 3.5,
-        layer === 0 ? 0.51 : 0.69 + rand() * 0.49,
+        layer === 0 ? 0.51 : outerShade(),
         false,
         layer && !buzz && !tied ? cycles(length) : 0,
         !layer,
         bangs && !!layer,
         swept,
+        0.5 + 0.5 * clamp((side - part) * 1.3, -1, 1),
       );
       if (tied || short || !layer || cos(a) > 0.28 + 0.004 * h.ear) continue;
       const drop =
@@ -540,6 +814,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         0.01 *
         (bob ? 1 + (factor - 1) * 0.2 : factor) *
         (1 + h.asym * side * 0.003);
+      const fallScale = freeDrop((layer - 1) / (mobile ? 1 : 2));
       const start = 0.64 + rand() * 0.34;
       ribbon(
         (t) => {
@@ -550,7 +825,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             start + (1.54 - start) * u,
             0.6 + u * (lift * 0.6 + 9),
           );
-          p.y -= len * tail;
+          p.y -= len * tail * fallScale;
           p.z -= tail * (13 + 10 * back);
           p.x +=
             side *
@@ -577,6 +852,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     }
   // Part-to-temple arcs: seed along a line on the measured scalp instead of
   // letting every visible guide radiate from a single point on the crown.
+  const outerStart = idx.length;
   if (!buzz && !tied) {
     const locks = Math.round(n * 0.48);
     for (const side of [-1, 1])
@@ -585,9 +861,18 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
           fine = i % 4 === 0,
           phase = v * 9 + side + rand() * 0.63,
           part = h.part * 0.006 + (h.direction - 25) * 0.0015,
-          start = 0.12 + v * (0.84 - h.line * 0.009),
-          azimuth = part + side * (0.015 + 0.05 * rand()),
-          end = side * (1.77 - 0.78 * v + 0.08 * rand() + 0.003 * (70 - h.ear)),
+          start = -0.73 + v * (1.69 - h.line * 0.009),
+          // The back of the part fans into the rear locks rather than
+          // ending in a straight transverse band above the ears.
+          rear = (1 - smooth(v, 0, 0.35)) * (0.32 + 0.08 * sin(phase * 4)),
+          // Root on a gently curved seam, with interleaved left/right rows.
+          seam =
+            part * (0.32 + 0.44 * v) +
+            0.035 * sin(phase) -
+            side * (0.035 + 0.09 * rand()),
+          end =
+            side * (1.77 - 0.78 * v + 0.08 * rand() + 0.003 * (70 - h.ear)) +
+            h.sweep * 0.003,
           height =
             volume *
             (7 + h.lift * 0.65 + rand() * 7 + radius * 0.42) *
@@ -611,6 +896,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             h.sides *
             0.0001 *
             (0.75 + rand() * 0.49),
+          fallScale = freeDrop(0.55 + 0.45 * v),
           distance = 132 + length,
           turns =
             Math.min(short ? 2.45 : 5.7, (h.frequency * distance) / 225) *
@@ -623,20 +909,21 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
               u = Math.min(1, s / 132),
               drop = Math.max(0, s - 132),
               release = T.MathUtils.smoothstep(u, 0, 1),
-              angle =
-                azimuth +
-                (end - azimuth) * (1 - (1 - u) ** 1.56) +
-                h.sweep * 0.003 * release,
-              theta =
-                start +
-                (reach - start) * u ** 1.45 -
-                (0.1 + 0.12 * v) * sin(Math.PI * u),
+              along =
+                T.MathUtils.lerp(start, reach * cos(end), release) +
+                (0.055 * sin(phase) - 0.16 * (1 - v) - rear) * sin(Math.PI * u),
+              across = T.MathUtils.lerp(seam, reach * sin(end), u),
               lift =
                 height *
                 (h.topVolume * (1 - u) + h.sideVolume * u) *
                 0.01 *
                 (sin(Math.PI * u) * 0.82 + release * (short ? 0.43 : 0.95)),
-              root = point(angle, theta, lift + 0.55),
+              root = crownPoint(
+                0,
+                along,
+                across,
+                lift + 0.55 + crest(u, phase, 132),
+              ),
               band =
                 T.MathUtils.smoothstep(t, h.straight * 0.006, 0.88) *
                 (1 + (h.tips * 0.01 - 1) * t * t) *
@@ -651,15 +938,31 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
               (out +
                 drop * h.spread * 0.001 +
                 6 * Math.exp(-((drop - 32) ** 2) / 1250) * release);
-            root.y -= drop + bend * (1 - u) * 0.55;
+            root.y -= drop * fallScale + bend * (1 - u) * 0.55;
             root.x +=
               side * (0.8 * radius * sin(q) + 0.73 * wave * cos(w)) * band;
             root.z += 0.14 * drop * v;
             root.z += bend * u - drop * 0.065;
+            if (detail?.coverage && !short) {
+              const frame = smooth(v, 0.64, 1) * smooth(u, 0.66, 1),
+                tail = drop / Math.max(1, length);
+              // Sweep back from the cheek instead of ending every arc on
+              // the same vertical line. Ease into the existing wave.
+              root.x +=
+                side *
+                frame *
+                (3.2 * sin(phase * 3 + tail * 4.4) - 3.5 * sin(tail * Math.PI));
+              root.z +=
+                frame * (2.5 * sin(phase * 5 + tail * 3) - tail * tail * 7);
+              root.y -= frame * tail * 6 * sin(phase * 7);
+            }
             return root;
           },
-          fine ? 2.3 + rand() : 5.3 + rand() * 3,
-          0.57 + rand() * 0.58,
+          fine
+            ? 2.3 + rand()
+            : (5.3 + rand() * 3) *
+                (detail?.coverage ? 1 - 0.22 * smooth(v, 0.64, 1) : 1),
+          outerShade(),
           !short,
           Math.max(shape, period),
         );
@@ -725,6 +1028,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     }
   // Narrow, staggered temple locks between the hairline and the front of
   // the helix. Append last: their random variation must not reseed the part.
+  const templeStart = idx.length;
   for (const sign of [-1, 1]) {
     const count = mobile ? 12 : 18;
     for (let i = 0; i < count; i++) {
@@ -763,6 +1067,9 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
       );
     }
   }
+  // Draw the short temple hairs underneath the outer locks as whole
+  // ribbons. Keep vertex order, guide bindings and the random stream intact.
+  if (!buzz && !tied) idx.splice(outerStart, 0, ...idx.splice(templeStart));
   // Overlapping cheek-length sections. Keep the roots on the fitted scalp,
   // then roll the loose ends inwards without following the jaw into the neck.
   if (softBob) {
@@ -779,6 +1086,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
             h.length *
             h.sides *
             0.0001,
+          fallScale = freeDrop(0.3 + 0.7 * v),
           phase = v * 8 + sign + 0.52 * rand();
         ribbon(
           (t) => {
@@ -804,7 +1112,7 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
                 bend -
                 (17 + 7 * v) * fall ** 3 * h.tips * 0.01 -
                 frame * (8 + 5 * sin(Math.PI * fall)));
-            p.y -= fall * length;
+            p.y -= fall * length * fallScale;
             p.z += bend * 0.8 - smooth(fall, 0, 0.8) * (12 + 12 * v);
             return p;
           },
@@ -824,7 +1132,8 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     for (let i = 0; i < count; i++) {
       const v = (i + rand()) / count,
         side = v * 2 - 1,
-        start = 0.38 + 0.25 * rand(),
+        depth = rand(),
+        start = 0.38 + 0.25 * depth,
         root = sweep
           ? -sign * 0.15 + h.part * 0.004 + 0.13 * side
           : 0.41 * side + h.part * 0.002,
@@ -848,7 +1157,16 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
               (reach - start) * u -
               (sweep ? 0.14 * v * sin(Math.PI * u) : 0),
             lift = 0.65 + rise * (smooth(u, 0, 0.65) - 0.56 * u ** 5);
-          return point(angle, theta, lift);
+          // Stagger the roots back along the part. Rejoin the original
+          // curve before the editable ends so saved trims keep their length.
+          const join = (1 - smooth(u, 0, 0.5)) * (1 - depth);
+          if (!join) return point(angle, theta, lift);
+          return crownPoint(
+            angle,
+            theta - 0.56 * join,
+            (0.002 * h.part + 0.13 * side + 0.04 * sin(phase)) * join,
+            lift + 3.5 * join * smooth(u, 0, 0.14),
+          );
         },
         i % 4 === 0 ? 3 : 7 + rand() * 3,
         0.68 + 0.49 * rand(),
@@ -856,10 +1174,101 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
         0,
         false,
         true,
+        false,
+        sweep && sign < 0 ? 1 - v : v,
       );
     }
   }
+  // Bridge only an authored full fringe. The two angular limits follow
+  // the existing locks; a swept or parted fringe must keep its opening.
+  if (
+    detail?.coverage &&
+    !buzz &&
+    !tied &&
+    h.fringeMode === "full" &&
+    h.fringe > 0
+  ) {
+    for (const side of [-1, 1]) {
+      const start = side * 0.75 + 0.003 * h.fringeDirection,
+        end = side * (0.96 + 0.002 * h.temple) + 0.001 * h.flow;
+      const gap = side * (end - start);
+      const count = Math.ceil((Math.max(0, gap + 0.08) * 46 * h.fringe) / 100);
+      for (let i = 0; i < count; i++) {
+        const v = (i + extra()) / count,
+          a = start + (end - start) * (v * 1.22 - 0.11),
+          origin = side * 0.41 + h.part * 0.002,
+          phase = extra() * tau,
+          length = 1.64 + 0.0058 * (h.bangs - 108) + 0.18 * v + 0.09 * extra(),
+          height = (6 + extra() * 6) * volume * fit;
+        ribbon(
+          (t) => {
+            const u = clamp(t, 0, 1),
+              theta = 0.62 + u * (length - 0.62),
+              angle =
+                origin +
+                (a - origin) * (0.28 * v + (1 - 0.28 * v) * u) +
+                side * 0.037 * sin(u * 4 + phase) * u;
+            return point(
+              angle,
+              theta,
+              // Keep the anchor at the fitted scalp. Clear the first visible
+              // edge before it widens, even on a low-volume, lowered cut.
+              0.58 +
+                Math.max(
+                  3.75 * smooth(u, 0, 0.092) * (1 - smooth(u, 0.46, 0.82)),
+                  height * smooth(u, 0, 0.61),
+                ) *
+                  (1 - 0.66 * u ** 4),
+            );
+          },
+          3.6 + extra() * 2.2,
+          0.78 + extra() * 0.35,
+          false,
+          0,
+          false,
+          true,
+        );
+      }
+    }
+  }
   const g = new T.BufferGeometry();
+  // Texture strands normally end well before UV=1. Use the dense part of
+  // the atlas on clipped cards only; keep longitudinal guide UVs unchanged.
+  if (edits.size) {
+    const edge = new T.BufferAttribute(new Float32Array(pos.length), 3);
+    const p = new T.Vector3(),
+      last = new T.Vector3(),
+      next = new T.Vector3();
+    for (const { id, base, end, steps } of authored) {
+      if ((edits.get(id)?.[0] ?? 1000) >= 1000) continue;
+      // A stable seed per authored ribbon, including its sparse followers.
+      // Do not advance the generator or change geometry, guide UVs or coverage.
+      const seed = 0.01 + 0.99 * ((id * 0.61803398875 + 0.345) % 1);
+      for (let start = base; start < end; start += 2 * (steps + 1)) {
+        let mm = 0;
+        for (let j = steps; j >= 0; j--) {
+          const k = start + 2 * j;
+          p.fromArray(pos, 3 * k).lerp(last.fromArray(pos, 3 * (k + 1)), 0.5);
+          if (j < steps) mm += 1000 * p.distanceTo(next);
+          next.copy(p);
+          edge.setXYZ(k, seed, mm, -1);
+          edge.setXYZ(k + 1, seed, mm, 1);
+        }
+      }
+    }
+    if (edge.array.some(Boolean)) g.setAttribute("cutEdge", edge);
+  }
+  g.userData.fringeGuides = fringeGuides;
+  Object.assign(g.userData, {
+    locks: authored,
+    layout: signature,
+    mobile,
+    sculptPaused: !!h.sculpt?.length && !edits.size,
+  });
+  if (detail) {
+    g.setAttribute("lockInfo", new T.Float32BufferAttribute(locks, 2));
+    g.userData.followers = copies;
+  }
   g.setIndex(idx);
   for (const [key, arr, size] of [
     ["position", pos, 3],
@@ -869,6 +1278,36 @@ export function cards(grid: number[][], h: Groom, mobile: boolean) {
     ["flex", flex, 2],
   ] as const)
     g.setAttribute(key, new T.Float32BufferAttribute(arr, size));
+  if (detail?.lighting) {
+    // Difference the final centreline, not a single undeformed tangent or
+    // the two edge directions on a taper. Last sample uses a backward step.
+    const neighbor = new T.BufferAttribute(
+        new Float32Array((4 * pos.length) / 3),
+        4,
+      ),
+      interval = new T.BufferAttribute(new Float32Array(pos.length / 3), 1);
+    for (let i = 0; i < pos.length / 3; i += 2) {
+      const j = uv[2 * i + 1] === 0 ? i - 2 : i + 2;
+      for (const k of [i, i + 1]) {
+        const d = (a: number) =>
+          (pos[j * 3 + a] +
+            pos[j * 3 + a + 3] -
+            pos[i * 3 + a] -
+            pos[i * 3 + a + 3]) *
+          0.5;
+        neighbor.setXYZW(
+          k,
+          pos[k * 3] + d(0),
+          pos[k * 3 + 1] + d(1),
+          pos[k * 3 + 2] + d(2),
+          flex[2 * j],
+        );
+        interval.setX(k, uv[2 * i + 1] - uv[2 * j + 1]);
+      }
+    }
+    g.setAttribute("neighbor", neighbor);
+    g.setAttribute("interval", interval);
+  }
   g.computeVertexNormals();
   // Soften the planar highlight breaks between neighbouring ribbons.
   const normal = g.getAttribute("normal"),
@@ -958,6 +1397,10 @@ export function createHair(
   h: Groom,
   mobile: boolean,
   motion?: HairMotion,
+  shirtScale?: T.Vector3,
+  studioLight = false,
+  detail?: Detail,
+  skin?: T.BufferGeometry,
 ) {
   const { hair, scalp } = head.userData;
   if (!scalp) return;
@@ -968,7 +1411,14 @@ export function createHair(
     style: h.style === "auto" ? hair.style : h.style,
     line: h.line + hair.line,
   };
-  const geometry = cards(scalp, opt, mobile);
+  const falls: Fall[] = [];
+  const geometry = cards(
+    scalp,
+    opt,
+    mobile,
+    shirtScale ? falls : undefined,
+    detail,
+  );
   if (!geometry) return;
   const mat = new T.MeshPhysicalMaterial({
     color: 0xffffff,
@@ -987,7 +1437,36 @@ export function createHair(
     anisotropy: mobile ? 0 : opt.aniso / 100,
     anisotropyRotation: Math.PI / 2,
   });
+  const m = new T.Mesh(geometry, mat);
+  m.name = "Groom";
+  m.scale.setScalar(h.scale / 100);
+  m.rotation.y = (h.turn * Math.PI) / 180;
+  m.position
+    .set(h.x / 1000, 0.302 + h.y / 1000, 0.014 + h.z / 1000)
+    .sub(head.position.clone().add(head.parent!.position));
+  const guides =
+    shirtScale && falls.length
+      ? new HairGuides(m, falls, mobile, shirtScale, head, detail)
+      : undefined;
+  if (detail?.g) clusterG(geometry, detail.g);
+  if (detail?.f)
+    geometry.setAttribute("lockF", new T.BufferAttribute(metrics(geometry), 4));
+  const finish = detail
+    ? surface(m, head, skin, shirtScale, detail)
+    : undefined;
+  if (detail)
+    mat.customProgramCacheKey = () =>
+      JSON.stringify([detail, !!skin, !!shirtScale]);
+  if (guides) {
+    mat.defines = { ...mat.defines, GNM_GUIDES: 1 };
+    geometry.addEventListener("dispose", () => guides.texture.dispose());
+  }
+  if (geometry.attributes.cutEdge)
+    mat.defines = { ...mat.defines, GNM_CUT_EDGE: 1 };
+  if (studioLight) mat.defines = { ...mat.defines, GNM_FIBERS: 1 };
+  if (detail?.lighting) mat.defines = { ...mat.defines, GNM_D_LIGHT: 1 };
   mat.onBeforeCompile = (s) => {
+    if (guides) s.uniforms.displacements = { value: guides.texture };
     s.uniforms.hairQuick = { value: motion?.quick ?? new T.Vector3() };
     s.uniforms.hairSlow = { value: motion?.slow ?? new T.Vector3() };
     // Longitudinal highlight follows each lock even on compact devices.
@@ -996,16 +1475,34 @@ export function createHair(
       `attribute vec3 fiber; varying vec3 vFiber;
       attribute vec2 flex;
       uniform vec3 hairQuick, hairSlow;
+      #ifdef GNM_GUIDES
+        attribute vec2 guide;
+        uniform highp sampler2D displacements;
+      #endif
       ` +
       s.vertexShader.replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+      #ifdef GNM_GUIDES
+      if (guide.x >= 0.) {
+        int j = min(int(guide.y), textureSize(displacements, 0).x - 2);
+        vec4 a = texelFetch(displacements, ivec2(j, int(guide.x)), 0);
+        vec4 b = texelFetch(displacements, ivec2(j+1, int(guide.x)), 0);
+        // A shared guide can start lower than the ribbon it drives. Use
+        // the ribbon's own anchored region, identical for both edges.
+        float release = smoothstep(0., .045, flex.x);
+        transformed += release * mix(a.xyz, b.xyz, guide.y - float(j));
+        vFiber = normalMatrix * (fiber + release * (b.xyz - a.xyz) * b.w);
+      } else
+      #endif
+      {
       // Capped lever arm in metres. Predict a small angular displacement
       // about the scalp, bending the two edges of each lock together.
       vec3 lag = flex.x * mix(hairQuick, hairSlow, flex.y);
       vec3 arm = position * min(1., .179 / max(length(position), .001));
       transformed += cross(lag, arm);
-      vFiber = normalMatrix * (fiber + cross(lag, fiber));`,
+      vFiber = normalMatrix * (fiber + cross(lag, fiber));
+      }`,
       );
     s.fragmentShader =
       "varying vec3 vFiber; uniform float fiberGlow;\n" + s.fragmentShader;
@@ -1016,20 +1513,76 @@ export function createHair(
       vec3 spec=reflectedLight.directSpecular+reflectedLight.indirectSpecular;
       outgoingLight=reflectedLight.directDiffuse+reflectedLight.indirectDiffuse+spec/(vec3(1.)+spec*22.);
       vec3 strandDir=vFiber/max(length(vFiber),.0001);
+      #ifdef GNM_FIBERS
+      // The strand atlas is grey. Vary cuticle tilt and shine along its
+      // existing fibres, without another texture lookup or changing alpha.
+      float grain = sampledDiffuseColor.r;
+      float depth = smoothstep(.0, .32, 1. - vMapUv.y);
+      float shift = .065 + .14 * (grain - .65);
+      float sharpness = mix(105., 22., roughnessFactor);
+      vec3 tint = sqrt(diffuseColor.rgb);
+      vec3 eye = normalize(vViewPosition);
+      outgoingLight *= (.80 + .20 * depth) * (.79 + .32 * grain);
+      #if NUM_DIR_LIGHTS > 0 && !defined(GNM_D_LIGHT)
+      for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
+        vec3 lightDir = directionalLights[i].direction;
+        vec3 h = eye + lightDir;
+        float axial = dot(strandDir, h) * inversesqrt(max(dot(h,h), .0001));
+        float primary = axial - shift;
+        float secondary = axial + .16 + shift;
+        float facing = max(0., dot(normal, lightDir));
+        float back = max(0., -dot(eye, lightDir));
+        // A narrow surface reflection, a broader pigmented lobe and
+        // transmission through the thin, backlit edge of the lock.
+        vec3 sheen = (.18 + .52 * tint) * exp(-sharpness * primary * primary)
+                   + .64 * tint * exp(-.38 * sharpness * secondary * secondary);
+        vec3 through = tint * back * back * (1. - sampledDiffuseColor.a) * .17;
+        outgoingLight += directionalLights[i].color * fiberGlow * (.16 + .84 * depth)
+                       * grain * (sheen * (.08 + .56 * facing) + through);
+      }
+      #endif
+      #else
       vec3 halfVector=normalize(normalize(vViewPosition)+normalize(mat3(viewMatrix)*vec3(-.5,1.,.55)));
       float axial=dot(strandDir,halfVector);
       float band=exp(-19.*axial*axial);
       float edge=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
       outgoingLight+=fiberGlow*(band+.26*edge)*(.11+1.1*sqrt(diffuseColor.rgb));
+      #endif
       #include <opaque_fragment>`,
     );
+    if (detail) opticsD(s, detail);
+    finish?.compile(s);
+    if (geometry.attributes.cutEdge) {
+      s.vertexShader =
+        "attribute vec3 cutEdge; varying vec3 vCutTip;\n" +
+        s.vertexShader.replace(
+          "#include <uv_vertex>",
+          `#include <uv_vertex>
+      #ifdef USE_MAP
+      vCutTip=cutEdge;
+      vMapUv.y+=step(.001,cutEdge.x)*.22*pow(1.-uv.y,3.);
+      #endif`,
+        );
+      // Fixed material coordinates only. No temporal jitter or screen-space
+      // noise. Retain the central strands and soften the sides a little sooner.
+      s.fragmentShader =
+        "varying vec3 vCutTip;\n" +
+        s.fragmentShader.replace(
+          "#include <alphatest_fragment>",
+          `
+      if(vCutTip.x>0.){
+        float wing=abs(vCutTip.z);
+        float endMM=mix(1.25,3.3,vCutTip.x)*(.75+.6*wing);
+        float rim=1.-smoothstep(0.,endMM,vCutTip.y);
+        float gain=mix(.48,.81,wing)+.08*(vCutTip.x-.5);
+        diffuseColor.a*=1.-rim*gain;
+      }
+      #include <alphatest_fragment>`,
+        );
+    }
   };
-  const m = new T.Mesh(geometry, mat);
-  m.name = "Groom";
-  m.scale.setScalar(h.scale / 100);
-  m.rotation.y = (h.turn * Math.PI) / 180;
-  m.position
-    .set(h.x / 1000, 0.302 + h.y / 1000, 0.014 + h.z / 1000)
-    .sub(head.position.clone().add(head.parent!.position));
-  return m;
+  const curves = detail?.strands
+    ? strandsE(m, detail, guides?.texture, motion, mobile)
+    : undefined;
+  return Object.assign(m, { guides, curves, updateSurface: finish?.update });
 }

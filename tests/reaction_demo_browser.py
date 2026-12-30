@@ -114,6 +114,20 @@ def check(b, base):
     assert seek(10280)["eye"] > seek(11680)["eye"] + 0.18
     release = seek(12320)
     assert release["closure"] > 0.55 and release["attitude"] == "relieved"
+    # The background blink must not split the release into two closures.
+    for t in (12640, 12720, 12760, 12800, 12840):
+        assert seek(t)["closure"] > 0.85, t
+    assert seek(12840)["inner"] > seek(12600)["inner"] + 0.07
+    assert seek(13080)["inner"] < release["inner"]
+    assert seek(13040)["closure"] < 0.12
+    # Head tilt trails the brow and subsides before the next accent.
+    def tilt(t):
+        seek(t)
+        return abs(p.evaluate("document.querySelector('canvas').sample[7]"))
+
+    assert tilt(12160) < 0.1 and 0.45 < tilt(12440) < 1
+    assert 2 < tilt(12840) < tilt(13040) < 3
+    assert tilt(13680) < 0.1
     admire = seek(14640)
     assert admire["attitude"] == "admiring" and admire["neck"] > 1, admire
     assert admire["cheek"] > 0.29 and seek(15320)["neck"] < 0.25
@@ -145,6 +159,28 @@ def check(b, base):
             assert first["inner"] == eager["inner"]
     assert seek(2940)["neck"] > 1.6
     assert seek(16520)["cheek"] > 0.35
+    grin, aside = seek(16300), seek(16580)
+    assert grin["brow"] > 0.14 and grin["smile"] > 0.1, grin
+    assert aside["closure"] < 0.1 and aside["gaze"] < -0.3, aside
+    assert abs(seek(17040)["gaze"]) < 0.08
+    # The laugh leaves the lips before the cheeks. Both eyes brighten
+    # before the question's lean, not under the reserved downward glance.
+    trace, lifted = seek(18280), seek(18400)
+    assert not trace["smile"] and trace["cheek"] > 0.1, trace
+    assert lifted["eye"] > 0.38 and lifted["closure"] < 0.1, lifted
+    assert seek(18720)["eye"] < 0.25
+    look = seek(18800)
+    assert abs(look["gaze"]) > 0.22 and look["closure"] < 0.1, look
+    back = seek(19120)
+    assert abs(back["gaze"]) < 0.06 and back["closure"] > 0.85, back
+    assert look["inner"] < lifted["inner"] * 0.5, look
+    assert back["inner"] > look["inner"] + 0.2 and not back["browR"], back
+    assert seek(19320)["browR"] > 0.1
+    assert seek(19000)["closure"] < 0.1 and seek(19320)["closure"] < 0.1
+    assert seek(19120)["closure"] == back["closure"]
+    style.select_option("reserved")
+    assert seek(18400)["eye"] < 0.25 and seek(18720)["eye"] > 0.38
+    style.select_option("balanced")
     assert seek(18520)["neck"] > 1.2
     assert seek(19600)["neck"] > seek(19160)["neck"] + 0.75
     assert seek(12320)["closure"] == release["closure"]
@@ -267,9 +303,37 @@ def check(b, base):
     soft = seek(4680)
     assert soft["closure"] > 0.34 and soft["smile"] < 0.13, soft
     assert seek(5100)["neck"] > 1.5 and seek(5100)["smile"] > 0.2
+    held = seek(5360)
+    assert 0.16 < held["smile"] < 0.22 and held["smileR"] > 0.13, held
+    assert not held["press"] and seek(5840)["smile"] < 0.07
     assert seek(8240)["attitude"] == "disappointed" and seek(8240)["gazeY"] < -0.14
     assert seek(12600)["attitude"] == "proud" and seek(12600)["neck"] < -1
     assert seek(16600)["attitude"] == "tender" and seek(16600)["neck"] > 1
+    # Affection: the shy glance must still be visible after the blink.
+    for onset in (4400, 16000):
+        style.select_option("balanced")
+        open_eyes = seek(onset + 540)
+        assert open_eyes["inner"] > 0.4 and open_eyes["closure"] < 0.17, open_eyes
+        assert seek(onset + 700)["cheek"] > seek(onset + 1320)["cheek"] + 0.1
+        style.select_option("gentle")
+        soft = seek(onset + 540)
+        assert soft["inner"] > open_eyes["inner"] + 0.07 and soft["closure"] < 0.17
+        style.select_option("reserved")
+        dip = seek(onset + 540)
+        assert dip["gazeY"] < -0.2 and dip["closure"] < 0.17, dip
+        assert abs(seek(onset + 960)["gazeY"]) < 0.08
+    style.select_option("balanced")
+    # Same questioning brow after pride and affection, but the latter
+    # releases the cheeks later, without extending the spoken smile.
+    direct, warm = seek(14280), seek(18280)
+    assert warm["attitude"] == direct["attitude"] == "curious"
+    assert warm["cheek"] > 0.14 and not direct["cheek"], (direct, warm)
+    assert warm["browR"] < direct["browR"] * 0.5 and not warm["smile"]
+    trailing = seek(18540)["cheek"]
+    style.select_option("gentle")
+    assert seek(18540)["cheek"] > trailing + 0.05
+    assert not seek(18960)["cheek"]
+    style.select_option("balanced")
     assert seek(960)["press"] == setback["press"]
     preview.select_option("nuances", timeout=1800)
     p.get_by_text("Freeze", exact=True).click()
@@ -286,6 +350,13 @@ def check(b, base):
     assert seek(9840)["nose"] == 0
     surprise = seek(12540)
     assert surprise["neck"] < -1.3 and seek(12880)["smile"] > 0.35, surprise
+    # The base animation blinks over the held smile. Check the visible
+    # glance after reopening, not just the eyeball under the closed lid.
+    assert seek(14100)["browR"] > 0.14
+    held, aside = seek(14380), seek(14540)
+    assert held["cheek"] > 0.65 and held["smile"] < 0.25, held
+    assert aside["closure"] < 0.1 and aside["gaze"] > 0.25, aside
+    assert abs(seek(14840)["gaze"]) < 0.08
     assert seek(8180)["nose"] > 0.3
     tense = seek(16880)
     assert not tense["smile"] and abs(tense["gaze"]) > 0.24, tense
@@ -337,10 +408,19 @@ def check(b, base):
     p.get_by_text("Freeze", exact=True).click()
     assert seek(1000)["smile"] == 0
     assert seek(1580)["smile"] > 0.4
-    held = seek(1860)
-    assert held["press"] > 0.2 and held["cheek"] > 0.35 and held["smile"] < 0.2, held
+    peak = seek(1700)
+    assert peak["closure"] > 0.85 and peak["gesture"] == "none", peak
+    assert p.evaluate("document.querySelector('canvas').sample[6]") > 4
+    bounce = seek(2060)
+    assert bounce["closure"] < 0.4 and bounce["cheek"] > 0.55 and bounce["smile"] > 0.35
+    assert p.evaluate("document.querySelector('canvas').sample[6]") < -3
     assert abs(seek(5380)["gaze"]) > 0.25 and seek(5740)["smile"] == 0
-    assert seek(1860)["press"] == held["press"]
+    assert timer.get_attribute("max") == "12000"
+    assert seek(9000)["smile"] == 0
+    held = seek(9860)
+    assert held["press"] > 0.2 and held["cheek"] > 0.35 and held["smile"] < 0.2, held
+    assert seek(1700)["closure"] == peak["closure"]
+    assert seek(9860)["press"] == held["press"]
     preview.select_option("score:nervous")
     first = seek(800)
     assert first["smile"] > 0.35 and first["smileR"] < 0.05, first

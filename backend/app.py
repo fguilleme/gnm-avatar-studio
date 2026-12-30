@@ -21,6 +21,7 @@ from .control import control
 from .avatar_look import AvatarLook, load_look, save_look
 from .player_profile import PlayerProfile, load_profile, save_profile
 from .speech_api import router as speech_routes
+from .capture import router as capture_routes
 from .editor import register
 from .fit import ROOT, normalize
 from .worker import write
@@ -94,13 +95,17 @@ async def access(r: Request, call_next):
         return JSONResponse({"detail": "Origin rejected"}, 403)
     if r.url.path.startswith("/api/") and not valid(r):
         return JSONResponse({"detail": "Sign in required"}, 401)
+    capture = r.url.path in ("/api/v1/capture/inspect", "/api/v1/capture/extract")
     if (
         r.method == "POST"
-        and r.url.path.endswith(("/jobs", "/speech"))
+        and (capture or r.url.path.endswith(("/jobs", "/speech")))
         and not r.headers.get("content-length", "").isdigit()
     ):
         return JSONResponse({"detail": "Content-Length required"}, 411)
-    if int(r.headers.get("content-length", 0)) > (
+    if capture:
+        if int(r.headers.get("content-length", 0)) > 257_000_000:
+            return JSONResponse({"detail": "Max 256 MB video"}, 413)
+    elif int(r.headers.get("content-length", 0)) > (
         49000000 if r.url.path.endswith("/jobs") else 13000000
     ):
         return JSONResponse({"detail": "Max 12 MB"}, 413)
@@ -440,6 +445,7 @@ def index():
 
 
 app.include_router(speech_routes)
+app.include_router(capture_routes)
 register(app, directory)
 
 app.mount("/", StaticFiles(directory=dist, check_dir=False))

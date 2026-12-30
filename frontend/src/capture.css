@@ -1,0 +1,358 @@
+dialog.mc {
+  color: #eef2f6;
+  background: #101319;
+  border: 1px solid #343841;
+  border-radius: 16px;
+  padding: 0;
+  width: min(1240px, 96vw);
+  max-width: 100%;
+  max-height: 96dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.45;
+  --mint: #9aefc5;
+  scrollbar-width: thin;
+}
+.mc::backdrop {
+  background: #03060bea;
+}
+.mc * {
+  min-width: 0;
+}
+.mc-top,
+.mc-row,
+.mc label,
+.mc-library > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mc-top {
+  background: #171c23;
+  padding: 12px 18px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  font-size: 16px;
+  border-bottom: 1px solid #2b333c;
+}
+.mc-top > svg,
+.mc b {
+  color: var(--mint);
+}
+.mc-top button:first-of-type {
+  margin-left: auto;
+  font-size: 13px;
+}
+.mc-body {
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.mc [role="alert"] {
+  color: #ffcca7;
+}
+.mc [role="status"] {
+  color: var(--mint);
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.mc-row {
+  flex-wrap: wrap;
+}
+.mc button[aria-pressed="true"] {
+  border-color: #61c09a;
+  color: var(--mint);
+  background: #19372f;
+}
+.mc button.mc-primary {
+  background: var(--mint);
+  color: #082e21;
+  font-weight: 600;
+}
+.mc button.mc-primary:hover {
+  background: #beffdf;
+}
+.mc .mc-drop {
+  min-height: 44dvh;
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+  background: #151b23;
+  border: 1px dashed #578874;
+  gap: 12px;
+}
+.mc-drop b {
+  font-size: 20px;
+}
+.mc .mc-drop:hover {
+  background: #172820;
+}
+.mc-drop svg {
+  width: 42px;
+  height: 42px;
+  color: var(--mint);
+}
+.mc-setup {
+  display: grid;
+  grid-template-columns: 1fr minmax(360px, 39%);
+  align-items: center;
+  gap: 16px;
+}
+.mc-poster {
+  justify-self: center;
+  cursor: crosshair;
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.mc-poster img {
+  display: block;
+  width: 100%;
+}
+.mc-poster div {
+  position: absolute;
+  aspect-ratio: 1;
+  border: 2px solid var(--mint);
+  box-shadow: 0 0 0 100vmax #03080e80;
+  pointer-events: none;
+}
+.mc-card {
+  background: #191e26;
+  border: 1px solid #303844;
+  border-radius: 12px;
+  padding: 14px;
+  margin: 0;
+}
+.mc-options {
+  display: grid;
+  gap: 12px;
+}
+.mc-options label input[type="range"] {
+  flex: 1;
+}
+.mc-options output {
+  width: 36px;
+  text-align: right;
+}
+.mc input[type="number"] {
+  width: 75px;
+}
+.mc-options textarea {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-top: 8px;
+  color: inherit;
+  background: #0d131b;
+  font: inherit;
+  border: 1px solid #49515d;
+  border-radius: 6px;
+  min-height: 75px;
+}
+.mc summary {
+  cursor: pointer;
+}
+.mc-review {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(245px, 26%);
+  gap: 12px;
+  align-items: center;
+}
+.mc-only {
+  grid-template-columns: 1fr 1fr;
+}
+.mc-square {
+  position: relative;
+  overflow: hidden;
+  background: #080b0f;
+  border-radius: 12px;
+  aspect-ratio: 1;
+  width: min(100%, 52dvh);
+  justify-self: center;
+}
+.mc-square video {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mc-square > small {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  background: #0b0c11ce;
+  color: white;
+  border-radius: 6px;
+  padding: 5px 8px;
+  pointer-events: none;
+}
+.mc-square > canvas {
+  pointer-events: none;
+}
+.mc-data {
+  display: grid;
+  gap: 10px;
+}
+.mc .mc-lips {
+  display: block;
+  position: static;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  touch-action: auto;
+}
+.mc-level {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: 74px minmax(32px, 1fr) 40px;
+  line-height: 1.9;
+  font-size: 12px;
+}
+.mc-level meter {
+  width: 100%;
+}
+.mc-level output {
+  text-align: right;
+  white-space: nowrap;
+}
+.mc-timeline {
+  padding: 10px 14px;
+}
+.mc-bar output,
+.mc-timeline output {
+  margin-left: auto;
+}
+.mc-plot {
+  position: relative;
+  cursor: crosshair;
+  margin: 10px 6px 0 78px;
+}
+.mc-plot div:not(.mc-band) {
+  height: 21px;
+  border-bottom: 1px solid #2a3241;
+}
+.mc-plot small {
+  position: absolute;
+  left: -78px;
+}
+.mc-plot svg {
+  width: 100%;
+  height: 100%;
+}
+.mc-plot i,
+.mc-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #f3f6ff;
+  width: 1px;
+  pointer-events: none;
+}
+.mc-band {
+  background: #a6eec20b;
+  border-inline: 1px solid #79d4ae;
+}
+.mc-timeline input[type="range"] {
+  display: block;
+  width: calc(100% - 72px);
+  margin: 4px 0 0 72px;
+}
+.mc-library {
+  border-top: 1px solid #2b333c;
+  padding-top: 12px;
+}
+.mc-library > div {
+  gap: 2px;
+}
+.mc-library button:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mc-save input {
+  flex: 1;
+  max-width: 260px;
+}
+@media (max-width: 850px) {
+  .mc-setup {
+    grid-template-columns: 1fr;
+  }
+  .mc .mc-poster {
+    max-width: 54vw;
+  }
+  .mc-review {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .mc-data {
+    grid-column: 1/-1;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+  }
+  .mc-only .mc-square {
+    grid-column: 1/-1;
+  }
+  .mc-only .mc-data {
+    grid-template-columns: 1fr;
+  }
+  .mc-level {
+    grid-template-columns: 56px 1fr 36px;
+    font-size: 10px;
+    gap: 4px;
+    line-height: 1.6;
+  }
+  .mc-level output {
+    font-size: 10px;
+  }
+  .mc-top small,
+  .mc-top > svg,
+  .mc .fps {
+    display: none;
+  }
+  .mc-top {
+    font-size: 14px;
+    padding: 9px;
+  }
+  .mc-body {
+    padding: 9px;
+    gap: 10px;
+  }
+  .mc-top button:first-of-type {
+    font-size: 12px;
+  }
+  .mc-drop b {
+    font-size: 16px;
+  }
+  .mc-card {
+    padding: 9px;
+  }
+  .mc-square > small {
+    font-size: 9px;
+    padding: 3px;
+    top: 3px;
+    left: 3px;
+  }
+  .mc-save input {
+    flex: auto;
+  }
+  .mc .mc-row {
+    gap: 6px;
+  }
+  .mc-plot {
+    margin-left: 64px;
+  }
+  .mc-plot small {
+    left: -64px;
+  }
+  .mc-timeline input[type="range"] {
+    margin-left: 58px;
+    width: calc(100% - 58px);
+  }
+  dialog.mc {
+    width: 100vw;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+}

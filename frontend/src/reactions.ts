@@ -244,8 +244,9 @@ function inflect(
   age: number,
   strength: number,
   side: number,
+  allowAccent: boolean,
 ) {
-  if (style === "balanced" || !strength) return;
+  if (!strength) return;
   const warm = warmFaces.has(face);
   const serious = worriedFaces.has(face);
   const arc = (at: number, up: number, release: number, down: number) =>
@@ -254,6 +255,38 @@ function inflect(
   const add = (key: string, value: number) => {
     if (value) pose[key] = (pose[key] || 0) + strength * value;
   };
+  if (face === "tender") {
+    // Both clocks already supply a blink and a tilt. Let the brow lift
+    // emerge as the eyes reopen and the cheeks settle after the smile.
+    if (!allowAccent) return;
+    const lift = arc(242, 256, 610, 380);
+    const warmth = arc(392, 290, 800, 408);
+    const dip = style === "reserved" ? arc(335, 170, 590, 284) : 0;
+    for (const s of ["l", "r"]) {
+      const raised = style === "playful" && s === (side > 0 ? "l" : "r");
+      add("inner_brow_raiser_" + s, (style === "gentle" ? 0.34 : 0.21) * lift);
+      add("outer_brow_raiser_" + s, (raised ? 0.43 : 0.16) * lift);
+      add("cheek_raiser_" + s, (style === "gentle" ? 0.25 : 0.17) * warmth);
+      add(s + "y", -0.29 * dip);
+    }
+    return;
+  }
+  if (
+    allowAccent &&
+    face === "amused" &&
+    (style === "balanced" || style === "playful")
+  ) {
+    // Let the far brow knit over the grin, then look aside as the blink
+    // opens. The near cheek stays up through lip closure or rounding.
+    const near = side > 0 ? "l" : "r";
+    const far = side > 0 ? "r" : "l";
+    const glance = arc(370, 160, 660, 260);
+    add("brow_lowerer_" + far, 0.21 * arc(110, 150, 320, 185));
+    for (const s of ["l", "r"])
+      add(s + "x", side * (style === "playful" ? 0.55 : 0.46) * glance);
+    add("cheek_raiser_" + near, 0.17 * arc(280, 220, 690, 300));
+  }
+  if (style === "balanced") return;
   if (style === "gentle" && (warm || serious)) {
     // Soften the eyes before the cheeks rise. No smile on difficult news.
     const soften = arc(60, 260, 440, 390);
@@ -302,6 +335,7 @@ const light = new Set(["amused", "happy", "proud", "admiring"]);
 
 type Cue = {
   temperament: Temperament;
+  opening: boolean;
   previousAccent?: string;
   invitation?: Invitation;
   movement: boolean;
@@ -326,6 +360,13 @@ function sampleCue(cue: Cue, time: number, out: Weights) {
     (time - cue.start) * 1000,
     u * clamp(cue.intensity / 0.55),
     cue.variation % 2 ? -1 : 1,
+    cue.movement &&
+      cue.intensity >= 0.35 &&
+      (cue.attitude === "tender" ||
+        cue.opening ||
+        warmFaces.has(cue.previousAccent ?? "")) &&
+      cue.end !== undefined &&
+      cue.end - cue.start >= 1,
   );
   return addLayer(out, cue.layer, time, u);
 }
@@ -428,7 +469,19 @@ export class Reactions {
     heard?: string;
     join?: { at: number; from: Weights };
   };
+  // Only expose the accepted turn and the actual playback cursor. A partial
+  // or an alignment refinement never schedules another eye movement.
+  gazeEpoch = 0;
+  gazeReady = false;
+  get gazeCue() {
+    const c = this.clip;
+    if (!c || c.clock.ended || c.plan.turn !== this.turn || this.phase !== "speaking") return;
+    const { accents, clipEnd, attitude, segment } = c.plan;
+    return { at: c.clock.currentTime, accents, clipEnd, attitude, segment };
+  }
   clear() {
+    this.gazeEpoch++;
+    this.gazeReady = false;
     this.trace = undefined;
     this.lastReading = "";
     this.concern = undefined;
@@ -463,6 +516,8 @@ export class Reactions {
     this.phase = "armed";
   }
   begin(turn: number, typed = false) {
+    this.gazeEpoch++;
+    this.gazeReady = false;
     this.trace = undefined;
     this.lastReading = "";
     this.concern = undefined;
@@ -766,6 +821,20 @@ export class Reactions {
     let shade: ListeningBeat["shade"];
     if (face === "amused" && priorLabel === "embarrassment")
       shade = "embarrassed";
+    const caution = m.labels?.some((v: string) => adverse.has(v));
+    // Keep an amused aside or a nervous smile small. Only a clear, joyful
+    // laugh gets its own head movement, in place of the acknowledgement.
+    const openLaugh =
+      trusted &&
+      face === "amused" &&
+      label === "amusement" &&
+      m.labels.includes("joy") &&
+      !caution &&
+      m.intensity >= 0.45 &&
+      this.temperament !== "reserved" &&
+      this.decision.replace(/^confirmed /, "") === "current clause";
+    if (openLaugh && !shade && !afterScare && !worriedFaces.has(this.attitude))
+      shade = "laugh";
     if (face === "skeptical" && priorLabel === "caring") shade = "caring";
     if (
       trusted &&
@@ -774,7 +843,9 @@ export class Reactions {
       (label === "fear" || label === "nervousness" || (!label && afterScare))
     )
       shade = "worried";
-    const removeShade = m.correction && this.listening?.shade;
+    const removeShade =
+      (m.correction && this.listening?.shade) ||
+      (this.listening?.shade === "laugh" && !openLaugh);
     if (
       newBeat ||
       removeShade ||
@@ -793,10 +864,18 @@ export class Reactions {
             ? {
                 face,
                 shade,
+                // A laugh after a scare should reconnect, not look away.
+                keepContact:
+                  priorLabel === "fear" ||
+                  (worriedFaces.has(this.attitude) && this.strength >= 0.35),
                 start: t,
+                // A full laugh must not consume the next restrained smile's rhythm.
                 rhythm: m.correction
                   ? "natural"
-                  : this.rhythms.next(face, this.rand),
+                  : this.rhythms.next(
+                      shade === "laugh" ? shade : face,
+                      this.rand,
+                    ),
                 side: this.side,
                 spark,
                 style: trusted ? this.temperament : "balanced",
@@ -912,13 +991,13 @@ export class Reactions {
       const delta = m.audio_end - this.evidenceEnd;
       const adjacent = delta > 0 && delta <= 1.25;
       const reason = this.decision.replace(/^confirmed /, "");
-      const caution = m.labels?.some((v: string) => adverse.has(v));
       this.evidenceEnd = corrected || caution ? -Infinity : m.audio_end;
       promoted = adjacent && previousDecision === "tentative " + reason;
       // A word repair can preserve a resolution on both windows. Never
       // promote a reversed interpretation or the first optimistic partial.
       const warm =
         this.listening?.shade !== "embarrassed" &&
+        this.listening?.shade !== "laugh" &&
         !caution &&
         m.intensity >= 0.35 &&
         ["current clause", "linked context", "resolution"].includes(reason) &&
@@ -1021,8 +1100,10 @@ export class Reactions {
       {
         start: 0,
         duration: 0.24,
+        opening: true,
         end:
-          plan.attitude === "curious" && !plan.accents.length
+          ["curious", "amused", "tender"].includes(plan.attitude) &&
+          !plan.accents.length
             ? plan.clipEnd
             : undefined,
         variation,
@@ -1078,6 +1159,7 @@ export class Reactions {
       const to = facialTarget(a.attitude, a.intensity, true, style);
       cues.push({
         ...a,
+        opening: cues.length === 1,
         temperament: style,
         // The global plan isn't an aligned accent. Never infer proximity
         // from the arrival time of two clips or an unverified end time.
@@ -1224,6 +1306,7 @@ export class Reactions {
           t - this.listening.start,
           u * clamp(this.strength / 0.55),
           this.listening.side,
+          !this.listening.keepContact && this.listening.rhythm !== "brisk",
         );
       this.secondary = addLayer(this.pose, this.layer, t / 1000, u);
       const fade = 1 - smooth(clamp((t - this.until) / this.release));
@@ -1248,6 +1331,34 @@ export class Reactions {
         const linger =
           (warm && cheeks.test(key)) || (worried && brows.test(key));
         this.pose[key] *= linger ? Math.max(fade, trail) : fade;
+      }
+      // Answer a warm smile with a single incline as the lips relax. Use
+      // the original mic stop, never a repeated final or a guessed TTS ETA.
+      // play() will crossfade from the visible pose at actual audio onset.
+      if (
+        beat &&
+        beat.face === "happy" &&
+        beat.movement &&
+        !beat.spark &&
+        !beat.keepContact &&
+        trail &&
+        this.settings.frequency > 0
+      ) {
+        const age = t - stopped;
+        const onset = beat.style === "reserved" ? 200 : 80;
+        const peak =
+          onset +
+          (beat.rhythm === "brisk"
+            ? 260
+            : beat.rhythm === "lingering"
+              ? 530
+              : 400);
+        const lean =
+          smooth(clamp((age - onset) / (peak - onset))) *
+          (1 - smooth(clamp((age - peak) / 650)));
+        const weight = lean * clamp((this.pose.cheek_raiser_l || 0) / 0.4);
+        const roll = this.pose.roll || 0;
+        this.pose.roll = roll + weight * (beat.side * 4.2 - roll);
       }
       // Crossfade the thinking preset's frown and glance, not the reaction
       // itself. Explicit pose controls still have priority on each axis.

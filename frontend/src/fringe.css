@@ -1,0 +1,138 @@
+.fringe-buttons {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 12px;
+}
+.fringe-buttons button,
+.fringe-editor button {
+  min-height: 44px;
+  flex: 1;
+}
+.fringe-editor[open] {
+  display: grid;
+  width: min(96vw, 700px);
+  height: min(94dvh, 810px);
+  max-width: none;
+  max-height: none;
+  grid-template-rows: auto auto minmax(100px, 1fr) auto;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #474b54;
+  border-radius: 16px;
+  background: #17191f;
+  color: #edeef1;
+  margin: auto;
+}
+.fringe-editor::backdrop {
+  background: #06080ddd;
+}
+.fringe-editor .bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fringe-editor strong {
+  flex: 1;
+  font-size: 15px;
+}
+.fringe-editor .history {
+  flex: none;
+  min-width: 44px;
+}
+.fringe-editor .work {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9px;
+}
+.fringe-editor .fps {
+  display: none;
+}
+.fringe-editor .trace {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  color: var(--accent);
+  filter: drop-shadow(0 1px 2px #111);
+}
+.fringe-editor .tip {
+  position: absolute;
+  pointer-events: none;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  background: #111318da;
+  padding: 8px 12px;
+  border-radius: 10px;
+  width: max-content;
+  max-width: 95%;
+  line-height: 1.4;
+}
+.fringe-editor .apply:not(:disabled) {
+  background: var(--accent);
+  color: #122218;
+}
+.fringe-editor .work:has(.empty) .trace {
+  pointer-events: none;
+}
+@media (max-height: 480px) {
+  .fringe-editor[open] {
+    grid-template-columns: minmax(0, 1fr) 180px;
+    grid-template-rows: auto 1fr auto;
+  }
+  .fringe-editor .work {
+    grid-area: 1/1/4/2;
+  }
+  .fringe-editor strong {
+    display: none;
+  }
+}
+
+.fringe-editor[open] {
+  grid-template-rows: auto auto auto minmax(100px, 1fr) auto;
+  gap: 6px;
+}
+.fringe-editor .inspect label {
+  display: grid;
+  flex: 1;
+  min-width: 65px;
+  font-size: 12px;
+  gap: 0;
+}
+.fringe-editor .inspect input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  height: 26px;
+}
+.fringe-editor .inspect button {
+  padding: 4px;
+  min-width: 44px;
+}
+.fringe-editor .bar button[aria-pressed="true"] {
+  border-color: #74ffcf;
+  color: #74ffcf;
+}
+.fringe-editor .tip {
+  font-size: 12px;
+  white-space: normal;
+}
+@media (max-height: 480px) {
+  .fringe-editor[open] {
+    grid-template-columns: minmax(0, 1fr) 205px;
+    grid-template-rows: auto auto 1fr auto;
+  }
+  .fringe-editor .work {
+    grid-area: 1/1/5/2;
+  }
+  .fringe-editor .bar {
+    flex-wrap: wrap;
+  }
+  .fringe-editor button {
+    padding: 4px;
+  }
+}
