@@ -17,6 +17,7 @@ export function tryConversation(
   id: string,
   expected: View["makeup"],
   expectedHair: View["hair"],
+  expectedEyes?: View["eyes"],
 ) {
   const canvas = document.querySelector<HTMLCanvasElement>(
     ".app main .surface > canvas",
@@ -27,6 +28,7 @@ export function tryConversation(
     frame.id !== id ||
     frame.view.makeup !== expected ||
     frame.view.hair !== expectedHair ||
+    (expectedEyes && frame.view.eyes !== expectedEyes) ||
     canvas?.dataset.ready !== "true"
   )
     throw Error("Wait for the avatar to finish loading.");

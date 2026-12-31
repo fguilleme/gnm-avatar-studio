@@ -136,6 +136,10 @@ export function eyeRig(
         const open = 1 - clamp(o["eyes_closed_" + s] || 0);
         let x = (o[s + "x"] || 0) + (o[left] || 0) - (o[right] || 0),
           y = (o[s + "y"] || 0) + (o[up] || 0) - (o[down] || 0);
+        if (opt.mode === "legacy") {
+          x += opt.legacy[2 * i];
+          y += opt.legacy[2 * i + 1];
+        }
         if (follow && axis) {
           const a = aim(
             bone,

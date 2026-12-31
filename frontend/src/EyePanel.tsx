@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { View } from "./Stage";
 import { modes, optics, effects, type Options } from "./attention";
 import "./eyePanel.css";
+import { pigments, type Iris } from "./iris";
 
 const canvas = () =>
   document.querySelector<HTMLCanvasElement & { eyeHistory?: unknown[] }>(
@@ -45,7 +46,9 @@ export function EyePanel({
     update({ ...view, angle, reset: view.reset + 1 });
   const save = () => {
     try {
-      localStorage.setItem("eyes:" + id, JSON.stringify(v));
+      const { iris: _preview, ...settings } = v;
+      localStorage.setItem("eyes:" + id, JSON.stringify(settings));
+      localStorage.setItem("eyesRevision:" + id, String(view.rigRevision ?? 0));
       msg("Saved on this device");
     } catch {
       msg("Browser storage unavailable");
@@ -87,6 +90,13 @@ export function EyePanel({
               {optics.map((m) => (
                 <option key={m}>{m}</option>
               ))}
+            </select>
+          </label>
+          <label>
+            Iris · Full or Lite
+            <select aria-label="Iris" disabled={v.material === "legacy"} value={v.iris}
+              onChange={(e) => change({ iris: e.target.value as Iris })}>
+              {Object.keys(pigments).map((shade) => <option key={shade}>{shade}</option>)}
             </select>
           </label>
           <small>
@@ -229,6 +239,8 @@ export function EyePanel({
                 change({
                   mode: "legacy",
                   material: "legacy",
+                  iris: "original",
+                  legacy: [0, 0, 0, 0],
                   debug: false,
                   trace: false,
                 })

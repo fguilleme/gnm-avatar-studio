@@ -1,3 +1,4 @@
+import type { Iris } from "./iris.ts";
 import type { Reactions } from "./reactions.ts";
 export const modes = ["legacy", "contact", "target", "auto"] as const;
 export const optics = ["legacy", "full", "lite"] as const;
@@ -38,6 +39,8 @@ export function settings(
   const pupil = Number(q.get("pupilSize") ?? saved.pupil);
   return {
     mode,
+    legacy: valid(saved.legacy, 4, 1) ? saved.legacy : [0, 0, 0, 0],
+    iris: 'original' as Iris, // Never hydrate a preview from device settings.
     material: pick(
       optics,
       q.get("eyes"),

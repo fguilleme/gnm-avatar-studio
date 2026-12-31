@@ -5,7 +5,99 @@ import { lighting, readLighting } from "./light";
 import { readMakeup } from "./makeup";
 
 export type Appearance = Pick<View, "hair" | "makeup" | "light">;
-export type SharedLook = Appearance & { revision: number };
+export type Draft = Appearance &
+  Pick<View, "eyes" | "mouth" | "skin"> & { shape: Record<string, number> };
+export type SharedLook = Appearance & {
+  revision: number;
+  morphology?: Draft["shape"];
+  eyes?: Omit<NonNullable<View["eyes"]>, "debug" | "trace">;
+  mouth?: Omit<NonNullable<View["mouth"]>, "debug">;
+  skin?: Omit<NonNullable<View["skin"]>, "debug">;
+};
+import { settings } from "./attention";
+import { validIris } from "./iris";
+import { skinSettings } from "./skinSettings";
+import { mouthSettings } from "./mouthSettings";
+
+// A panel save is an explicit device override of this revision only.
+export function face(
+  id: string,
+  look: Partial<SharedLook>,
+  talking = false,
+  q = new URLSearchParams(),
+  local = true,
+) {
+  function raw(k: "eyes" | "mouth" | "skin") {
+    const stored = local && localStorage.getItem(k + ":" + id);
+    if (
+      stored &&
+      (!look[k] ||
+        localStorage.getItem(k + "Revision:" + id) === String(look.revision))
+    )
+      return stored;
+    return JSON.stringify(look[k] ?? {});
+  }
+  const eyes = settings(q, raw("eyes"), talking);
+  eyes.iris = validIris(look.eyes?.iris);
+  return {
+    eyes,
+    mouth: mouthSettings(q, raw("mouth")),
+    skin: skinSettings(q, raw("skin")),
+  };
+}
+
+// URL overrides affect the initial display, never an unrelated save.
+// Compare individual effects so toggling one doesn't commit a preview of another.
+export function withoutPreview(
+  id: string,
+  look: SharedLook | undefined,
+  initial: View,
+) {
+  const base = face(id, look ?? {});
+  function original<T extends object>(current: T, shown: T, stored: T): T {
+    const result = { ...current };
+    for (const key of Object.keys(current) as (keyof T)[]) {
+      if (JSON.stringify(shown[key]) === JSON.stringify(current[key]))
+        result[key] = stored[key];
+    }
+    return result;
+  }
+  return (value: Draft) => {
+    const eyes = original(value.eyes!, initial.eyes!, base.eyes);
+    eyes.effects = value.eyes!.effects.map((enabled, i) =>
+      enabled === initial.eyes!.effects[i] ? base.eyes.effects[i] : enabled,
+    );
+    return {
+      ...value,
+      eyes,
+      mouth: original(value.mouth!, initial.mouth!, base.mouth),
+      skin: original(value.skin!, initial.skin!, base.skin),
+    };
+  };
+}
+
+export function snapshot({
+  hair,
+  makeup,
+  light,
+  shape,
+  eyes,
+  mouth,
+  skin,
+}: Draft) {
+  const { debug, trace, ...optics } = eyes!;
+  const { debug: mouthDebug, ...oral } = mouth!;
+  const { debug: skinDebug, ...surface } = skin!;
+  return {
+    hair,
+    makeup,
+    light,
+    morphology: shape,
+    eyes: optics,
+    mouth: oral,
+    skin: surface,
+  };
+}
 
 // Keep the existing keys for legacy edits, duplicated avatars and offline Player.
 function localLook(id: string, avatar?: Avatar): Appearance {
@@ -65,9 +157,11 @@ export function chooseLook(id: string, avatar?: Avatar): Appearance {
   const local = localLook(id, avatar);
   const saved = avatar?.look;
   const revision = Number(localStorage.getItem("lookRevision:" + id));
-  if (!saved || saved.revision < revision) return local;
+  if (!saved) return local;
+  if (saved.revision < revision)
+    return { ...saved, hair: { ...groom, ...saved.hair } };
   const dirty = localStorage.getItem("lookDirty:" + id);
-  if (saved.revision === revision && dirty) return local;
+  if (saved.revision === revision && dirty) return { ...saved, ...local };
   const next = { ...saved, hair: { ...groom, ...saved.hair } };
   if (saved.revision === revision) return next;
   // Another device saved a newer look. Retain one recoverable local draft,

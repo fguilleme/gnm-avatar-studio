@@ -1,11 +1,12 @@
 """Validated appearance snapshots, independent of the fit and the original GLB."""
 
+import json
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import HTTPException
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, field_validator, model_serializer
 from .control import Strict
 
 
@@ -90,13 +91,21 @@ Zone = Literal["lips", "cheeks", "eyes", "liner"]
 
 class Makeup(Strict):
     shade: Shade
-    wing: bool = Field(default=False, exclude_if=lambda value: not value)
-    mascara: float = Field(default=0, ge=0, le=100, exclude_if=lambda n: not n)
-    liner: float = Field(default=0, ge=0, le=100, exclude_if=lambda n: not n)
-    tones: dict[Zone, Shade] = Field(default_factory=dict, exclude_if=lambda t: not t)
+    wing: bool = Field(default=False)
+    mascara: float = Field(default=0, ge=0, le=100)
+    liner: float = Field(default=0, ge=0, le=100)
+    tones: dict[Zone, Shade] = Field(default_factory=dict)
     lips: float = Field(ge=0, le=100)
     cheeks: float = Field(ge=0, le=100)
     eyes: float = Field(ge=0, le=100)
+
+    @model_serializer(mode="wrap")
+    def explicit_channels(self, handler):
+        return {
+            key: value
+            for key, value in handler(self).items()
+            if key in self.model_fields_set
+        }
 
 
 class Lighting(Strict):
@@ -106,7 +115,56 @@ class Lighting(Strict):
     reflection: float = Field(ge=0, le=100)
 
 
+Unit = Annotated[float, Field(ge=0, le=1)]
+
+
+class Material(Strict):
+    mode: Literal["a", "b", "c"]
+    profile: Literal["auto", "desktop", "mobile"]
+    relief: Unit
+    scatter: Unit
+    transmission: Unit
+
+
+class Mouth(Material):
+    tint: Unit
+    occlusion: Unit
+    wet: Unit
+
+
+class Skin(Material):
+    roughness: Unit
+    correction: Unit
+    radius: float = Field(ge=0, le=4)
+
+
+class Eyes(Strict):
+    mode: Literal["legacy", "contact", "target", "auto"]
+    material: Literal["legacy", "full", "lite"]
+    iris: Literal["original", "espresso", "chestnut", "amber", "fern", "slate", "fjord"]
+    point: list[Annotated[float, Field(ge=-10, le=10)]] = Field(
+        min_length=3, max_length=3
+    )
+    offset: list[Annotated[float, Field(ge=-8, le=8)]] = Field(
+        min_length=6, max_length=6
+    )
+    effects: list[bool] = Field(min_length=5, max_length=5)
+    legacy: list[Annotated[float, Field(ge=-1, le=1)]] | None = Field(
+        default=None, min_length=4, max_length=4, exclude_if=lambda x: x is None
+    )
+    micro: bool
+    assist: bool
+    pupil: float = Field(ge=0.65, le=1.35)
+
+
 class AvatarLook(Strict):
+    eyes: Eyes | None = Field(default=None, exclude_if=lambda x: x is None)
+    mouth: Mouth | None = Field(default=None, exclude_if=lambda x: x is None)
+    skin: Skin | None = Field(default=None, exclude_if=lambda x: x is None)
+    morphology: dict[str, Annotated[float, Field(ge=-100, le=100)]] | None = Field(
+        default=None, max_length=60, exclude_if=lambda x: x is None
+    )
+
     revision: int = Field(ge=0)
     hair: dict[str, float | str | list[float]] = Field(min_length=1, max_length=64)
     makeup: Makeup
@@ -135,18 +193,27 @@ class AvatarLook(Strict):
                     and 0 <= value <= 30000
                 )
             elif key == "sculpt":
-                valid = isinstance(value, list) and (not value or (
-                    9 <= len(value) <= 24579 and len(value) % 6 == 3
-                    and all(n.is_integer() for n in value)
-                    and value[0] == 1 and value[1] in (0, 1)
-                    and 0 <= value[2] < 2**32
-                    and value[3::6] == sorted(set(value[3::6]))
-                    and all(
-                        0 <= i < 4096 and 240 <= keep <= 1000
-                        and max(abs(x), abs(y), abs(z)) <= 820 and 0 <= pivot <= 1000
-                        for i, keep, x, y, z, pivot in zip(*(value[j::6] for j in range(3, 9)))
+                valid = isinstance(value, list) and (
+                    not value
+                    or (
+                        9 <= len(value) <= 24579
+                        and len(value) % 6 == 3
+                        and all(n.is_integer() for n in value)
+                        and value[0] == 1
+                        and value[1] in (0, 1)
+                        and 0 <= value[2] < 2**32
+                        and value[3::6] == sorted(set(value[3::6]))
+                        and all(
+                            0 <= i < 4096
+                            and 240 <= keep <= 1000
+                            and max(abs(x), abs(y), abs(z)) <= 820
+                            and 0 <= pivot <= 1000
+                            for i, keep, x, y, z, pivot in zip(
+                                *(value[j::6] for j in range(3, 9))
+                            )
+                        )
                     )
-                ))
+                )
             elif key == "locksG":
                 valid = (
                     isinstance(value, list)
@@ -172,29 +239,83 @@ class AvatarLook(Strict):
         return hair
 
 
+# Accept only known controls over HTTP. Preserve opaque extensions from disk
+# separately, never reflecting them to the renderer or merging stale reset values.
+FIELDS = {
+    "hair": set(BOUNDS)
+    | {
+        "style",
+        "root",
+        "tip",
+        "color",
+        "fringeMode",
+        "renderer",
+        "strands",
+        "sculpt",
+        "locksG",
+        "fringeTrim",
+        "fringeComb",
+    },
+    **{
+        key: cls.model_fields.keys()
+        for key, cls in [
+            ("eyes", Eyes),
+            ("mouth", Mouth),
+            ("skin", Skin),
+            ("makeup", Makeup),
+            ("light", Lighting),
+        ]
+    },
+}
+
+
+def known(data):
+    result = {k: v for k, v in data.items() if k in AvatarLook.model_fields}
+    for key, fields in FIELDS.items():
+        if isinstance(result.get(key), dict):
+            result[key] = {k: v for k, v in result[key].items() if k in fields}
+    return AvatarLook.model_validate(result)
+
+
 def load_look(folder: Path) -> AvatarLook | None:
     path = folder / "look.json"
     if path.is_symlink() or not path.is_file():
         return None
     try:
-        return AvatarLook.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError):
-        # A damaged optional preset must not break the entire library.
+        return known(json.loads(path.read_bytes()))
+    except (OSError, ValueError, AttributeError):
         return None
 
 
-def save_look(folder: Path, look: AvatarLook) -> AvatarLook:
-    # The caller holds library_lock through the version check and rename.
+def checked(folder, look):
     old = load_look(folder)
+    if old is None and (folder / "look.json").exists():
+        raise HTTPException(409, "Unreadable saved appearance. Check the avatar files.")
     if look.revision != (old.revision if old else 0):
         raise HTTPException(409, "Appearance changed elsewhere. Reload before saving.")
-    saved = look.model_copy(update={"revision": look.revision + 1})
-    with NamedTemporaryFile(dir=folder, delete=False) as tmp:
-        path = Path(tmp.name)
-        try:
-            tmp.write(saved.model_dump_json().encode())
-            tmp.flush()
-            path.replace(folder / "look.json")
-        finally:
-            path.unlink(missing_ok=True)
+    return old
+
+
+def save_look(folder: Path, look: AvatarLook) -> AvatarLook:
+    old = checked(folder, look)
+    path = folder / "look.json"
+    data = json.loads(path.read_bytes()) if old else {}
+    for key, value in look.model_dump().items():
+        if key in FIELDS and isinstance(data.get(key), dict):
+            value = {
+                **{k: v for k, v in data[key].items() if k not in FIELDS[key]},
+                **value,
+            }
+        data[key] = value
+    data["revision"] += 1
+    saved = known(data)
+    payload = json.dumps(data, allow_nan=False).encode()
+    tmp = NamedTemporaryFile(dir=folder, delete=False)
+    temp = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(payload)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
     return saved

@@ -7,14 +7,18 @@ import {
 } from "react";
 import { groom } from "./hair";
 import { Journal, shortcut } from "./editing";
-import { cacheLook, type Appearance, type SharedLook } from "./appearance";
+import {
+  cacheLook,
+  face,
+  snapshot,
+  withoutPreview,
+  type Draft,
+  type SharedLook,
+} from "./appearance";
 import type { Avatar } from "./main";
 import type { View } from "./Stage";
-
-type Draft = Pick<View, "eyes" | "mouth" | "skin"> &
-  Appearance & { shape: Record<string, number> };
-function signature({ hair, makeup, light }: Appearance) {
-  return JSON.stringify([hair, makeup, light]);
+function signature(value: Draft) {
+  return value.eyes ? JSON.stringify(snapshot(value)) : "";
 }
 function session(v: View, a?: Avatar) {
   const { hair, makeup, light, eyes, mouth, skin } = v;
@@ -30,12 +34,18 @@ function session(v: View, a?: Avatar) {
   const dirty = a && localStorage.getItem("lookDirty:" + a.id);
   return {
     history,
+    submitted: withoutPreview(a?.id ?? "", a?.look, v),
     revision: a?.look?.revision,
     saved: dirty
       ? a?.look
-        ? signature({ ...a.look, hair: { ...groom, ...a.look.hair } })
+        ? signature({
+            ...a.look,
+            ...face(a.id, a.look, false, undefined, false),
+            shape: a.morphology ?? {},
+            hair: { ...groom, ...a.look.hair },
+          })
         : ""
-      : signature(v),
+      : signature(history.current),
   };
 }
 export function useEditing(
@@ -60,6 +70,10 @@ export function useEditing(
     return () => h.end();
   }, [id, h]);
   function persist(next: Draft) {
+    if (
+      Number(localStorage.getItem("lookRevision:" + id)) > (entry.revision ?? 0)
+    )
+      return;
     cacheLook(id, next);
     if (signature(next) === entry.saved)
       localStorage.removeItem("lookDirty:" + id);
@@ -67,7 +81,13 @@ export function useEditing(
   }
   function show(next: Draft) {
     const { shape, ...groups } = next;
-    if (signature(next) !== signature(v)) persist(next);
+    if (id) {
+      try {
+        persist(next);
+      } catch {
+        /* Cache quota must not block editing. */
+      }
+    }
     setView((prev) => ({ ...prev, inspectMakeup: undefined, ...groups }));
   }
   function edit(patch: Partial<Draft>) {
@@ -80,11 +100,12 @@ export function useEditing(
     h.push(next);
     show(next);
   }
-  function saved(look: SharedLook, submitted: Appearance) {
+  function saved(look: SharedLook, submitted: Draft) {
     entry.saved = signature(submitted);
     entry.revision = look.revision;
-    if (localStorage.pin === id)
-      localStorage.setItem("savedLook:" + id, JSON.stringify(submitted));
+    // A pin owns its rig and snapshot together. Refresh both via Save offline.
+    if (Number(localStorage.getItem("lookRevision:" + id)) > look.revision)
+      return;
     localStorage.setItem("lookRevision:" + id, String(look.revision));
     persist(h.current);
     redraw((n) => n + 1);
@@ -136,6 +157,7 @@ export function useEditing(
   });
   return {
     edit,
+    submitted: entry.submitted,
     update,
     saved,
     step,

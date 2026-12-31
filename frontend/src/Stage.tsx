@@ -5,6 +5,7 @@ import { bare, paint, tone, type Makeup } from "./makeup";
 import { loadRig } from "./loadRig";
 import { eyeRig } from "./eyeRig";
 import { mouthMaterials } from "./mouth";
+import { skinMaterial } from "./skin";
 import type { Skin } from "./skinSettings";
 import type { Mouth } from "./mouthSettings";
 import { settings, type Options } from "./attention";
@@ -40,6 +41,7 @@ export type View = {
   mouth?: Mouth;
   skin?: Skin;
   preview?: Preview;
+  rigRevision?: number;
   light: typeof lighting;
   hair: Groom;
   makeup: Makeup;
@@ -263,7 +265,7 @@ export function Stage(props: {
         }
       });
     const loading = new AbortController();
-    loadRig(props.id, url(props.id), loading.signal, props.view.trial?.rig)
+    loadRig(props.id, url(props.id), loading.signal, props.view.trial?.rig, props.view.rigRevision)
       .then((g) => {
         if (dead) {
           clean(g.scene);
@@ -381,6 +383,7 @@ export function Stage(props: {
         props.onNames(names);
         const eyes = eyeRig(props.id, el, head, [left, right], meshes, camera, lights);
         ocular = eyes;
+        const updateSkin = skinMaterial(props.id, body, el, renderer, scene, camera);
         const updateMouth = mouthMaterials(meshes, head, camera, el);
         let applied: Preview | undefined;
         const rad = Math.PI / 180;
@@ -398,6 +401,7 @@ export function Stage(props: {
                 if (lashes) lashes.mesh.visible = false;
               }
               skin.map = frozen === "before" ? original : map;
+              updateSkin(view.skin);
               if (composite) composite();
               else renderer.render(scene, camera);
               skin.map = map;
@@ -637,6 +641,7 @@ export function Stage(props: {
             lashes = lashFan(body, head) ?? null;
           lashes?.update(lastMakeup?.mascara ?? 0, closure);
           deep?.render();
+          updateSkin(view.skin);
           if (composite) composite();
           else renderer.render(scene, camera);
           if (source && previous===view.hair && lastMakeup===view.makeup) rendered(el,{id:props.id,rig:source,view,query});
@@ -777,7 +782,7 @@ export function Stage(props: {
       lights.dispose();
       renderer.dispose();
     };
-  }, [props.id, props.player, retry]);
+  }, [props.id, props.player, props.player ? props.view.rigRevision : undefined, retry]);
   return (
     <div
       className="surface"

@@ -8,6 +8,7 @@ export async function loadRig(
   base: string,
   signal: AbortSignal,
   trialRig?: string,
+  revision?: number,
 ) {
   const path = trialRig ?? base + "avatar.glb";
   const pinned = () => !trialRig && localStorage.getItem("pin") === id;
@@ -19,7 +20,7 @@ export async function loadRig(
     const timeout = window.setTimeout(abort, 90000);
     try {
       const cached =
-        !attempt && pinned() && "caches" in window
+        revision === undefined && !attempt && pinned() && "caches" in window
           ? await caches
               .match(path, { cacheName: "gnm-pinned" })
               .catch(() => undefined)
@@ -29,10 +30,20 @@ export async function loadRig(
       // the original URL even when the browser HTTP cache is bypassed.
       const response =
         cached ??
-        (await fetch(path + (attempt ? "?retry=1" : ""), {
-          signal: request.signal,
-          cache: "no-store",
-        }));
+        (await fetch(
+          path +
+            (trialRig
+              ? ""
+              : revision !== undefined
+                ? `?revision=${revision}${attempt ? "&retry=1" : ""}`
+                : attempt
+                  ? "?retry=1"
+                  : ""),
+          {
+            signal: request.signal,
+            cache: "no-store",
+          },
+        ));
       if (!response.ok) throw Error(`HTTP ${response.status}`);
       const data = await response.arrayBuffer();
       request.signal.throwIfAborted();

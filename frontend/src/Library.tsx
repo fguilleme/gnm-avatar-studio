@@ -96,10 +96,11 @@ export default function Library({
       });
       if (action === "purge") {
         setTrash((items) => items.filter((a) => a.id !== key));
+        sessionStorage.removeItem("failedLook:"+key);
         for (const prefix of [
           "groom",
           "lookRevision",
-          "lookDirty",
+          "lookDirty", "eyes", "mouth", "skin", "eyesRevision", "mouthRevision", "skinRevision",
           "lookDraft",
           "savedLook",
           "makeup",

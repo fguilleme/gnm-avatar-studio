@@ -1,4 +1,7 @@
 import asyncio
+import hashlib
+from tempfile import TemporaryDirectory
+from . import editor
 from contextlib import asynccontextmanager
 import json
 import os
@@ -18,7 +21,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from .control import control
-from .avatar_look import AvatarLook, load_look, save_look
+from .avatar_look import AvatarLook, checked, load_look, save_look
 from .player_profile import PlayerProfile, load_profile, save_profile
 from .speech_api import router as speech_routes
 from .capture import router as capture_routes
@@ -198,6 +201,8 @@ def entries(folder):
                 info = rendered
             if look := load_look(d):
                 info["look"] = look.model_dump()
+                if look.morphology is not None:
+                    info["morphology"] = look.morphology
             yield info
 
 
@@ -253,13 +258,60 @@ def rename_avatar(key: str, change: AvatarName):
         return {"id": key, "name": name}
 
 
+def rig_path(d, look):
+    base = appearance(d)
+    if (
+        look is None
+        or look.morphology is None
+        or look.morphology
+        == json.loads((base / "info.json").read_text()).get("morphology", {})
+    ):
+        return base / "avatar.glb"
+    digest = hashlib.sha256(
+        json.dumps(look.morphology, sort_keys=True).encode()
+    ).hexdigest()
+    return d / f".shape-{digest}.glb"
+
+
 @app.put("/api/v1/avatars/{key}/look")
-def update_look(key: str, look: AvatarLook):
+async def update_look(key: str, look: AvatarLook):
     with library_lock:
         d = directory(key)
         if not finished(d):
             raise HTTPException(404, "Avatar not found")
-        return save_look(d, look)
+        old = checked(d, look)
+        if look.morphology is None:
+            return save_look(d, look)
+        previous, target = rig_path(d, old), rig_path(d, look)
+        if target == previous and (target.is_file() or target.name == "avatar.glb"):
+            return save_look(d, look)
+        identity = d.stat().st_ino
+    # Build off-lock, then revalidate. Only the atomic look rename selects
+    # the new immutable rig. The original fit and GLB remain untouched.
+    with TemporaryDirectory(
+        dir=store, prefix=".editing-", ignore_cleanup_errors=True
+    ) as tmp:
+        build = target.name != "avatar.glb"
+        if build:
+            await editor.compute("save", d, look.morphology, Path(tmp), "Preview")
+        with library_lock:
+            if not finished(d) or identity != d.stat().st_ino:
+                raise HTTPException(409, "Avatar changed during save.")
+            checked(d, look)
+            if build:
+                (Path(tmp) / "avatar.glb").replace(target)
+            try:
+                saved = save_look(d, look)
+            except Exception:
+                if build and target != previous:
+                    target.unlink(missing_ok=True)
+                raise
+            if previous != target and previous.name.startswith(".shape-"):
+                try:
+                    previous.unlink(missing_ok=True)
+                except OSError:
+                    pass  # cleanup cannot invalidate a committed revision
+            return saved
 
 
 @app.get("/api/v1/avatars/{key}/profile")
@@ -331,8 +383,17 @@ def purge_avatar(key: str):
 
 
 @app.get("/api/v1/avatars/{key}/{asset}")
-def asset(key: str, asset: str):
+def asset(key: str, asset: str, revision: int | None = None):
     d = directory(key)
+    if asset == "avatar.glb" and finished(d):
+        with library_lock:
+            look = load_look(d)
+            if revision is not None and revision != (look.revision if look else 0):
+                raise HTTPException(409, "Avatar changed. Reload before opening.")
+            path = rig_path(d, look)
+            if not path.is_file() or path.is_symlink():
+                raise HTTPException(404)
+            return FileResponse(path)
     if asset != "portrait.png":
         d = appearance(d)
     if (

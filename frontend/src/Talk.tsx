@@ -14,6 +14,7 @@ import { VoiceGate } from "./handsfree";
 import { readPlan, type Plan } from "./reactions";
 import { ReactionSettings } from "./ReactionSettings";
 import { EyePanel } from "./EyePanel";
+import { SkinPanel } from "./SkinPanel";
 import { MouthPanel } from "./MouthPanel";
 import { followCaption } from "./captions";
 import { PcmStream } from "./pcm";
@@ -174,7 +175,7 @@ export default function Talk({
   }
   function selectConversation(fresh = false) {
     let conversation_id: string | undefined;
-    if (protocol.current) {
+    if (protocol.current && !view.trial) {
       try {
         conversation_id = conversationId(id, fresh);
       } catch {
@@ -1322,6 +1323,7 @@ export default function Talk({
                       const enabled = event.target.checked;
                       interrupt();
                       setBarge(enabled);
+                      if (view.trial) return;
                       try {
                         localStorage.setItem(
                           "barge:" + id,
@@ -1448,6 +1450,7 @@ export default function Talk({
               {!view.trial && <>
               <EyePanel id={id} view={view} update={update} />
               <MouthPanel id={id} view={view} update={update} />
+              <SkinPanel id={id} view={view} update={update} />
               </>}
               <ReactionSettings
                 rx={rx}

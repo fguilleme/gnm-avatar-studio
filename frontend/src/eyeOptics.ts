@@ -1,3 +1,4 @@
+import { pigments, validIris } from "./iris.ts";
 import * as T from "three";
 import type { Options } from "./attention.ts";
 import type { Weights } from "./motion.ts";
@@ -39,6 +40,16 @@ uniform float lidLift, shellActive;
 // One sRGB map, decoded by the renderer before any lighting multiplication.
 // The pupil already exists in the source. Resize it by resampling the annulus,
 // returning to the original UV before crossing the iris / sclera seam.
+// Tint only the interior of the sampled annulus. Preserve the native pupil
+// transition, the dark limbus, texture contrast and all subsequent lighting.
+const tinted = `
+ float irisRadius=length(lookupEye);
+ float zone=smoothstep(.046,.054,irisRadius)*(1.-smoothstep(.152,.192,irisRadius));
+ float luma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+ // At portrait scale mip filtering can mix dark pupil texels into the ring.
+ zone*=smoothstep(.013,.040,luma);
+ diffuseColor.rgb=mix(diffuseColor.rgb,luma*irisPigment,zone);
+`;
 const iris = `
  vec2 uvEye=vMapUv-vec2(.5);
  uvEye-=eyeShift*(1.-smoothstep(.085,.176,length(uvEye)));
@@ -96,10 +107,12 @@ export function eyeOptics(
     const pivot = new T.Vector3(),
       up = new T.Vector3(),
       right = new T.Vector3(),
+      pigment = new T.Vector3(),
       drive = new T.Vector4(),
       lift = { value: 0 },
       shellActive = { value: 0 };
     const uniforms = {
+      irisPigment: { value: pigment },
       eyePivot: { value: pivot },
       eyeUp: { value: up },
       eyeRight: { value: right },
@@ -131,20 +144,24 @@ export function eyeOptics(
             for (const v of variants.values()) v.dispose();
           },
           select(o: Options) {
+            const shade = validIris(o.iris);
+            const tint = inner && shade !== 'original';
+            if (tint) pigment.fromArray(pigments[shade]);
             if (
               !e.axis ||
               o.material === "legacy" ||
-              !o.effects.some(Boolean) ||
+              (!o.effects.some(Boolean) && !tint) ||
               (cornea && !o.effects[2])
             ) {
               m.material = mat;
               return;
             }
-            let v = variants.get(o.material);
+            const variant = o.material + (tint ? ':iris' : '');
+            let v = variants.get(variant);
             if (!v) {
               const lite = o.material === "lite";
               v = mat.clone();
-              const cacheKey = `ocular:${mat.name}:${lite}`;
+              const cacheKey = `ocular:${mat.name}:${lite}` + (tint ? ":iris" : "");
               v.customProgramCacheKey = () => cacheKey;
               v.onBeforeCompile = (s) => {
                 Object.assign(s.uniforms, uniforms);
@@ -154,7 +171,7 @@ export function eyeOptics(
                 else {
                   code = code.replace(
                     "#include <map_fragment>",
-                    (inner ? iris : "#include <map_fragment>") +
+                    (inner ? (tint ? iris.replace("#ifndef EYE_LITE", tinted+"\n #ifndef EYE_LITE") : iris) : "#include <map_fragment>") +
                       lid +
                       (inner ? "" : white),
                   );
@@ -167,9 +184,9 @@ export function eyeOptics(
                   );
                 }
                 s.fragmentShader =
-                  (lite ? "#define EYE_LITE\n" : "") + common + code;
+                  (lite ? "#define EYE_LITE\n" : "") + common + (tint ? "uniform vec3 irisPigment;\n" : "") + code;
               };
-              variants.set(o.material, v);
+              variants.set(variant, v);
             }
             m.material = v;
           },

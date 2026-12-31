@@ -263,7 +263,7 @@ In **Hair Studio**, use **Estimate from photo** to re-estimate an existing avata
 
 In **Library**, click the pencil to rename an avatar (up to 50 characters). Save with ✓ or Enter, or cancel with × or Escape. Reload Studio or Player on other devices to see the new name. The avatar keeps its ID, appearance and conversations.
 
-To share hair, makeup and lighting across devices, open the browser with your edits and click **Save appearance to avatar** below **Portrait lighting**. This saves the appearance on the server for everyone using that avatar. Reload Studio or Player on other devices. Unsaved edits stay local. If two devices edit the same appearance, reload after the conflict message and use **Restore local draft** to recover the last local preview before deciding whether to save it.
+To share hair (including cuts and comb strokes), eyes, face shape, skin, mouth, makeup and lighting across devices, open the browser with your edits and click **Save appearance to avatar** below **Portrait lighting**. This saves the appearance on the server for everyone using that avatar. Reload Studio or Player on other devices. **Player** waits for the save to complete. **Try in conversation**, poses and diagnostics remain temporary. If two devices edit the same appearance, reload after the conflict message and use **Restore local draft** to recover the last local preview before deciding whether to save it.
 
 [Hazel mi-long · Styled GLB with hair and makeup](examples/Hazel.glb)
 
@@ -373,7 +373,7 @@ If startup fails, check `services.log`. If the CUDA build fails, set `accel` to 
 
 ## Privacy and licenses
 
-Studio is designed for one user. A single token grants access to the entire library. Portraits and GLB files are stored in `app/avatars/`. Drafts and personal backgrounds stay in the browser. **Save appearance to avatar** saves hair, makeup and lighting on the server.
+Studio is designed for one user. A single token grants access to the entire library. Portraits and GLB files are stored in `app/avatars/`. Drafts and personal backgrounds stay in the browser. **Save appearance to avatar** saves hair (including cuts and comb strokes), eyes, face shape, skin, mouth, makeup and lighting on the server.
 
 Whisper processes microphone audio on your server. Qwen TTS is local by default. Remote TTS receives the text to speak, not microphone audio, and may bill per passage. A remote LLM receives text, conversation history, and, when relevant, search excerpts. **Automatic web search can send search terms to external services even when the LLM is local.** To prevent this, select **Settings → Chat → Web search → Off in GNM**. Initial downloads require internet access.
 

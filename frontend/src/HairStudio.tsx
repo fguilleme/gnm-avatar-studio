@@ -521,6 +521,7 @@ export function HairStudio({
       >
         Load look
       </button>
+      <small>Local haircut only. To update Player, use Export → Save appearance to avatar.</small>
     </div>
   );
 }

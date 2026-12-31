@@ -50,6 +50,7 @@ export function MouthPanel({
           "mouth:" + id,
           JSON.stringify({ ...v, debug: "final" }),
         );
+      localStorage.setItem("mouthRevision:" + id, String(view.rigRevision ?? 0));
       msg(reset ? "Reset" : "Saved on this device");
     } catch {
       msg("Storage unavailable");

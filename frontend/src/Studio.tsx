@@ -334,26 +334,26 @@ function Slider({
   );
 }
 import { Lab } from "./Lab";
-import { type Appearance, type SharedLook } from "./appearance";
+import { SkinPanel } from "./SkinPanel";
+import { face, snapshot, type Draft, type SharedLook } from "./appearance";
 function LookControls({
-  avatar,
-  view,
-  setView,
-  onSaved,
-  savedLook,
+  avatar, draftView, submitted, edit, onSaved, savedLook, trackSave,
 }: {
   avatar: Avatar;
-  savedLook: (look: SharedLook, submitted: Appearance) => void;
-  view: View;
-  setView: Dispatch<SetStateAction<View>>;
+  draftView: Draft;
+  trackSave: (request: Promise<number | undefined>) => void;
+  submitted: (draft: Draft) => Draft;
+  edit: (value: Partial<Draft>) => void;
+  savedLook: (look: SharedLook, submitted: Draft) => void;
   onSaved: (id: string, look: SharedLook) => void;
 }) {
   const { id, look } = avatar;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
-  const { hair, makeup, light } = view;
-
-  useEffect(() => setNotice(""), [hair, makeup, light]);
+  useEffect(() => setNotice(""), [draftView]);
+  const recovery = "failedLook:" + id;
+  const latest = useRef(draftView);
+  latest.current = draftView;
   async function save() {
     setSaving(true);
     try {
@@ -362,56 +362,73 @@ function LookControls({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           revision: look?.revision ?? 0,
-          hair,
-          makeup,
-          light,
+          ...snapshot(submitted(draftView)),
         }),
       });
+      if (saved.revision !== (look?.revision ?? 0) + 1)
+        throw Error("Unexpected revision. Check the saved avatar before leaving.");
       onSaved(id, saved);
-      savedLook(saved, { hair, makeup, light });
+      try {
+        savedLook(saved, draftView);
+        sessionStorage.removeItem(recovery);
+      } catch {
+        setNotice("Saved to avatar. Local cache unavailable.");
+        return latest.current === draftView ? saved.revision : undefined;
+      }
       setNotice(
         localStorage.getItem("lookDirty:" + id)
           ? "Saved. Newer edits are still local."
           : "Saved to avatar. Reload on other devices.",
       );
+      return latest.current === draftView ? saved.revision : undefined;
     } catch (e) {
+      // A stale tab must not overwrite another tab's cache. Offer its own
+      // complete draft after reload, without automatically applying it.
+      try {
+        sessionStorage.setItem(recovery, JSON.stringify(snapshot(submitted(latest.current))));
+      } catch { /* The journal still holds all edits. */ }
       setNotice(String(e));
     } finally {
       setSaving(false);
     }
   }
-  const draft = localStorage.getItem("lookDraft:" + id);
+  const draft = sessionStorage.getItem(recovery) ?? localStorage.getItem("lookDraft:" + id);
   function restore() {
     if (!draft) return;
-    const { hair: stored, makeup, light } = JSON.parse(draft);
-    const hair = { ...groom, ...stored };
-
+    const stored = JSON.parse(draft);
+    applyLook(stored, stored.morphology ?? draftView.shape);
+    sessionStorage.removeItem(recovery);
     localStorage.removeItem("lookDraft:" + id);
-    setView((prev) => ({ ...prev, hair, makeup, light }));
+  }
+  function applyLook(value: SharedLook, shape: Draft['shape']) {
+    const panels = face(id,value,false,undefined,false);
+    edit({hair:{...groom,...value.hair}, makeup:value.makeup, light:value.light, shape,
+      eyes:value.eyes ? {...panels.eyes,debug:draftView.eyes!.debug,trace:draftView.eyes!.trace} : draftView.eyes,
+      mouth:value.mouth ? {...panels.mouth,debug:draftView.mouth!.debug} : draftView.mouth,
+      skin:value.skin ? {...panels.skin,debug:draftView.skin!.debug} : draftView.skin});
   }
   return (
     <section>
-      <button className="wide" disabled={saving} onClick={save}>
+      <button
+        className="wide"
+        data-help="Enregistre les yeux, la coiffure, la morphologie, les matériaux, le maquillage et la lumière sur cet avatar."
+        disabled={saving}
+        id="save-look" onClick={() => trackSave(save())}
+      >
         {saving ? "Saving…" : "Save appearance to avatar"}
       </button>
-      <p>Edits stay local until saved. Saving shares this look.</p>
+      <p>Saves face shape, eyes, hair, skin, mouth, makeup and lighting. Poses and diagnostics stay temporary.</p>
       {notice && <p role="status">{notice}</p>}
       {look && localStorage.getItem("lookDirty:" + id) && (
         <button
           disabled={saving}
           onClick={() => {
+            sessionStorage.removeItem(recovery);
             localStorage.setItem(
               "lookDraft:" + id,
-              JSON.stringify({ hair, makeup, light }),
+              JSON.stringify(snapshot(draftView)),
             );
-            const shared = { ...look, hair: { ...groom, ...look.hair } };
-
-            setView((prev) => ({
-              ...prev,
-              hair: shared.hair,
-              makeup: shared.makeup,
-              light: shared.light,
-            }));
+            applyLook(look,avatar.morphology ?? {});
           }}
         >
           Use saved appearance
@@ -533,6 +550,31 @@ export default function Studio({
   refresh: (i?: string) => Promise<void>;
 }) {
   const toolbar = useCameraToolbar(id);
+  // Keep the Studio document alive until the PUT (including a native shape
+  // export) has committed. A failed save or intervening edit cancels the jump.
+  const pending = useRef<{ open: boolean } | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    pending.current = null;
+    setOpening(false);
+    setBlocked(false);
+    return () => { pending.current = null; };
+  }, [id]);
+  function trackSave(request: Promise<number | undefined>) {
+    const task = { open: false };
+    pending.current = task;
+    setBlocked(false);
+    void request.then(revision => {
+      if (pending.current !== task) return;
+      pending.current = null;
+      setBlocked(revision === undefined);
+      setOpening(false);
+      if (!task.open) return;
+      if (revision === undefined) document.getElementById("save-look")?.scrollIntoView();
+      else location.assign(`/player?id=${id}&revision=${revision}`);
+    });
+  }
   const [capture, setCapture] = useState(false);
   const [mode, setMode] = useState("refined"),
     [busy, setBusy] = useState(false),
@@ -603,7 +645,9 @@ export default function Studio({
         pin("");
         return;
       }
-      await c.add(key);
+      const response = await fetch(`${key}?revision=${current?.look?.revision ?? 0}`);
+      if (!response.ok) throw Error('Reload before pinning this avatar.');
+      await c.put(key, response);
       for (const r of await c.keys())
         if (new URL(r.url).pathname !== key) await c.delete(r);
       // The offline Player has the GLB but no library metadata.
@@ -644,6 +688,7 @@ export default function Studio({
   }, []);
   const {
     edit,
+    submitted,
     update: editView,
     saved,
     step,
@@ -723,7 +768,7 @@ export default function Studio({
           aria-label="Try in conversation"
           onClick={() => {
             try {
-              tryConversation(id, v.makeup, v.hair);
+              tryConversation(id, v.makeup, v.hair, v.eyes);
             } catch (e) {
               alert(String(e));
             }
@@ -731,8 +776,25 @@ export default function Studio({
         >
           Try<span> in conversation</span>
         </button>
-        <a className="btn" href={id ? "/player?id=" + id : "/player"}>
-          <Monitor /> Player <ChevronRight />
+        <a
+          className="btn"
+          data-help="Ouvre le lecteur plein écran de cet avatar."
+          href={id ? `/player?id=${id}${current?.look && navigator.onLine ? `&revision=${current.look.revision}` : ""}` : "/player"}
+          aria-label="Player"
+          aria-busy={opening}
+          onClick={(event) => {
+            const request = pending.current;
+            if (!request) {
+              if (blocked && !confirm("The latest changes are not saved. Leave Studio and open the saved version?"))
+                event.preventDefault();
+              return;
+            }
+            event.preventDefault();
+            request.open = true;
+            setOpening(true);
+          }}
+        >
+          <Monitor /> {opening ? "Saving…" : "Player"} <ChevronRight />
         </a>
       </header>
       <main>
@@ -1030,8 +1092,10 @@ export default function Studio({
             <LookControls
               key={`look:${id}`}
               avatar={current}
-              view={v}
-              setView={editView}
+              trackSave={trackSave}
+              submitted={submitted}
+              draftView={h.current}
+              edit={edit}
               savedLook={saved}
               onSaved={onSaved}
             />
@@ -1216,16 +1280,19 @@ export default function Studio({
               ))}
             </div>
             <EyePanel key={id} id={id} view={v} update={editView} />
+            <SkinPanel key={`skin:${id}`} id={id} view={v} update={editView} />
             <MouthPanel key={id} id={id} view={v} update={editView} />
             <details>
               <summary>Eye gaze · legacy</summary>
-              {(["lx", "ly", "rx", "ry"] as const).map((k) => (
+              {(["lx", "ly", "rx", "ry"] as const).map((k, i) => (
                 <Slider
                   key={k}
                   name={(k[0] == "l" ? "Left " : "Right ") + k[1]}
                   min={-100}
-                  value={p[k] * 100}
-                  on={(n) => update({ [k]: n / 100 })}
+                  value={(v.eyes?.legacy[i] ?? 0) * 100}
+                  on={(n) => v.eyes && edit({
+                    eyes: { ...v.eyes, legacy: v.eyes.legacy.map((x, j) => j === i ? n / 100 : x) },
+                  })}
                 />
               ))}
             </details>

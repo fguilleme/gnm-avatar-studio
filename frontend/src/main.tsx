@@ -10,11 +10,9 @@ import "@fontsource/inter/latin-600.css";
 import "./studio.css";
 
 import { trialKey, readTrial, unavailable } from './trial';
-import { playerLook, chooseLook, type SharedLook } from "./appearance";
+import { face, playerLook, chooseLook, type SharedLook } from "./appearance";
 import { speech } from "./speech";
-import { settings as eyeSettings } from "./attention";
-import { mouthSettings } from "./mouthSettings";
-import { defaults as skin } from "./skinSettings";
+
 const Studio = lazy(() => import("./Studio"));
 // Legacy workers cache /player regardless of its query string. A top-level
 // /index.html?player=1 entry starts this release without activating Studio.
@@ -68,15 +66,20 @@ function App() {
     [view, setView] = useState(defaults),
     [names, onNames] = useState<string[]>([]),
     [online, setOnline] = useState(false);
+  const selected = useRef(id);
+  selected.current = id;
   function choose(i: string, source = list) {
     if (i === id && source === list) return;
     if(i!==id&&talking)rx.configure(i);
     select(i);
     const avatar = source.find((item) => item.id === i);
-    const { hair, makeup, light } = player ? playerLook(i, avatar) : chooseLook(i, avatar);
-    const eyes = eyeSettings(new URLSearchParams(location.search), localStorage.getItem("eyes:" + i), talking && !demo);
-    const mouth = mouthSettings(new URLSearchParams(location.search), localStorage.getItem("mouth:" + i), view.mouth?.mode);
-    setView((v) => ({ ...v, hair, makeup, light, eyes, mouth, skin, preview: undefined }));
+    const look = player ? playerLook(i, avatar) : chooseLook(i, avatar);
+    const { hair, makeup, light } = look;
+    const panels = face(i, look, talking && !demo, new URLSearchParams(location.search));
+    setView(v => ({
+      ...v, hair, makeup, light, ...panels, preview: undefined,
+      rigRevision: avatar ? avatar.look?.revision ?? 0 : undefined,
+    }));
     if (i) localStorage.setItem("current", i);
     else localStorage.removeItem("current");
   }
@@ -91,7 +94,9 @@ function App() {
     }
   }
   async function refresh(next?: string) {
-    if (trialKey===null && player && !navigator.onLine && localStorage.pin) {
+    const params = new URLSearchParams(location.search);
+    const handoff = player && trialKey === null && params.has("revision");
+    if (!handoff && trialKey===null && player && !navigator.onLine && localStorage.pin) {
       choose(localStorage.pin);
       return;
     }
@@ -112,6 +117,11 @@ function App() {
         setList([avatar]); select(avatar.id); setView({...defaults,...snapshot});
         setAuth(false); error(''); return;
       }
+      if (handoff) {
+        const requested = a.find(item => item.id === params.get("id"));
+        if (!requested || (requested.look?.revision ?? 0) < Number(params.get("revision")))
+          throw Error("Saved revision unavailable. Reconnect and retry.");
+      }
       setList(a);
       const current = localStorage.getItem("current");
       const desired = next || new URLSearchParams(location.search).get("id") || current;
@@ -122,10 +132,41 @@ function App() {
     } catch (e) {
       if (String(e).includes("Sign in")) setAuth(true);
       else if(trialKey!==null){setAuth(false);error(unavailable)}
-      else if (player && localStorage.pin) choose(localStorage.pin);
+      else if (!handoff && player && localStorage.pin) choose(localStorage.pin);
       else error(String(e));
     }
   }
+  // An existing Player may outlive several Studio saves. Read a complete
+  // server snapshot, never the device draft. Trial tabs own a frozen blob.
+  useEffect(() => {
+    if (!id || !player || demo || trialKey !== null) return;
+    const key = "lookRevision:" + id;
+    const controller = new AbortController();
+    let newest = view.rigRevision ?? 0;
+    async function sync() {
+      const revision = Number(localStorage.getItem(key));
+      if (revision <= newest || !navigator.onLine) return;
+      try {
+        const avatars: Avatar[] = await api("avatars", { signal: controller.signal, cache: "no-store" });
+        const saved = avatars.find(a => a.id === id)?.look;
+        if (controller.signal.aborted || !saved || saved.revision < revision || saved.revision <= newest) return;
+        newest = saved.revision;
+        setList(avatars);
+        choose(id, avatars);
+      } catch { /* Leave the current rig intact; retry on focus. */ }
+    }
+    const changed = (event: StorageEvent) => { if (event.key === key) void sync(); };
+    window.addEventListener("storage", changed);
+    window.addEventListener("pageshow", sync);
+    window.addEventListener("focus", sync);
+    void sync();
+    return () => {
+      controller.abort();
+      window.removeEventListener("storage", changed);
+      window.removeEventListener("pageshow", sync);
+      window.removeEventListener("focus", sync);
+    };
+  }, [id, view.rigRevision]);
   useEffect(() => {
     const bind = (e: Event) => {
       const { clip, audio } = (e as CustomEvent).detail;
@@ -270,8 +311,11 @@ function App() {
               refresh,
               onRenamed: ({ id, name }: Pick<Avatar, "id" | "name">) => setList(items =>
                 items.map(a => a.id === id ? { ...a, name } : a)),
-              onSaved: (key: string, look: SharedLook) => setList(items =>
-                items.map(a => a.id === key ? { ...a, look } : a)),
+              onSaved: (key: string, look: SharedLook) => {
+                setView(v => selected.current === key ? { ...v, rigRevision: look.revision } : v);
+                setList(items => items.map(a => a.id === key && (a.look?.revision ?? 0) < look.revision
+                  ? { ...a, look, morphology: look.morphology ?? a.morphology } : a));
+              },
             }}
           />
         </Suspense>
