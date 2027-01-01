@@ -613,7 +613,14 @@ async def conversation(ws):
                     # Only the final transcript may enter the tool router. Fail closed
                     # on ambiguous routing, including errors that normally return None.
                     passed = object()
-                    order = spoken_order(text) if audio and not quick else text
+                    if captured_turn != turn:
+                        return
+                    order = text
+                    if audio and quick and c.type == 'user.speech.ended':
+                        from .perform import final_smile_order
+                        order = final_smile_order(text, evidence)
+                    elif audio and not quick:
+                        order = spoken_order(text)
                     result = await decide(client, order, on_pass=passed) if draft else await decide(client, order)
                     if captured_turn != turn:
                         return

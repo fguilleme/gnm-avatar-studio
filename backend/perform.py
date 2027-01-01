@@ -152,6 +152,31 @@ _INFO = re.compile(r"(?:what (?:is|are)|how (?:many|much)|(?:dis-moi,? (?:en une
 _CUE = re.compile(r"\b(?:and|then|et|puis|please|can|could|would|do|fais|peux|pouvez|montre|faire|tête|regard\w*|yeux|sour\w*|bisou\w*|geste\w*|expression\w*|pose|tourne\w*|smil\w*|kiss\w*|brow\w*|head|face|look\w*|turn\w*|wink\w*|nod\w*|blink\w*|frown\w*|gesture\w*)\b")
 
 
+# Only the final voice router may use this exception. A bare quoted noun
+# is ambiguous; require imperative punctuation or an explicit request.
+_SMILE_WRAPPERS = {'«': '»', '“': '”', '"': '"'}
+_SMILE_REQUEST = {
+    'fr': re.compile(r'souris *!|(?:souris[- ]moi|fais[- ]moi un sourire) *[.!]?'),
+    'en': re.compile(r'smile *!|(?:please smile(?: for me)?|smile for me) *[.!]?'
+                     r'|(?:could|can) you smile(?: for me)?(?:,? please)? *\?'),
+}
+
+
+def final_smile_order(text: str, info: dict) -> str:
+    """Return a routing key only, never replacement dialogue or caption text."""
+    raw = text.strip()
+    if len(raw) < 3 or _SMILE_WRAPPERS.get(raw[0]) != raw[-1]:
+        return text
+    lang = info.get('asr_language')
+    if (info.get('asr') not in ('Large v3 · Vulkan', 'Vulkan')
+            or lang not in _SMILE_REQUEST or info.get('asr_raw') != lang
+            or info.get('original_asr') or info.get('gesture_review')):
+        return text
+    if _SMILE_REQUEST[lang].fullmatch(raw[1:-1].strip().lower()):
+        return 'smile'
+    return text
+
+
 def needs_review(text):
     # Known uncertain English ASR output is never a synonym for an order.
     return bool(re.fullmatch(r'(?:could|can) you smidd?le(?: for me)?(?:,? please)?', clean(text)))
