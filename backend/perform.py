@@ -127,7 +127,16 @@ async def review_audio(audio: bytes, text: str) -> str | None:
     return None
 
 
-async def decide(client,text):
+def explicit_pass(chunks):
+    # Distinguish an authoritative no-action decision from a broken tool stream.
+    return bool(chunks and chunks[-1].get('finish_reason') == 'stop'
+                and all(not c.get('finish_reason') for c in chunks[:-1])
+                and all(c.get('index', 0) == 0 and not c['delta'].get('tool_calls')
+                        and not c['delta'].get('function_call') for c in chunks)
+                and ''.join(c['delta'].get('content') or '' for c in chunks).strip() == 'PASS')
+
+
+async def decide(client,text, *, on_pass=None):
     value = clean(text)
     if value in UNCERTAIN or value == "fais l'amour" or re.match(
             r"^(?:ne |n'|ne pas |il dit |elle dit |dans le film |don't |do not |no hagas |«|\")", value):
@@ -149,6 +158,8 @@ async def decide(client,text):
                 if not line.startswith('data:'):continue
                 raw=line[5:].strip()
                 if raw=='[DONE]':
+                    if on_pass is not None and not expected and explicit_pass(chunks):
+                        return on_pass
                     result = parse(chunks)
                     return result if not expected or (result and result[1] == expected) else None
                 packet=json.loads(raw)

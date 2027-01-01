@@ -32,13 +32,26 @@ def database():
         yield db
 
 
+def peek(key):
+    """Speculative reads must not create a database or initialize a schema."""
+    path = Path(os.environ.get("GNM_CONVERSATION_DIR", ROOT / "avatars" / ".conversations")) / "player.sqlite3"
+    if not path.exists():
+        return None, []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return _read(db, key)
+
+
 def load(key):
     with database() as db:
-        row = db.execute(
-            "SELECT session,history FROM threads WHERE id=? AND updated>=?",
-            (key, int(time.time()) - TTL),
-        ).fetchone()
-        return (row[0], json.loads(row[1])) if row else (None, [])
+        return _read(db, key)
+
+
+def _read(db, key):
+    row = db.execute(
+        "SELECT session,history FROM threads WHERE id=? AND updated>=?",
+        (key, int(time.time()) - TTL),
+    ).fetchone()
+    return (row[0], json.loads(row[1])) if row else (None, [])
 
 
 def save(key, session, history):

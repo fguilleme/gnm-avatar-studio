@@ -491,6 +491,9 @@ async def conversation(ws):
                     if captured_turn != turn: return
                     if not remote and reply=='tr':
                         raise ValueError('Turkish speech requires a compatible remote voice.')
+                    if draft and anticipate.guarded() and (source != 'fr' or reply != 'fr'
+                            or detected not in (None, 'fr')):
+                        drop()
                     last_source=source
                     c=c.model_copy(update={'language':reply})
                     await send('conversation.language',source=last_source,reply=reply)
@@ -597,9 +600,16 @@ async def conversation(ws):
                 if (avatar and not web_turn and endpoint and endpoint == polystrata.turn_endpoint()
                         and os.getenv('GNM_PERFORM') == '1' and not os.getenv('GNM_HERMES_PYTHON')):
                     from .perform import decide, CAT, spoken_order
-                    drop()  # No tools or actions on speculative transcripts.
-                    result = await decide(client, spoken_order(text) if audio else text)
-                    if result:
+                    # Only the final transcript may enter the tool router. Fail closed
+                    # on ambiguous routing, including errors that normally return None.
+                    passed = object()
+                    order = spoken_order(text) if audio else text
+                    result = await decide(client, order, on_pass=passed) if draft else await decide(client, order)
+                    if captured_turn != turn:
+                        return
+                    if result is not passed:
+                        drop()
+                    if result and result is not passed:
                         call_id, gesture = result
                         await send('assistant.perform', avatar=avatar, action=gesture,
                                    tool='avatar_perform', call_id=call_id,
@@ -607,6 +617,8 @@ async def conversation(ws):
                         if gesture == 'kiss':
                             # No response tokens or synthesized audio until release.
                             await asyncio.sleep(CAT[gesture]['ms']/1000 + .12)
+                elif draft and anticipate.guarded():
+                    drop()
                 answer = None
                 started = False
                 payload = dict(
@@ -1076,7 +1088,8 @@ async def conversation(ws):
                         if c.stream:
                             if c.fast_voice and stream_enabled:
                                 fast_voice.warmup()
-                            if engine:
+                            # Keep captions and Smart Turn, not tentative semantic gestures.
+                            if engine and not anticipate.guarded():
                                 listener = reactions.Listener(engine, emit, c.language)
 
                             async def partial(
@@ -1103,7 +1116,8 @@ async def conversation(ws):
                                 turn_model=smart_turn.model,
                             )
                             preview.revision = revision
-                            if anticipate.route(c) and portable.asr_hint.get()=="fr":
+                            if (anticipate.route(c) and portable.asr_hint.get() == "fr"
+                                    and (not anticipate.guarded() or (avatar and c.language == "fr" and not c.memory_device))):
                                 draft = anticipate.Draft(
                                     client,
                                     c,

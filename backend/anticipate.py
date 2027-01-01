@@ -96,12 +96,14 @@ class EarlyFinal:
             self.discard()
 
 
+def guarded():
+    return os.getenv("GNM_PERFORM") == "1" and os.getenv("GNM_GUARDED_DRAFT") == "1"
+
+
 def route(c):
     if (
         os.getenv("GNM_ANTICIPATE") != "1"
-        # Tool decisions require confirmed text; dialogue would discard this
-        # LLM draft anyway. EarlyFinal ASR remains independent.
-        or os.getenv("GNM_PERFORM") == "1"
+        or (os.getenv("GNM_PERFORM") == "1" and not guarded())
         or c.provider != "polystrata"
         or os.getenv("GNM_HERMES_PYTHON")
         or os.getenv("GNM_LLM_KEY")
@@ -122,6 +124,8 @@ def settings(c):
         c.tts_engine,
         c.fish_expression,
         c.memory_device,
+        c.voice,
+        c.reply_language,
     )
 
 
@@ -134,7 +138,8 @@ def comparable(text):
 
 class Draft:
     def __init__(self, client, c, avatar, handle, transient, prepare=None):
-        self.prepare = prepare
+        # No synthesis or external requests while the gesture route is undecided.
+        self.prepare = None if guarded() else prepare
         self.opening = None
         self.client, self.cfg = client, c
         self.provider = route(c)
@@ -210,7 +215,7 @@ class Draft:
                         return
                     self.thread = self.book.thread(self.handle, self.provider)
                 _, previous = (
-                    await asyncio.to_thread(memory.load, self.thread)
+                    await asyncio.to_thread(memory.peek if guarded() else memory.load, self.thread)
                     if self.thread
                     else self.transient.get(self.provider, (None, []))
                 )
