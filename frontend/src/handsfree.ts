@@ -16,7 +16,9 @@ export class VoiceGate {
   private prefix = 0;
   private prefixWords = 0;
   private stable = false;
-  private confident = false;
+  private tapered = false;
+  private envelope: number[] = [];
+  private cadence = false;
   private resumed = false;
   private hesitant = false;
   constructor(frameMs: 40 | 200 = 200, adaptive = false) {
@@ -56,7 +58,7 @@ export class VoiceGate {
         return key;
       };
       this.stable =
-        this.prefixWords >= 2 &&
+        this.prefixWords >= 1 &&
         words.length >= this.prefixWords &&
         fingerprint(this.prefixWords) === this.prefix;
       const last = words.at(-1) ?? "";
@@ -66,25 +68,26 @@ export class VoiceGate {
         );
       this.stable =
         this.stable &&
+        words.length >= 2 &&
         /[.!?]$/u.test(text.trim()) &&
         !/^(?:de|du|un|une|le|la|les|à|pour|avec|sans|dans|sur|que|qui|si|je|tu|il|elle|on|est|as|des|a|an|the|of|to|for|in|is|are|your|my|because|if|with)$/u.test(
           last,
         );
-      this.confident =
+      // A prefix can grow, but not be replaced. A single initial word
+      // is sufficient only in combination with the acoustic envelope.
+      this.cadence =
+        this.stable &&
+        this.voicedMs >= 720 &&
         !this.hesitant &&
-        this.prefixWords >= 3 &&
-        words.length >= 4 &&
-        this.voicedMs >= 1200 &&
-        ms >= this.duration - this.quiet + 120 &&
-        /^(?:(?:dis-moi,?\s+)?(?:en une phrase,?\s+)?(?:de )?quel(?:le)?s?|quand|comment|combien|pourquoi|où|what|when|where|why|how|which)\s+[^.!?…«»“”"]+\?\s*$/iu.test(
+        !/[«»“”"]|\b(?:but|or|and|mais|ou|et|non|pas|not|no)\s*[.!?]$/iu.test(
           text,
         ) &&
         !words.some((w) =>
-          /^(?:euh+|heu+|hum+|hmm+|uh+|um+|mais|ou|or|and|et|but|sour\p{L}*|bisou\p{L}*|tête|tourne\p{L}*|smil\p{L}*|kiss|turn|wink|nod|look|frown|please|non|pas|not|no)$/u.test(
+          /^(?:sour\p{L}*|bisou\p{L}*|tête|tourne\p{L}*|smil\p{L}*|kiss|turn|wink|nod|look|frown|please|non|pas|not|no)$/u.test(
             w,
           ),
-        ) &&
-        this.stable;
+        );
+      this.stable = this.stable && this.prefixWords >= 2;
       this.prefixWords = words.length;
       this.prefix = fingerprint(words.length);
       return;
@@ -129,18 +132,17 @@ export class VoiceGate {
     // New speech invalidates even a convincing earlier question mark.
     const lastVoice = this.duration - this.quiet;
     if (this.adaptive) {
-      // A one-clause question can still be revised. Never shorten a turn
-      // that has already resumed after a pause or lost its current hint.
-      return !this.resumed &&
-        this.confident &&
-        this.previewMs >= lastVoice + 120 &&
-        this.hintMs > lastVoice
-        ? 560
-        : this.hesitant || (this.previewMs < lastVoice && !this.resumed)
-          ? 2000
-          : !this.resumed && this.stable && this.previewMs >= lastVoice + 120
-            ? 1600
-            : 1680;
+      // The exact same falling contour can precede a correction. Keep
+      // 1.5 s of lookahead plus two 20 ms frames even when all votes agree.
+      if (this.hesitant || (this.previewMs < lastVoice && !this.resumed))
+        return 2000;
+      if (this.resumed || this.previewMs < lastVoice + 120) return 1680;
+      if (
+        this.cadence &&
+        (this.tapered || (this.stable && this.hintMs > lastVoice))
+      )
+        return 1540;
+      return this.stable && this.prefixWords >= 3 ? 1600 : 1680;
     }
     if (!this.complete || this.previewMs < lastVoice) return 1020;
     if (this.choice) return this.previewMs >= lastVoice + 120 ? 720 : 1020;
@@ -149,7 +151,8 @@ export class VoiceGate {
   resume() {
     this.stable = false;
     this.prefixWords = this.prefix = 0;
-    this.confident = this.hesitant = this.resumed = false;
+    this.envelope = [];
+    this.cadence = this.tapered = this.hesitant = this.resumed = false;
     this.prior = [];
     this.recording = [];
     this.attack = this.attackEnergy = this.attackMs = this.hintMs = 0;
@@ -191,7 +194,17 @@ export class VoiceGate {
       ) {
         if (protect) {
           if (this.quiet >= 300) this.resumed = true;
-          this.stable = this.confident = false;
+          this.stable = this.cadence = false;
+          if (this.quiet >= 120) this.envelope = [];
+          this.envelope.push(rms);
+          if (this.envelope.length > 15) this.envelope.shift();
+          const peak = Math.max(...this.envelope);
+          const last = this.envelope.slice(-3);
+          this.tapered =
+            this.envelope.length >= 5 &&
+            peak > 0.015 &&
+            last.reduce((a, b) => a + b, 0) < 1.65 * peak &&
+            rms < 0.42 * peak;
           this.hintMs = 0;
         }
         voiced++;

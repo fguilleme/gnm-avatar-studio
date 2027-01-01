@@ -42,7 +42,29 @@ function candidate() {
   g.preview("What is your name?", 2.24);
   return g;
 }
-assert.equal(tail(candidate(), 520, 1000), 560);
+// Even perfect punctuation and a strong model vote cannot rule out a correction.
+assert.equal(tail(candidate(), 520, 1520), 0);
+function cadence(ending) {
+  const gate = session();
+  gate.preview("Merci", 1.8);
+  for (const v of [4200, 3500, 2300, 800]) gate.feed(frame(v));
+  tail(gate, 40, 480);
+  gate.preview(ending, 2.52);
+  return gate;
+}
+assert.equal(tail(cadence("Merci beaucoup."), 520, 2000), 1560);
+for (const s of [
+  "Merci mais...",
+  "Merci pour",
+  "Merci pour le.",
+  "Merci de sourire.",
+  "Autre phrase.",
+])
+  assert.equal(tail(cadence(s), 520, 1560), 0, s);
+const weak = cadence("Merci beaucoup.");
+assert.equal(tail(weak, 520, 1480), 0);
+assert.equal(weak.feed(frame(130)).kind, "voice");
+assert.equal(tail(weak, 40, 1600), 0);
 const changed = candidate();
 changed.preview("What is your name and", 2.4);
 assert.equal(tail(changed, 520, 1600), 0);

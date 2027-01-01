@@ -59,6 +59,15 @@ class EarlyFinal:
         if self.adaptive and len(pcm) == 1280:
             # Keep a full decode available after short inter-word gaps.
             quiet_ms = 400 if self.attempts else 220
+            # Advance only the private decode, never the final. Compare the
+            # last voiced 40 ms with the preceding 120 ms (no trailing zeros).
+            if (self.voiced >= 32000 and not self.task and self.attempts < 2
+                    and len(self.samples) - self.voiced >= 120 * 32):
+                tail = np.frombuffer(self.samples, '<i2', count=2560,
+                                     offset=self.voiced - 5120).astype(np.float32)
+                prior, last = tail[:-640], tail[-640:]
+                if np.dot(last, last) * 12 < np.dot(prior, prior):
+                    quiet_ms = 240 if self.attempts else 120
         if len(self.samples) > 320000:
             self.discard()
         elif (
@@ -151,6 +160,7 @@ class Draft:
         self.prepare = None if guarded() else prepare
         self.opening = None
         self.client, self.cfg = client, c
+        self.initial = c
         self.provider = route(c)
         self.avatar, self.handle = avatar, handle
         self.book = None
@@ -173,7 +183,7 @@ class Draft:
 
     def feed(self, pcm):
         # Read the same 20 ms windows as the Player, not elapsed network time.
-        if end := last_voice(pcm):
+        if end := last_voice(pcm, 0.0035 if os.getenv("GNM_LOCAL_TURN") == "1" else 0.005):
             self.voiced = self.count + end
             self.discard()
         self.count += len(pcm) // 2
@@ -187,6 +197,7 @@ class Draft:
         if comparable(text) != comparable(self.text):
             self.discard()
             self.text = text
+            self.cfg = self.initial
         self.maybe_start()
 
     def maybe_start(self):
@@ -194,7 +205,7 @@ class Draft:
         quick = local_enabled()
         if quick:
             from .perform import local_route
-            if local_route(self.text) != 'pass':
+            if self.task or local_route(self.text) != 'pass':
                 return
         if (
             self.task
@@ -209,6 +220,15 @@ class Draft:
             or any(web_lookup.resolve(self.text, self.cfg.web, self.cfg.language))
         ):
             return
+        # Prepare a private English draft only on a decisive local switch.
+        # Never change the conversation locale or the authoritative request.
+        self.cfg = self.initial
+        if (quick and os.getenv('GNM_LANGUAGE_TURN') == '1'
+                and self.cfg.reply_language == 'auto' and self.cfg.fast_voice
+                and self.cfg.tts_engine == 'fish'):
+            from .language_turn import local_choice
+            if local_choice(self.text, None, 'auto', 'fr') == ('en', 'en'):
+                self.cfg = self.cfg.model_copy(update={'language': 'en'})
         self.attempts += 1
         self.buffer = asyncio.Queue(maxsize=8)
         self.before = None

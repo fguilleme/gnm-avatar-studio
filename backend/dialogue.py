@@ -499,8 +499,10 @@ async def conversation(ws):
                     if captured_turn != turn: return
                     if not remote and reply=='tr':
                         raise ValueError('Turkish speech requires a compatible remote voice.')
-                    if draft and anticipate.guarded() and (source != 'fr' or reply != 'fr'
-                            or detected not in (None, 'fr')):
+                    if draft and anticipate.guarded() and (
+                            source != draft.cfg.language or reply != draft.cfg.language
+                            or detected not in (None, draft.cfg.language)
+                            or (draft.cfg.language == 'en' and detected != 'en')):
                         drop()
                     last_source = reply if quick and pref == 'auto' else source
                     c=c.model_copy(update={'language':reply})

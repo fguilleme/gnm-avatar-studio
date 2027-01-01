@@ -524,3 +524,47 @@ def test_stalled_draft_does_not_hold_final(monkeypatch, tmp_path):
             await finish(ws, task)
 
     asyncio.run(check())
+
+def test_weak_restart_discards_private_draft(monkeypatch):
+    from backend.anticipate import Draft
+    from unittest.mock import Mock
+    monkeypatch.setenv('GNM_LOCAL_TURN', '1')
+    d = Draft(None, None, None, None, True)
+    d.maybe_start = lambda: None
+    job = d.task = Mock()
+    d.buffer = object()
+    d.feed((130).to_bytes(2, 'little') * 640)
+    job.cancel.assert_called_once()
+    assert d.task is None and d.buffer is None and d.voiced == 640
+
+def test_early_falling_tail(monkeypatch):
+    from backend.anticipate import EarlyFinal
+    monkeypatch.setenv('GNM_LOCAL_TURN', '1')
+    async def check():
+        for declining in [False, True]:
+            v=EarlyFinal()
+            for k in [3000]*24 + ([1800,600] if declining else [3000,3000]):
+                v.feed(k.to_bytes(2,'little')*640)
+            for _ in range(3): v.feed(bytes(1280))
+            assert bool(v.task) == declining
+            v.feed((130).to_bytes(2,'little')*640)
+            assert not v.task
+    asyncio.run(check())
+
+
+def test_guarded_english_text_only(monkeypatch):
+    from backend.anticipate import Draft
+    for k in ('GNM_PERFORM','GNM_GUARDED_DRAFT','GNM_LOCAL_TURN','GNM_LANGUAGE_TURN'):
+        monkeypatch.setenv(k,'1')
+    async def check():
+        c=dialogue.Command(seq=1,type='user.speech.started',provider='polystrata',fast_voice=True,tts_engine='fish',web='off',reply_language='auto')
+        d=Draft(None,c,None,None,True)
+        d.feed(LOUD); d.feed(QUIET); d.feed(QUIET)
+        d.offer('Hello, what is your favorite color?',.5)
+        assert not d.task  # No local pass: leave the router in control.
+        d.offer('Hello, my name is Alex. What is your favorite color?',.6)
+        assert d.task and d.cfg.language=='en' and c.language=='fr' and not d.prepare
+        assert not d.matches(c,d.text,False)
+        d.feed(LOUD)
+        assert not d.task
+    asyncio.run(check())
