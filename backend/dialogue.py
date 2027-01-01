@@ -350,6 +350,8 @@ async def conversation(ws):
     seq = last = turn = 0
     job = None
     avatar = handle = None
+    from .language_turn import VoicePrior
+    voice_prior = VoicePrior()
     last_source = None
     transient = {}
     last_search = None
@@ -425,7 +427,7 @@ async def conversation(ws):
                 key = None
 
         async def run(c, audio, send):
-            nonlocal key, listener, last_search, last_source
+            nonlocal key, listener, last_search, last_source, voice_prior
             start = time.perf_counter()
             stage = "Whisper" if audio else "Ani"
             tickets = []
@@ -495,7 +497,11 @@ async def conversation(ws):
                     from .language_turn import choose
                     detected=(portable.asr_info.get() or {}).get('asr_language') if audio else None
                     pref=c.reply_language or (c.language if 'language' in c.model_fields_set else 'auto')
-                    source, reply=await choose(client,text,detected,pref,last_source or 'fr')
+                    context = last_source or 'fr'
+                    if audio and quick and pref == 'auto':
+                        from .language_turn import spoken_context
+                        context = spoken_context(text, detected, context)
+                    source, reply=await choose(client,text,detected,pref,context)
                     if captured_turn != turn: return
                     if not remote and reply=='tr':
                         raise ValueError('Turkish speech requires a compatible remote voice.')
@@ -504,6 +510,10 @@ async def conversation(ws):
                             or detected not in (None, draft.cfg.language)
                             or (draft.cfg.language == 'en' and detected != 'en')):
                         drop()
+                    if audio and quick and pref == 'auto':
+                        voice_prior.confirm(last_source, source, reply)
+                    else:
+                        voice_prior = VoicePrior()
                     last_source = reply if quick and pref == 'auto' else source
                     c=c.model_copy(update={'language':reply})
                     await send('conversation.language',source=source,reply=reply)
@@ -1086,6 +1096,7 @@ async def conversation(ws):
                     last_search = None
                     avatar, handle = c.avatar, c.conversation_id
                     last_source = None
+                    voice_prior = VoicePrior()
                     await send("avatar.selected", avatar=c.avatar)
                 elif c.type in ("user.message", "user.speech.started"):
                     await cancel()
@@ -1096,7 +1107,12 @@ async def conversation(ws):
                     if not last_source:
                         last_source=locale_code(c.locale) or 'fr'
                     explicit=c.reply_language if c.reply_language is not None else (c.language if 'language' in c.model_fields_set else None)
-                    portable.asr_hint.set(locale_code(explicit) or last_source)
+                    from .language_turn import local_enabled
+                    hint = locale_code(explicit) or last_source
+                    if (c.type == 'user.speech.started' and explicit == 'auto'
+                            and revision and local_enabled()):
+                        hint = voice_prior.hint(c.locale, last_source)
+                    portable.asr_hint.set(hint)
                     engine = classifier.get_classifier() if c.reactions else None
                     emit = sender()
                     if c.type == "user.message":

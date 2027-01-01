@@ -43,6 +43,33 @@ _REQUEST = re.compile(r'(?:réponds(?:-moi)?|parle(?:-moi)?) en (anglais|frança
 _META = re.compile(r"\b(?:langue|language|répond\w*|parle\w*|speak|reply|answer|translate|tradui\w*|anglais\w*|français\w*|english|french|sous-titres?|captions?|subtitles?)\b|[«»“”\"]")
 
 
+class VoicePrior:
+    """One socket. Let a clear switch speak now, but confirm it before
+    using it as the default decoder for an ambiguous follow-up."""
+    pending = None
+
+    def hint(self, locale, last):
+        from .short_turn import locale_code
+        home = locale_code(locale)
+        if self.pending == last and {home, last} == {'fr', 'en'}:
+            return home
+        return last
+
+    def confirm(self, previous, source, reply):
+        self.pending = source if source == reply and previous != source else None
+
+
+def spoken_context(text, detected, last):
+    # Only final spoken acknowledgements in Auto; shared words like OK
+    # keep the session language. Do not reinterpret a quoted or typed word.
+    if {detected, last} == {'fr', 'en'}:
+        val = text.casefold().strip().rstrip(' .!?')
+        if ((detected == 'fr' and val in ('oui', 'non', 'merci', 'coucou', 'salut', 'bonjour'))
+                or (detected == 'en' and val in ('yes', 'no', 'thanks', 'hi', 'hello'))):
+            return detected
+    return last
+
+
 def local_choice(text, detected, preference, last):
     val = text.casefold().strip().rstrip(' .!?')
     reply = preference if preference != 'auto' else None
