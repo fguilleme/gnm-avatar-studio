@@ -12,12 +12,12 @@ from .live_audio import as_wav
 from . import personal_memory
 
 
-def last_voice(pcm):
+def last_voice(pcm, threshold=0.005):
     values = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
     end = 0
     for start in range(0, len(values), 320):
         part = values[start : start + 320]
-        if np.dot(part, part) > len(part) * (0.005 * 32768) ** 2:
+        if np.dot(part, part) > len(part) * (threshold * 32768) ** 2:
             end = start + len(part)
     return end
 
@@ -26,6 +26,8 @@ class EarlyFinal:
     """Start the full decoder during silence; never promote a sliding caption."""
 
     def __init__(self):
+        self.adaptive = os.getenv('GNM_LOCAL_TURN') == '1'
+        self.full_context = False
         self.samples = bytearray()
         self.voiced = self.attempts = 0
         self.task = None
@@ -46,7 +48,7 @@ class EarlyFinal:
     def feed(self, pcm):
         if len(self.samples) > 320000:
             return
-        end = last_voice(pcm)
+        end = last_voice(pcm, 0.0035 if self.adaptive else 0.005)
         if end:
             self.discard()
             self.voiced = len(self.samples) + 2 * end
@@ -54,6 +56,9 @@ class EarlyFinal:
         # Fine frames expose brief gaps between syllables that 200 ms blocks
         # used to hide. Reserve the second attempt for a sustained pause.
         quiet_ms = 280 if self.attempts and len(pcm) == 1280 else 120
+        if self.adaptive and len(pcm) == 1280:
+            # Keep a full decode available after short inter-word gaps.
+            quiet_ms = 400 if self.attempts else 220
         if len(self.samples) > 320000:
             self.discard()
         elif (
@@ -64,12 +69,16 @@ class EarlyFinal:
         ):
             self.attempts += 1
             self.prefix = bytes(self.samples)
+            # Short utterances otherwise pay for two serial Whisper passes.
+            # Run the ordinary full-context decoder privately during the hold.
+            self.full_context = (self.adaptive and len(pcm) == 1280
+                                 and self.voiced <= 2 * 32000)
             self.task = asyncio.create_task(self.decode())
 
     async def decode(self):
         try:
             text = await portable.recognize_vulkan_final(
-                as_wav(self.prefix, 16000), early=True
+                as_wav(self.prefix, 16000), early=not self.full_context
             )
             return text, portable.asr_info.get()
         except Exception:
@@ -83,14 +92,14 @@ class EarlyFinal:
             if (
                 len(pcm) % 2
                 or not pcm.startswith(self.samples)
-                or len(pcm) - len(self.prefix) > 32000
+                or len(pcm) - len(self.prefix) > (64000 if self.adaptive else 32000)
                 or as_wav(pcm, 16000) != blob
-                or last_voice(pcm[len(self.prefix) :])
+                or last_voice(pcm[len(self.prefix) :], 0.0035 if self.adaptive else 0.005)
             ):
                 return None
             text, info = await self.task
             if text and info:
-                portable.asr_info.set(dict(info, early_asr=True))
+                portable.asr_info.set(dict(info, early_asr=not self.full_context))
                 return text
         finally:
             self.discard()

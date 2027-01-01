@@ -428,6 +428,7 @@ export default function Talk({
     // Duplex echo cancellation keeps its original 200 ms reference frames.
     const gate = new VoiceGate(
       !monitor && fast && canStream && smartTurn.current ? 40 : 200,
+      true,
     );
     let tail = 0,
       sentBytes = 0;
