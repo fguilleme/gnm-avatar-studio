@@ -152,8 +152,15 @@ _INFO = re.compile(r"(?:what (?:is|are)|how (?:many|much)|(?:dis-moi,? (?:en une
 _CUE = re.compile(r"\b(?:and|then|et|puis|please|can|could|would|do|fais|peux|pouvez|montre|faire|tête|regard\w*|yeux|sour\w*|bisou\w*|geste\w*|expression\w*|pose|tourne\w*|smil\w*|kiss\w*|brow\w*|head|face|look\w*|turn\w*|wink\w*|nod\w*|blink\w*|frown\w*|gesture\w*)\b")
 
 
+def needs_review(text):
+    # Known uncertain English ASR output is never a synonym for an order.
+    return bool(re.fullmatch(r'(?:could|can) you smidd?le(?: for me)?(?:,? please)?', clean(text)))
+
+
 def local_route(text):
     value = clean(text)
+    if needs_review(value):
+        return 'block'
     if _CHAT.fullmatch(value):
         return 'pass'
     if _BLOCK.search(value) and not re.fullmatch(r"(?:fais|dis) non (?:de|avec) la tête", value):
@@ -161,7 +168,8 @@ def local_route(text):
     for action, phrase in _DIRECT.items():
         if re.fullmatch(r'(?:(?:could you|can you|please) )?' + phrase + r'(?:,? please)?', value):
             return action
-    if _INFO.fullmatch(value) and not _CUE.search(value.removeprefix('et ')):
+    question = re.sub(r"^(?:hello[,.]? )?(?:my name is|i am) [^\W\d_]+[.!] ", '', value)
+    if _INFO.fullmatch(question) and not _CUE.search(value.removeprefix('et ')):
         return 'pass'
     return None
 

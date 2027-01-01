@@ -74,3 +74,10 @@ def test_local_final(monkeypatch, tmp_path, case):
         finally:
             await qa.finish(ws,task)
     asyncio.run(check())
+
+def test_english_review():
+    for wrong in ('Could you smidle for me, please?', 'Could you smiddle for me please?'):
+        assert perform.local_route(wrong) == 'block'
+        assert perform.needs_review(wrong)
+    for line in ('Do not smile', 'Could you smile for me?', 'He said smiddle'):
+        assert not perform.needs_review(line)

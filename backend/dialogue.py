@@ -455,8 +455,13 @@ async def conversation(ws):
                     if not text or (info.get('early_asr') and info.get('asr_raw') and
                             (info['asr_seconds']<1.4 or info['asr_raw']!=info['asr_language'] or info['asr_confidence']<.78)):
                         text = await transcribe(client, audio, c.text)
+                    elif quick and info.get('early_asr') and info.get('asr_language') == 'en':
+                        from .perform import needs_review
+                        if needs_review(text):
+                            # Full context, same WAV; never infer an action from a typo.
+                            text = await transcribe(client, audio, c.text)
+                    # A partial must not replace a revised final in local routing.
                     if checkpoint and portable.asr_info.get() and not quick:
-                        # A partial must not replace a revised final in local routing.
                         text, decision = checkpoint.finish(audio, text, portable.asr_info.get())
                         portable.asr_info.set(decision)
                     evidence = portable.asr_info.get() or {}

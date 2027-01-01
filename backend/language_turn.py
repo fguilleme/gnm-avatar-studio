@@ -55,14 +55,11 @@ def local_choice(text, detected, preference, last):
     if _META.search(val) or detected not in (None, 'fr', 'en'):
         return None
     hint = text_hint(val, None)
-    if re.fullmatch(r'(?:comment vas-tu|merci beaucoup|bonjour (?:à tous|ma belle)|fais[- ]moi un bisou|fronce les sourcils|souris[- ]moi)', val):
+    if re.fullmatch(r'(?:comment vas-tu|merci beaucoup|bonjour (?:à tous|ma belle)|fais[- ]moi un bisou|fronce les sourcils|souris(?:[- ]moi)?)', val):
         hint = 'fr'
     if hint and detected in (None, hint):
         return hint, reply or hint
-    # Acoustic evidence alone is sufficient only for a known language, never
-    # a switch or an embedded request to change response language.
-    if detected == last and len(val.split()) >= 2 and not hint:
-        return last, reply or last
+    # Unclear or contradictory evidence stays on the multilingual path.
 
 
 async def choose(client,text,detected,preference,last):
