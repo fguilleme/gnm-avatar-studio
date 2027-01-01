@@ -181,6 +181,12 @@ class Draft:
         self.maybe_start()
 
     def maybe_start(self):
+        from .language_turn import local_enabled
+        quick = local_enabled()
+        if quick:
+            from .perform import local_route
+            if local_route(self.text) != 'pass':
+                return
         if (
             self.task
             or self.attempts >= 2
@@ -189,7 +195,7 @@ class Draft:
             or self.end < self.voiced
             or self.end > 160000
             or len(self.text) >= 450
-            or len(self.text.split()) < 3
+            or len(self.text.split()) < (1 if quick else 3)
             or self.thread in memory.active
             or any(web_lookup.resolve(self.text, self.cfg.web, self.cfg.language))
         ):

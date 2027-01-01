@@ -33,7 +33,43 @@ def text_hint(text, last):
     return 'en' if margin >= 2 else 'fr' if margin <= -2 else last
 
 
+def local_enabled():
+    return all(os.getenv(k) == '1' for k in ('GNM_PERFORM', 'GNM_GUARDED_DRAFT', 'GNM_LOCAL_TURN'))
+
+
+# Never let an isolated ASR language label flip a conversation.
+_ACK = re.compile(r'(?:oui|non|merci|coucou|salut|yes|no|thanks|hi|hello|bonjour|ok(?:ay)?|h+m+|m+h*m*)')
+_REQUEST = re.compile(r'(?:réponds(?:-moi)?|parle(?:-moi)?) en (anglais|français)|(?:please )?(?:reply|answer|speak)(?: to me)? in (english|french)')
+_META = re.compile(r"\b(?:langue|language|répond\w*|parle\w*|speak|reply|answer|translate|tradui\w*|anglais\w*|français\w*|english|french|sous-titres?|captions?|subtitles?)\b|[«»“”\"]")
+
+
+def local_choice(text, detected, preference, last):
+    val = text.casefold().strip().rstrip(' .!?')
+    reply = preference if preference != 'auto' else None
+    if _ACK.fullmatch(val):
+        return last, reply or last
+    request = _REQUEST.fullmatch(val)
+    if request:
+        return ('fr' if request[1] else 'en',
+                'en' if (request[1] or request[2]) in ('anglais', 'english') else 'fr')
+    if _META.search(val) or detected not in (None, 'fr', 'en'):
+        return None
+    hint = text_hint(val, None)
+    if re.fullmatch(r'(?:comment vas-tu|merci beaucoup|bonjour (?:à tous|ma belle)|fais[- ]moi un bisou|fronce les sourcils|souris[- ]moi)', val):
+        hint = 'fr'
+    if hint and detected in (None, hint):
+        return hint, reply or hint
+    # Acoustic evidence alone is sufficient only for a known language, never
+    # a switch or an embedded request to change response language.
+    if detected == last and len(val.split()) >= 2 and not hint:
+        return last, reply or last
+
+
 async def choose(client,text,detected,preference,last):
+    if local_enabled():
+        decision = local_choice(text, detected, preference, last)
+        if decision:
+            return decision
     # A shared acknowledgement carries no evidence of a language change,
     # even if a decoder/classifier confidently assigns it a language.
     if re.fullmatch(r"[\W_]*(?:o\.?k(?:ay)?|okay|okey|окей|ок|h+m+|m+h*m*)[\W_]*", text.casefold()):

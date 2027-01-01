@@ -431,6 +431,8 @@ async def conversation(ws):
             tickets = []
             opening = None
             captured_turn = turn
+            from .language_turn import local_enabled
+            quick = local_enabled()
             checkpoint = revision
             attempted = bool(draft and draft.attempts)
             web_turn = False
@@ -453,7 +455,8 @@ async def conversation(ws):
                     if not text or (info.get('early_asr') and info.get('asr_raw') and
                             (info['asr_seconds']<1.4 or info['asr_raw']!=info['asr_language'] or info['asr_confidence']<.78)):
                         text = await transcribe(client, audio, c.text)
-                    if checkpoint and portable.asr_info.get():
+                    if checkpoint and portable.asr_info.get() and not quick:
+                        # A partial must not replace a revised final in local routing.
                         text, decision = checkpoint.finish(audio, text, portable.asr_info.get())
                         portable.asr_info.set(decision)
                     evidence = portable.asr_info.get() or {}
@@ -494,9 +497,9 @@ async def conversation(ws):
                     if draft and anticipate.guarded() and (source != 'fr' or reply != 'fr'
                             or detected not in (None, 'fr')):
                         drop()
-                    last_source=source
+                    last_source = reply if quick and pref == 'auto' else source
                     c=c.model_copy(update={'language':reply})
-                    await send('conversation.language',source=last_source,reply=reply)
+                    await send('conversation.language',source=source,reply=reply)
                 if engine:
                     listener = reactions.Listener(engine, send, c.language)
                     listener.offer(text, 0.0, final=True)
@@ -603,7 +606,7 @@ async def conversation(ws):
                     # Only the final transcript may enter the tool router. Fail closed
                     # on ambiguous routing, including errors that normally return None.
                     passed = object()
-                    order = spoken_order(text) if audio else text
+                    order = spoken_order(text) if audio and not quick else text
                     result = await decide(client, order, on_pass=passed) if draft else await decide(client, order)
                     if captured_turn != turn:
                         return
@@ -613,7 +616,7 @@ async def conversation(ws):
                         call_id, gesture = result
                         await send('assistant.perform', avatar=avatar, action=gesture,
                                    tool='avatar_perform', call_id=call_id,
-                                   model=os.environ['GNM_LLM_MODEL'])
+                                   model='local' if call_id.startswith('local_') else os.environ['GNM_LLM_MODEL'])
                         if gesture == 'kiss':
                             # No response tokens or synthesized audio until release.
                             await asyncio.sleep(CAT[gesture]['ms']/1000 + .12)

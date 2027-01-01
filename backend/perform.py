@@ -136,7 +136,47 @@ def explicit_pass(chunks):
                 and ''.join(c['delta'].get('content') or '' for c in chunks).strip() == 'PASS')
 
 
+# Final-only closed grammar. Anything outside it still needs the full router.
+_DIRECT = {
+    'kiss': r'(?:fais[- ]moi un bisou|fais un bisou|(?:give|blow) me a kiss)',
+    'smile': r'(?:souris(?:[- ]moi)?|fais[- ]moi un sourire|smile(?: for me)?)',
+    'frown': r'(?:fronce les sourcils|frown|furrow your brows)',
+    'turn_left': r'(?:tourne la tête à gauche|turn your head (?:to the )?left)',
+    'turn_right': r'(?:tourne la tête à droite|turn your head (?:to the )?right)',
+}
+_BLOCK = re.compile(r"""[«»“”‘"]|(?:^|\s)'|\b(?:ne|pas|jamais|non|not|never|don't|do not|said|says|dit|disait|citation|quote|repeat|répète|annule|cancel|instead)\b""")
+_CHAT = re.compile(r"(?:oui|non|yes|no|ok(?:ay)?|merci(?: beaucoup)?|thanks|coucou|salut|bonjour(?: ma belle)?|hello|comment vas-tu|how are you(?: today)?)")
+# Restrict no-action shortcuts to single informational questions. Even an
+# embedded gesture cue, quotation or secondary instruction vetoes the shortcut.
+_INFO = re.compile(r"(?:what (?:is|are)|how (?:many|much)|(?:dis-moi,? (?:en une phrase,? )?)?(?:de )?quelle? (?:est|couleur)|(?:tu veux|vous voulez)|(?:et )?pour (?:ton|ta|mon|ma) \w+,? tu as) [\w '’-]+")
+_CUE = re.compile(r"\b(?:and|then|et|puis|please|can|could|would|do|fais|peux|pouvez|montre|faire|tête|regard\w*|yeux|sour\w*|bisou\w*|geste\w*|expression\w*|pose|tourne\w*|smil\w*|kiss\w*|brow\w*|head|face|look\w*|turn\w*|wink\w*|nod\w*|blink\w*|frown\w*|gesture\w*)\b")
+
+
+def local_route(text):
+    value = clean(text)
+    if _CHAT.fullmatch(value):
+        return 'pass'
+    if _BLOCK.search(value) and not re.fullmatch(r"(?:fais|dis) non (?:de|avec) la tête", value):
+        return 'block'
+    for action, phrase in _DIRECT.items():
+        if re.fullmatch(r'(?:(?:could you|can you|please) )?' + phrase + r'(?:,? please)?', value):
+            return action
+    if _INFO.fullmatch(value) and not _CUE.search(value.removeprefix('et ')):
+        return 'pass'
+    return None
+
+
 async def decide(client,text, *, on_pass=None):
+    from .language_turn import local_enabled
+    if local_enabled():
+        route = local_route(text)
+        if route == 'block':
+            return None
+        if route == 'pass':
+            return on_pass
+        if route in CAT:
+            import uuid
+            return 'local_' + uuid.uuid4().hex, route
     value = clean(text)
     if value in UNCERTAIN or value == "fais l'amour" or re.match(
             r"^(?:ne |n'|ne pas |il dit |elle dit |dans le film |don't |do not |no hagas |«|\")", value):
