@@ -99,10 +99,13 @@ class EarlyFinal:
 def route(c):
     if (
         os.getenv("GNM_ANTICIPATE") != "1"
+        # Tool decisions require confirmed text; dialogue would discard this
+        # LLM draft anyway. EarlyFinal ASR remains independent.
+        or os.getenv("GNM_PERFORM") == "1"
         or c.provider != "polystrata"
         or os.getenv("GNM_HERMES_PYTHON")
         or os.getenv("GNM_LLM_KEY")
-        or os.getenv("GNM_LLM_URL", "").rstrip("/") != "http://127.0.0.1:8081/v1"
+        or not polystrata.turn_endpoint()
         or not os.getenv("GNM_LLM_MODEL")
     ):
         return None

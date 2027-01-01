@@ -231,7 +231,7 @@ def _vulkan_gpu_error():
 def _transcribe(audio):
     segments, _ = whisper().transcribe(
         audio,
-        language=os.environ.get("GNM_WHISPER_LANGUAGE") or None,
+        language=None if os.getenv("GNM_WHISPER_LANGUAGE")=="auto" else os.getenv("GNM_WHISPER_LANGUAGE") or None,
         vad_filter=True,
         beam_size=2,
         condition_on_previous_text=False,
@@ -278,6 +278,7 @@ def decode(blob):
 
 
 # Per-coroutine only: multiple sockets can finish in a different order.
+asr_hint = ContextVar("asr_hint",default=None)
 asr_info: ContextVar[dict | None] = ContextVar("asr_info", default=None)
 
 
@@ -308,6 +309,20 @@ def _final_pcm(blob):
     return pcm if pcm and _voiced(pcm) else b""
 
 
+async def gesture_review(blob: bytes) -> str | None:
+    """Use the same serialized GPU queue, without publishing new ASR metadata."""
+    from .whisper_vulkan import decoder
+    if not vulkan_preview_enabled() or not blob.startswith(b'RIFF'):
+        return None
+    pcm = await asyncio.to_thread(_final_pcm, blob)
+    if not pcm or len(pcm) > 192000:
+        return None
+    return await _recognize(
+        lambda data: decoder.decode(data, final=True, gesture=True, hint='fr'),
+        pcm, priority='final',
+    )
+
+
 async def recognize_vulkan_final(blob, *, early=False):
     """Share the warmed preview context. None alone requests the old final route."""
     from .whisper_vulkan import decoder
@@ -322,19 +337,24 @@ async def recognize_vulkan_final(blob, *, early=False):
         return ""
     queued = time.monotonic()
 
+    hint=asr_hint.get()
     def run(data):
         wait = round((time.monotonic() - queued) * 1000)
-        if early:
-            return decoder.decode(data, final=True, early=True), wait
-        return decoder.decode(data, final=True), wait
+        if hint:
+            text=decoder.decode(data,final=True,early=early,hint=hint)
+        elif early:
+            text = decoder.decode(data, final=True, early=True)
+        else:
+            text = decoder.decode(data, final=True)
+        return text, wait, getattr(decoder, "language", None), getattr(decoder,"evidence",{})
 
-    text, wait = await _recognize(run, pcm, priority="final")
+    text, wait, detected, evidence = await _recognize(run, pcm, priority="final")
     if text is None and whisper_gpu_required():
         raise _vulkan_gpu_error()
     if text is not None:
         profile = Path(os.environ["GNM_PREVIEW_VULKAN_DIR"]).name
         engine = "Large v3 · Vulkan" if profile == "large-v3" else "Vulkan"
-        asr_info.set(dict(asr=engine, queue_ms=wait))
+        asr_info.set(dict(asr=engine, queue_ms=wait, **evidence, **({"asr_language":detected} if detected else {})))
     return text
 
 
@@ -359,7 +379,7 @@ async def recognize(blob, *, priority="final"):
 def vulkan_preview_enabled():
     return bool(
         os.getenv("GNM_PREVIEW_VULKAN_DIR")
-        and os.getenv("GNM_WHISPER_LANGUAGE") == "fr"
+        and os.getenv("GNM_WHISPER_LANGUAGE") in ("fr", "auto")
         and (
             (
                 os.getenv("GNM_WHISPER_MODEL")
@@ -374,10 +394,12 @@ def vulkan_preview_enabled():
     )
 
 
-def _preview_pcm(blob):
+def _preview_pcm(blob,hint=None):
     from .whisper_vulkan import decoder
+    if hint and not _voiced(blob):
+        return ""
 
-    result = decoder.decode(blob)
+    result = decoder.decode(blob,hint=hint) if hint else decoder.decode(blob)
     if result is None and whisper_gpu_required():
         raise _vulkan_gpu_error()
     return decode_pcm(blob) if result is None else result
@@ -391,6 +413,15 @@ async def recognize_pcm(blob, rate=16000, *, priority="preview"):
         if priority == "preview" and vulkan_preview_enabled()
         else decode_pcm
     )
+    if fn is _preview_pcm and asr_hint.get():
+        hint = asr_hint.get()
+        def measured(data):
+            from .whisper_vulkan import decoder
+            text = _preview_pcm(data, hint)
+            return text, dict(getattr(decoder, 'evidence', {}), asr_language=getattr(decoder,'language',None))
+        text, info = await _recognize(measured, blob, priority=priority)
+        asr_info.set(info if text else None)
+        return text
     return await _recognize(fn, blob, priority=priority)
 
 

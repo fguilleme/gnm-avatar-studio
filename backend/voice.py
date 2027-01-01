@@ -374,6 +374,7 @@ def render(text, language, voice, emotion):
                     "ja": "Japanese",
                     "zh": "Chinese",
                     "ko": "Korean",
+                    "es": "Spanish", "de": "German", "it": "Italian", "pt": "Portuguese",
                 }[language],
                 "--speaker",
                 voice,

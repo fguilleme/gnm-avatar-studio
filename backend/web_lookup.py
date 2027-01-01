@@ -188,6 +188,15 @@ def intent(text, mode="auto"):
         )
     ):
         return None
+    # Do not export introductions or mistake social uses of "today" for news.
+    if re.search(r"\b(?:my name is|je m'appelle)\b", s, re.I):
+        return None
+    if not _EXPLICIT.match(s) and re.search(
+        r"\bhow (?:are you(?: doing| feeling)?|(?:is|'s) your day(?: going)?)"
+        r"(?: today| this (?:morning|afternoon|evening))?$|"
+        r"\bhow's your day(?: going)?(?: today)?$", s, re.I
+    ):
+        return None
     if _REPEAT.fullmatch(s):
         return None
     explicit = _EXPLICIT.match(s)

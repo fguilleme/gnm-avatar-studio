@@ -89,7 +89,8 @@ def test_short_context_only_for_short_finals(monkeypatch, tmp_path, modern):
         del lib.transcribe_final_ctx
     pcm = bytes(4 * 32000)
     long = bytes(11 * 32000)
-    packets = iter([b"P" + pcm, b"F" + pcm, b"E" + pcm, b"E" + long, b""])
+    # Worker header: one operation byte, two locale bytes, then unmodified PCM.
+    packets = iter([b"Pfr" + pcm, b"Fen" + pcm, b"Efr" + pcm, b"Een" + long, b""])
     monkeypatch.setattr(resource, "setrlimit", lambda *args: None)
     monkeypatch.setattr(whisper_vulkan.ct, "CDLL", lambda path: lib)
     monkeypatch.setattr(whisper_vulkan.socket, "socket", MagicMock())

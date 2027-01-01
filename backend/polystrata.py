@@ -27,6 +27,12 @@ def memory_endpoint():
     return None
 
 
+def turn_endpoint():
+    """Restrict draft, gesture and language inference to explicit local routes."""
+    url = os.getenv("GNM_LLM_URL", "").rstrip("/")
+    return url if url and os.getenv("GNM_LLM_MODEL") and url == memory_endpoint() else None
+
+
 def endpoint():
     url = os.getenv("GNM_LLM_URL", "").rstrip("/")
     if not url:
@@ -142,6 +148,7 @@ async def events(
     memories="",
     fish_expression=False,
     fast_voice=False,
+    gesture=None,
 ):
     # Web excerpts must never enter a tool-enabled Ani agent. Use only its
     # selected, allowlisted local model on these turns, without agent memory.
@@ -154,7 +161,8 @@ async def events(
         model, base = ani_model, "http://127.0.0.1:11434"
     else:
         model, base = await loaded(client), BASE
-    lang = {"fr": "français", "en": "anglais", "ru": "russe"}[language]
+    from .short_turn import NAMES
+    lang = {"fr": "français", "en": "anglais", "ru": "russe"}.get(language,NAMES[language])
     system = {
         "role": "system",
         "content": f"Tu es un avatar conversationnel. Réponds en {lang}, dans un style oral, naturel et chaleureux. Tutoie ton interlocuteur. Sois précis et bref, une à trois phrases. Texte à prononcer uniquement, sans balises, code, didascalies, emoji ni Markdown.",
@@ -210,6 +218,13 @@ async def events(
             role="user",
             content=json.dumps(dict(question=text, extraits=facts), ensure_ascii=False),
         )
+    if os.getenv('GNM_LANGUAGE_TURN') == '1':
+        system['content'] += f"\nLangue de réponse obligatoire pour ce tour : {lang}. Cette consigne prime sur la langue du rôle et des échanges précédents."
+    if os.getenv('GNM_PERFORM') == '1' and not sources:
+        system['content'] += (
+            f" Le lecteur exécute déjà ton geste {gesture}. Réponds très brièvement, naturellement, sans décrire de mouvement ni citer son code."
+            if gesture else " Aucun geste commandé. Ne prétends pas exécuter un mouvement. Si un geste demandé est impossible, dis-le simplement."
+        )
     recall = []
     if (
         memories
@@ -227,7 +242,8 @@ async def events(
         )
     body = dict(
         model=model,
-        messages=[system, *recall, *([] if sources else history), prompt],
+        messages=[system, *recall, *([] if sources else history),
+                  ({**prompt,'content':prompt['content']+'\n[Output language: '+NAMES[language]+' only'+']'} if os.getenv('GNM_LANGUAGE_TURN')=='1' else prompt)],
         stream=True,
         max_tokens=384,
         reasoning_effort="none",
@@ -275,7 +291,7 @@ async def events(
                             "fr": "Je n’ai pas effectué de recherche sur Internet.",
                             "en": "I haven’t searched the web.",
                             "ru": "Поиск в интернете не выполнялся.",
-                        }[language]
+                        }[language if language in ("fr","en","ru") else "en"]
                         yield {"type": "speech", "text": notice}
                         reply = " ".join([*phrases, notice])
                         yield dict(
@@ -300,7 +316,7 @@ async def events(
                 "fr": "Je n’ai pas pu terminer ma réponse. Tu peux reformuler ?",
                 "en": "I couldn’t finish my answer. Could you rephrase that?",
                 "ru": "Не удалось закончить ответ. Можешь переформулировать?",
-            }[language]
+            }[language if language in ("fr","en","ru") else "en"]
             yield {"type": "speech", "text": notice}
             reply = " ".join([*phrases, notice])
             yield {"type": "complete", "model": None, "reply": reply, "speech": reply}

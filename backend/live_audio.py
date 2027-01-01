@@ -51,6 +51,7 @@ class Preview:
         self.last = 0.0
         self.task = None
         self.prior = ""
+        self.revision = None
         self.early: EarlyFinal | None = early
         self.turn_model = turn_model if self.fast and early else None
         self.turn_task = None
@@ -196,13 +197,14 @@ class Preview:
 
     async def decode(self, snapshot=None, end=None, preview=False, shared=None):
         try:
+            info = None
             if snapshot is None:
                 snapshot = bytes(self.samples)
                 end = self.count / 32000
             # A small local model can handle previews without changing final STT.
             if shared is not None:
                 # Closing captions must not cancel the authoritative WAV check.
-                text, _ = await asyncio.shield(shared)
+                text, info = await asyncio.shield(shared)
                 if (
                     not text
                     or self._closed
@@ -213,12 +215,14 @@ class Preview:
             elif os.getenv("GNM_WHISPER_MODEL") or (
                 self.fast and preview and os.getenv("GNM_PREVIEW_WHISPER_MODEL")
             ):
-                from .portable import recognize, recognize_pcm
+                from .portable import recognize, recognize_pcm, asr_info
+                asr_info.set(None)
 
                 if self.fast and preview:
                     text = await recognize_pcm(snapshot, 16000, priority="preview")
                 else:
                     text = await recognize(as_wav(snapshot, 16000), priority="preview")
+                info = asr_info.get()
             else:
                 r = await self.client.post(
                     "/api/stt",
@@ -229,12 +233,17 @@ class Preview:
                 if r.status_code != 200:
                     return False
                 text = r.json()["text"].strip()
+            if self._closed:
+                return False
+            if self.revision and info and len(snapshot)==round(end*32000):
+                text, info = self.revision.compare(snapshot, text, info)
             if self.observe and not self._closed:
                 self.observe(text, end)
             if text and (text != self.prior or shared is not None):
                 self.prior = text
                 await self.send(
-                    "transcription.partial", text=text[-450:], audio_end=end
+                    "transcription.partial", text=text[-450:], audio_end=end,
+                    **(info if self.revision and info else {})
                 )
                 return True
             if text and self.repeat and not self._closed:

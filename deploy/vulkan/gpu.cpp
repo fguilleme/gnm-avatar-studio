@@ -6,6 +6,18 @@
 #include <vector>
 static whisper_context *ctx = nullptr;
 static std::string text;
+static std::string requested;
+extern "C" const char *detect(const int16_t *pcm, int n, float *confidence) {
+  if (!ctx || n < 1 || n > 16000 * 63) return nullptr;
+  std::vector<float> audio(n), scores(whisper_lang_max_id()+1);
+  for (int i=0; i<n; ++i) audio[i]=pcm[i]/32768.f;
+  if (whisper_pcm_to_mel(ctx,audio.data(),n,4)) return nullptr;
+  int id=whisper_lang_auto_detect(ctx,0,4,scores.data());
+  if (id<0) return nullptr;
+  *confidence=scores[id];
+  return whisper_lang_str(id);
+}
+extern "C" void next_language(const char *code) { requested=code; }
 extern "C" int start(const char *model, int flash) {
   // Do not accept whisper.cpp's transparent CPU fallback as a Vulkan probe.
   bool found = false;
@@ -27,7 +39,7 @@ extern "C" int start(const char *model, int flash) {
   ctx = whisper_init_from_file_with_params(model, c);
   return ctx ? 1 : 0;
 }
-static const char *decode(const int16_t *pcm, int n, int ac, int beam, bool final) {
+static const char *decode(const int16_t *pcm, int n, int ac, int beam, bool final, bool gesture = false) {
   if (!ctx || n < 1 || n > 16000 * (final ? 63 : 30) || ac < 0 || ac > 1500)
     return nullptr;
   std::vector<float> audio(n);
@@ -36,7 +48,11 @@ static const char *decode(const int16_t *pcm, int n, int ac, int beam, bool fina
   auto p = whisper_full_default_params(
       beam == 1 ? WHISPER_SAMPLING_GREEDY : WHISPER_SAMPLING_BEAM_SEARCH);
   p.n_threads = 4;
-  p.language = "fr";
+  std::string lang;
+  lang.swap(requested);
+  p.language = lang.empty() ? "auto" : lang.c_str();
+  // Balanced vocabulary, not a command template or an expected action.
+  if (gesture) p.initial_prompt = "Expression du visage, fronce, sourcils, moue, sourire, penche, incline, tourne, tête, gauche, droite, yeux, regard, en haut, en bas, pose pensive, attentive, oui, non.";
   p.translate = false;
   p.no_context = true;
   p.print_progress = false;
@@ -70,10 +86,16 @@ extern "C" const char *transcribe_final_ctx(const int16_t *pcm, int n, int ac) {
     return nullptr;
   return decode(pcm, n, ac, 2, true);
 }
+extern "C" const char *decoded_language() {
+  return ctx ? whisper_lang_str(whisper_full_lang_id(ctx)) : nullptr;
+}
 extern "C" void finish() {
   if (ctx) {
     whisper_print_timings(ctx);
     whisper_free(ctx);
     ctx = nullptr;
   }
+}
+extern "C" const char *transcribe_gesture(const int16_t *pcm, int n) {
+  return decode(pcm, n, 0, 3, true, true);
 }

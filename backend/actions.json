@@ -1,0 +1,208 @@
+{
+  "shake_no": {
+    "label": "faire non de la tête",
+    "ms": 2400,
+    "motion": 0
+  },
+  "nod_yes": {
+    "label": "hocher la tête pour oui",
+    "ms": 1600,
+    "motion": 1
+  },
+  "quick_turn": {
+    "label": "aller-retour vif de la tête",
+    "ms": 1050,
+    "motion": 3
+  },
+  "tilt_left": {
+    "label": "pencher la tête à gauche",
+    "ms": 1750,
+    "axis": "roll",
+    "deg": -16
+  },
+  "turn_left": {
+    "label": "tourner la tête à gauche",
+    "ms": 1750,
+    "axis": "yaw",
+    "deg": 29
+  },
+  "look_left": {
+    "label": "regarder à gauche des yeux",
+    "ms": 1750,
+    "target": [
+      0.29,
+      0.29,
+      0.8
+    ]
+  },
+  "wink_left": {
+    "label": "clin d’œil gauche",
+    "ms": 760,
+    "weights": {
+      "eyes_closed_l": 1
+    }
+  },
+  "brow_left": {
+    "label": "lever le sourcil gauche",
+    "ms": 1750,
+    "weights": {
+      "outer_brow_raiser_l": 0.87
+    }
+  },
+  "tilt_right": {
+    "label": "pencher la tête à droite",
+    "ms": 1750,
+    "axis": "roll",
+    "deg": 16
+  },
+  "turn_right": {
+    "label": "tourner la tête à droite",
+    "ms": 1750,
+    "axis": "yaw",
+    "deg": -29
+  },
+  "look_right": {
+    "label": "regarder à droite des yeux",
+    "ms": 1750,
+    "target": [
+      -0.29,
+      0.29,
+      0.8
+    ]
+  },
+  "wink_right": {
+    "label": "clin d’œil droite",
+    "ms": 760,
+    "weights": {
+      "eyes_closed_r": 1
+    }
+  },
+  "brow_right": {
+    "label": "lever le sourcil droite",
+    "ms": 1750,
+    "weights": {
+      "outer_brow_raiser_r": 0.87
+    }
+  },
+  "look_up": {
+    "label": "regarder en haut des yeux",
+    "ms": 1750,
+    "target": [
+      0,
+      0.49,
+      0.8
+    ]
+  },
+  "head_up": {
+    "label": "orienter la tête vers le haut",
+    "ms": 1750,
+    "axis": "pitch",
+    "deg": 17
+  },
+  "look_down": {
+    "label": "regarder en bas des yeux",
+    "ms": 1750,
+    "target": [
+      0,
+      0.08999999999999997,
+      0.8
+    ]
+  },
+  "head_down": {
+    "label": "orienter la tête vers le bas",
+    "ms": 1750,
+    "axis": "pitch",
+    "deg": -17
+  },
+  "blink": {
+    "label": "cligner des deux yeux",
+    "ms": 330,
+    "weights": {
+      "eyes_closed_l": 1,
+      "eyes_closed_r": 1
+    }
+  },
+  "raise_brows": {
+    "label": "lever les sourcils",
+    "ms": 1750,
+    "weights": {
+      "outer_brow_raiser_l": 0.8,
+      "outer_brow_raiser_r": 0.8,
+      "inner_brow_raiser_l": 0.45,
+      "inner_brow_raiser_r": 0.45
+    }
+  },
+  "frown": {
+    "label": "froncer les sourcils",
+    "ms": 1750,
+    "weights": {
+      "brow_lowerer_l": 0.8,
+      "brow_lowerer_r": 0.8
+    }
+  },
+  "pout": {
+    "label": "faire la moue",
+    "ms": 1750,
+    "weights": {
+      "lip_corner_depressor_l": 0.54,
+      "lip_corner_depressor_r": 0.54,
+      "chin_raiser_b": 0.46,
+      "lip_pucker_l": 0.21,
+      "lip_pucker_r": 0.21
+    }
+  },
+  "kiss": {
+    "label": "faire ou envoyer un bisou",
+    "ms": 1390
+  },
+  "smile": {
+    "label": "sourire",
+    "ms": 1750,
+    "preset": "happy"
+  },
+  "sad": {
+    "label": "triste",
+    "ms": 1750,
+    "preset": "sad"
+  },
+  "angry": {
+    "label": "colère",
+    "ms": 1750,
+    "preset": "angry"
+  },
+  "surprised": {
+    "label": "surprise",
+    "ms": 1750,
+    "preset": "surprised"
+  },
+  "fearful": {
+    "label": "peur",
+    "ms": 1750,
+    "preset": "fearful"
+  },
+  "disgusted": {
+    "label": "dégoût",
+    "ms": 1750,
+    "preset": "disgusted"
+  },
+  "curious": {
+    "label": "curiosité",
+    "ms": 1750,
+    "preset": "curious"
+  },
+  "thinking": {
+    "label": "réflexion",
+    "ms": 1750,
+    "preset": "thinking"
+  },
+  "attentive": {
+    "label": "attention",
+    "ms": 1750,
+    "preset": "attentive"
+  },
+  "amused": {
+    "label": "amusement",
+    "ms": 1750,
+    "preset": "amused"
+  }
+}

@@ -712,6 +712,18 @@ def verify_endpoint(c):
         sys.exit("LLM model not loaded: use the exact ID returned by /models")
 
 
+def voice_options(c):
+    """Allow only explicit feature switches, never arbitrary environment keys."""
+    options = c.get("voice_options", {})
+    if not isinstance(options, dict):
+        raise ValueError("voice_options must be an object")
+    flags = ("language_turn", "perform", "anticipate", "guarded_draft", "local_turn")
+    result = {"GNM_" + name.upper(): "1" for name in flags if options.get(name) is True}
+    if options.get("smart_turn") is True:
+        result["GNM_SMART_TURN"] = str(HOME / "smart-turn-v3.2-cpu.onnx")
+    return result
+
+
 def supervise(c):
     lock = (HOME / "manager.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -860,6 +872,7 @@ def supervise(c):
             GNM_PERSONA=c["persona"],
             HF_HUB_OFFLINE="1",
         )
+        extra.update(voice_options(c))
         extra.update(reaction_environment(c))
         extra.update(tts_environment(c))
         if c["hermes"]:

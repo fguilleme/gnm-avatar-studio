@@ -89,6 +89,8 @@ class Command(Strict):
     ]
     text: str = Field(default="", max_length=4000)
     language: Literal["fr", "en", "ru"] = "fr"
+    locale: str = Field(default="",max_length=35)
+    reply_language: Literal["auto", "fr", "en"] | None = None
     voice: str = Field(default=VOICES[0], max_length=128)
     provider: Literal["ani", "polystrata"] = "ani"
     web: Literal["auto", "manual", "off"] = "auto"
@@ -292,6 +294,15 @@ async def transcribe(client, audio, mime):
         portable.asr_info.set(None)
         if os.getenv("GNM_VULKAN_FINAL") == "1" and portable.vulkan_preview_enabled():
             text = await portable.recognize_vulkan_final(blob)
+            # A voiced, short upload can decode empty at full context. Retry
+            # the same complete WAV once with the pause decoder, never a caption.
+            info = portable.asr_info.get() or {}
+            if (text == "" and blob is audio and kind == "audio/wav"
+                    and len(blob) <= 128044 and info.get("asr_raw")
+                    and 0.25 <= info.get("asr_seconds", 0) <= 1.6):
+                text = await portable.recognize_vulkan_final(blob, early=True)
+                if text:
+                    portable.asr_info.set(dict(portable.asr_info.get() or {}, short_retry=True))
             if text is not None:
                 return text
         if os.getenv("GNM_WHISPER_MODEL"):
@@ -339,6 +350,7 @@ async def conversation(ws):
     seq = last = turn = 0
     job = None
     avatar = handle = None
+    last_source = None
     transient = {}
     last_search = None
     key = None
@@ -348,7 +360,7 @@ async def conversation(ws):
     tx = asyncio.Lock()
     generation = 0
     listener = engine = None
-    preview = draft = early = None
+    preview = draft = early = revision = None
     audio_config = None
     async with httpx.AsyncClient(
         base_url="http://127.0.0.1:8787", trust_env=False, timeout=140
@@ -413,12 +425,13 @@ async def conversation(ws):
                 key = None
 
         async def run(c, audio, send):
-            nonlocal key, listener, last_search
+            nonlocal key, listener, last_search, last_source
             start = time.perf_counter()
             stage = "Whisper" if audio else "Ani"
             tickets = []
             opening = None
             captured_turn = turn
+            checkpoint = revision
             attempted = bool(draft and draft.attempts)
             web_turn = False
             reserved = None
@@ -436,8 +449,25 @@ async def conversation(ws):
                         if early and c.fast_voice and c.text == "audio/wav"
                         else None
                     )
-                    if not text:
+                    info=portable.asr_info.get() or {}
+                    if not text or (info.get('early_asr') and info.get('asr_raw') and
+                            (info['asr_seconds']<1.4 or info['asr_raw']!=info['asr_language'] or info['asr_confidence']<.78)):
                         text = await transcribe(client, audio, c.text)
+                    if checkpoint and portable.asr_info.get():
+                        text, decision = checkpoint.finish(audio, text, portable.asr_info.get())
+                        portable.asr_info.set(decision)
+                    evidence = portable.asr_info.get() or {}
+                    if (os.getenv('GNM_PERFORM') == '1' and c.text == 'audio/wav'
+                            and evidence.get('asr_language') == 'fr'):
+                        from .perform import review_audio, retry_hint
+                        correction = await review_audio(audio, text)
+                        if captured_turn != turn:
+                            return
+                        if correction:
+                            portable.asr_info.set(dict(evidence, gesture_review=True, original_asr=text))
+                            text = correction
+                        elif hint := retry_hint(text):
+                            portable.asr_info.set(dict(evidence, gesture_hint=hint))
                     await send(
                         "transcription.completed",
                         text=text,
@@ -453,12 +483,23 @@ async def conversation(ws):
                     )
                 if not text:
                     raise ValueError("No speech")
+                if os.getenv('GNM_LANGUAGE_TURN')=='1' and c.language!='ru':
+                    from .language_turn import choose
+                    detected=(portable.asr_info.get() or {}).get('asr_language') if audio else None
+                    pref=c.reply_language or (c.language if 'language' in c.model_fields_set else 'auto')
+                    source, reply=await choose(client,text,detected,pref,last_source or 'fr')
+                    if captured_turn != turn: return
+                    if not remote and reply=='tr':
+                        raise ValueError('Turkish speech requires a compatible remote voice.')
+                    last_source=source
+                    c=c.model_copy(update={'language':reply})
+                    await send('conversation.language',source=last_source,reply=reply)
                 if engine:
                     listener = reactions.Listener(engine, send, c.language)
                     listener.offer(text, 0.0, final=True)
                 endpoint = polystrata.endpoint()
                 poly = bool(endpoint) or c.provider == "polystrata"
-                fast = c.fast_voice
+                fast = c.fast_voice and (remote or c.language == "fr")
                 if fast and not (
                     stream_enabled
                     and poly
@@ -474,7 +515,7 @@ async def conversation(ws):
                 ):
                     raise ValueError("Live voice unavailable for this route")
                 single_fish = fast and remote
-                expressive = single_fish and c.fish_expression
+                expressive = single_fish and c.fish_expression and c.language in ("fr","en","ru")
                 provider = (
                     ("portable", endpoint, os.getenv("GNM_LLM_MODEL"))
                     if endpoint
@@ -482,7 +523,7 @@ async def conversation(ws):
                 )
                 stage = "PolyStrata" if poly else "Ani"
                 await send("assistant.thinking", provider=c.provider)
-                query, notice = web_lookup.resolve(text, c.web, c.language)
+                query, notice = web_lookup.resolve(text, c.web, c.language if c.language in ("fr","en","ru") else "en")
                 previous_search, last_search = last_search, None
                 if (
                     previous_search
@@ -523,7 +564,7 @@ async def conversation(ws):
                             "fr": "Je n’ai pas pu vérifier cette information. Tu peux préciser ta question ?",
                             "en": "I couldn’t verify that. Could you clarify your question?",
                             "ru": "Не удалось проверить информацию. Уточни вопрос, пожалуйста.",
-                        }[c.language]
+                        }[c.language if c.language in ("fr","en","ru") else "en"]
                         await send("assistant.web.unavailable", message=notice)
                 # Search turns must not read or pollute a private dialogue.
                 book = thread = None
@@ -552,6 +593,20 @@ async def conversation(ws):
                         if web_turn or c.memory_device
                         else transient.get(provider, (None, []))
                     )
+                gesture = None
+                if (avatar and not web_turn and endpoint and endpoint == polystrata.turn_endpoint()
+                        and os.getenv('GNM_PERFORM') == '1' and not os.getenv('GNM_HERMES_PYTHON')):
+                    from .perform import decide, CAT, spoken_order
+                    drop()  # No tools or actions on speculative transcripts.
+                    result = await decide(client, spoken_order(text) if audio else text)
+                    if result:
+                        call_id, gesture = result
+                        await send('assistant.perform', avatar=avatar, action=gesture,
+                                   tool='avatar_perform', call_id=call_id,
+                                   model=os.environ['GNM_LLM_MODEL'])
+                        if gesture == 'kiss':
+                            # No response tokens or synthesized audio until release.
+                            await asyncio.sleep(CAT[gesture]['ms']/1000 + .12)
                 answer = None
                 started = False
                 payload = dict(
@@ -566,7 +621,8 @@ async def conversation(ws):
                     turn_id=turn,
                     model=c.model,
                 )
-                live = fast or (stream_enabled and c.language == "fr")
+                live = fast or (stream_enabled and (c.language == "fr" or (
+                    os.getenv('GNM_LANGUAGE_TURN')=='1' and c.language=='en' and not remote)))
                 direction = None
                 recover = recovery_enabled and live
                 skipped = 0
@@ -780,6 +836,7 @@ async def conversation(ws):
                                 ),
                                 **({"fast_voice": True} if fast else {}),
                                 **({"fish_expression": True} if expressive else {}),
+                                **({'gesture':gesture} if gesture else {}),
                                 web=c.web,
                                 ani_model=None
                                 if poly
@@ -788,7 +845,7 @@ async def conversation(ws):
                             if poly or hits
                             else ani_events(client, payload)
                         )
-                        if draft and draft.before == history and draft.book == book:
+                        if draft and c.language == draft.cfg.language and draft.before == history and draft.book == book:
                             source = draft.confirmed(source, history, text)
                         else:
                             drop()
@@ -885,6 +942,7 @@ async def conversation(ws):
                                 provider=c.provider,
                                 model=answer.get("model", c.model),
                                 text=answer["reply"],
+                                reply_language=c.language,
                                 **(
                                     {"caption": direction.caption}
                                     if direction and direction.caption != direction.text
@@ -998,10 +1056,18 @@ async def conversation(ws):
                     transient.clear()
                     last_search = None
                     avatar, handle = c.avatar, c.conversation_id
+                    last_source = None
                     await send("avatar.selected", avatar=c.avatar)
                 elif c.type in ("user.message", "user.speech.started"):
                     await cancel()
                     turn += 1
+                    from .short_turn import locale_code
+                    from .revision import Revision
+                    revision = Revision() if os.getenv('GNM_LANGUAGE_TURN')=='1' else None
+                    if not last_source:
+                        last_source=locale_code(c.locale) or 'fr'
+                    explicit=c.reply_language if c.reply_language is not None else (c.language if 'language' in c.model_fields_set else None)
+                    portable.asr_hint.set(locale_code(explicit) or last_source)
                     engine = classifier.get_classifier() if c.reactions else None
                     emit = sender()
                     if c.type == "user.message":
@@ -1036,7 +1102,8 @@ async def conversation(ws):
                                 early=early,
                                 turn_model=smart_turn.model,
                             )
-                            if anticipate.route(c):
+                            preview.revision = revision
+                            if anticipate.route(c) and portable.asr_hint.get()=="fr":
                                 draft = anticipate.Draft(
                                     client,
                                     c,

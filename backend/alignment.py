@@ -18,7 +18,7 @@ from num2words import num2words
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / "models/speech"
-LANG = {"fr": "fr", "en": "en-us", "ru": "ru", "ja": "ja", "zh": "cmn", "ko": "ko"}
+LANG = {"fr": "fr", "en": "en-us", "ru": "ru", "ja": "ja", "zh": "cmn", "ko": "ko", "es":"es", "de":"de", "it":"it", "pt":"pt", "tr":"tr"}
 
 
 @lru_cache(1)
@@ -55,11 +55,11 @@ def spoken_form(text, lang):
         },
         "en": {"Dr.": "Doctor", "Mr.": "Mister", "Mrs.": "Misses"},
         "ru": {},
-    }[lang]
+    }.get(lang,{})
     for k, v in words.items():
         text = re.sub(r"(?<!\w)" + re.escape(k) + r"(?=\s|$)", v, text)
     text = text.replace(
-        "%", {"fr": " pour cent", "en": " percent", "ru": " процентов"}[lang]
+        "%", {"fr": " pour cent", "en": " percent", "ru": " процентов", "es":" por ciento", "it":" per cento", "pt":" por cento", "de":" Prozent", "tr":" yüzde"}[lang]
     )
 
     def number(m):
