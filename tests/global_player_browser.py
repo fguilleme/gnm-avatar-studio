@@ -50,9 +50,11 @@ with sync_playwright() as pw:
     print("before", rev, probe(p)["hair"]["style"])
     def click(name):
         p.get_by_role("button", name=name, exact=True).click()
-    click("Eye contact")
-    p.get_by_label("Eye material", exact=True).select_option("full")
-    p.get_by_label("Iris", exact=True).select_option("fjord" if rev % 2 == 0 else "amber")
+    p.locator('[aria-controls="pane-eyes"]').click()
+    p.get_by_role("group", name="Eye material", exact=True).get_by_role("button", name="full", exact=True).click()
+    iris = "fjord" if rev % 2 == 0 else "amber"
+    p.locator(f'button[data-iris="{iris}"]').click()
+    p.locator('[aria-controls="pane-face"]').click()
     click("Skin materials")
     p.get_by_label("Skin version", exact=True).select_option("b")
     click("Mouth materials")
@@ -64,6 +66,7 @@ with sync_playwright() as pw:
     assert not writes
     p.evaluate("""()=>{const real=window.fetch;window.fetch=async(...args)=>{
         const r=await real(...args); if(r.url.endsWith('/look'))await new Promise(resolve=>window.release=resolve);return r}}""")
+    p.locator('[aria-controls="pane-export"]').click()
     click("Save appearance to avatar")
     p.get_by_role("link", name="Player", exact=True).click()
     p.wait_for_function("!!window.release", timeout=90000)

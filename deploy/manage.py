@@ -521,6 +521,8 @@ def whisper_env(c, env):
             ),
         )
         if c.get("whisper") == LARGE:
+            if env.get("GNM_LANGUAGE_TURN") == "1":
+                result["GNM_WHISPER_LANGUAGE"] = "auto"
             # CTranslate2 is not used in this mode. Never let a secondary
             # recognition path silently load a second Large model on CPU.
             result.update(
@@ -717,7 +719,8 @@ def voice_options(c):
     options = c.get("voice_options", {})
     if not isinstance(options, dict):
         raise ValueError("voice_options must be an object")
-    flags = ("language_turn", "perform", "anticipate", "guarded_draft", "local_turn")
+    flags = ("language_turn", "perform", "anticipate", "guarded_draft", "local_turn",
+             "anticipate_qwen", "vulkan_short_context")
     result = {"GNM_" + name.upper(): "1" for name in flags if options.get(name) is True}
     if options.get("smart_turn") is True:
         result["GNM_SMART_TURN"] = str(HOME / "smart-turn-v3.2-cpu.onnx")

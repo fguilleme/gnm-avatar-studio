@@ -58,6 +58,7 @@ def _serve(root):
     lib.transcribe.argtypes = [ct.c_char_p, ct.c_int, ct.c_int, ct.c_int]
     lib.transcribe.restype = ct.c_char_p
     detect = getattr(lib, 'detect', None)
+    auto = os.getenv("GNM_WHISPER_LANGUAGE") == "auto"
     if detect:
         import importlib.util, array
         spec=importlib.util.spec_from_file_location('short_turn',Path(__file__).with_name('short_turn.py'))
@@ -108,7 +109,9 @@ def _serve(root):
                 # Only a complete early pause (E) qualifies. Ordinary finals
                 # (F), including manual dictation and retries, stay unchanged.
                 context = _audio_context(samples) if kind == b"E" else 0
-                if detect:
+                if detect and not auto:
+                    lib.next_language(b"fr")
+                if detect and auto:
                     confidence=ct.c_float()
                     raw=detect(pcm,samples,ct.byref(confidence))
                     if not raw: raise RuntimeError('Whisper language probe failed')
@@ -131,7 +134,7 @@ def _serve(root):
                 if text is None:
                     raise RuntimeError("Whisper decode failed")
                 lang = getattr(lib, "decoded_language", None)
-                if detect:
+                if detect and auto:
                     text=(f'{chosen}:{raw.decode()}:{confidence.value:.5f}:{hint}:{seconds:.2f}').encode()+b'\0'+text
                 elif lang:
                     lang.restype = ct.c_char_p
@@ -161,6 +164,8 @@ class Decoder:
             for k in ("HOME", "PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "LANG")
             if k in os.environ
         }
+        if os.getenv("GNM_WHISPER_LANGUAGE") == "auto":
+            env["GNM_WHISPER_LANGUAGE"] = "auto"
         if root.name == "large-v3" and os.getenv("GNM_VULKAN_SHORT_CONTEXT") == "1":
             env["GNM_VULKAN_SHORT_CONTEXT"] = "1"
         self.sock, child = socket.socketpair()

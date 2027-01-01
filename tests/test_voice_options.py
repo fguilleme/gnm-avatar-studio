@@ -10,6 +10,15 @@ def test_options_are_scoped(monkeypatch, tmp_path):
     assert options == {"GNM_LOCAL_TURN": "1", "GNM_SMART_TURN": str(tmp_path / "smart-turn-v3.2-cpu.onnx")}
 
 
+def test_large_turn_options():
+    switches = ("language_turn", "perform", "anticipate", "anticipate_qwen", "local_turn", "guarded_draft", "vulkan_short_context")
+    config = {"voice_options": dict.fromkeys(switches, True), "whisper": manage.LARGE, "whisper_preview": "vulkan"}
+    env = manage.whisper_env(config, manage.voice_options(config))
+    assert all(env["GNM_" + key.upper()] == "1" for key in switches)
+    assert env["GNM_WHISPER_LANGUAGE"] == "auto"
+    assert env["GNM_VULKAN_FINAL"] == env["GNM_WHISPER_GPU_REQUIRED"] == "1"
+
+
 def test_classifier_stays_local(monkeypatch):
     class NoNetwork:
         async def post(self, *args, **kwargs):

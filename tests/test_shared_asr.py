@@ -84,6 +84,7 @@ def test_short_context_only_for_short_finals(monkeypatch, tmp_path, modern):
     import resource
 
     monkeypatch.setenv("GNM_VULKAN_SHORT_CONTEXT", "1")
+    monkeypatch.setenv("GNM_WHISPER_LANGUAGE", "fr")
     lib = MagicMock()
     if not modern:
         del lib.transcribe_final_ctx
@@ -98,6 +99,8 @@ def test_short_context_only_for_short_finals(monkeypatch, tmp_path, modern):
     monkeypatch.setattr(whisper_vulkan, "_send", lambda *args: None)
     whisper_vulkan._serve(tmp_path)
     lib.transcribe.assert_called_once_with(pcm, 64000, 0, 2)
+    lib.detect.assert_not_called()  # French-only installs must not auto-switch.
+    assert lib.next_language.call_args_list == [call(b"fr")] * 4
     expected = [call(pcm, 64000), call(long, 176000)]
     if modern:
         lib.transcribe_final_ctx.assert_called_once_with(pcm, 64000, 320)

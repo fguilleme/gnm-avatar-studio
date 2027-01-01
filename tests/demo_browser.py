@@ -91,10 +91,10 @@ def check(browser, base):
     page.wait_for_timeout(500)
     page.screenshot(path=out / "studio.png")
     style = page.get_by_label("Hairstyle", exact=True)
-    page.get_by_text("Hair Studio", exact=True).click()
+    page.locator('[aria-controls="pane-hair"]').click()
     expect(style).to_have_value(avatar["look"]["hair"]["style"])
-    page.get_by_text("Makeup", exact=True).click()
-    lips = page.get_by_label("Lips", exact=True)
+    page.locator('[aria-controls="pane-makeup"]').click()
+    lips = page.get_by_role("slider", name="Lips", exact=True)
     expect(lips).to_have_value(numeric_text(avatar["look"]["makeup"]["lips"]), timeout=2000)
     for angle in ("Side", "Three-quarter", "Front"):
         if angle == "Side":
@@ -103,6 +103,7 @@ def check(browser, base):
             page.get_by_title(angle, exact=True).click()
         page.wait_for_timeout(500)
         page.locator("canvas").first.screenshot(path=out / (angle + ".png"))
+    page.locator('[aria-controls="pane-export"]').click()
     with page.expect_download() as grab:
         page.get_by_role("button", name="Styled GLB", exact=True).click()
     grab.value.save_as(out / "Hazel.glb")
@@ -129,15 +130,15 @@ def check(browser, base):
     page.context.set_offline(False)
     page.goto(base)
     page.wait_for_selector(ready)
-    page.get_by_text("Makeup", exact=True).click()
+    page.locator('[aria-controls="pane-makeup"]').click()
     page.get_by_role("button", name="Initial", exact=True).click()
-    page.get_by_text("Hair Studio", exact=True).click()
+    page.locator('[aria-controls="pane-hair"]').click()
     style.select_option("bob")
     page.reload()
     page.wait_for_selector(ready)
-    page.get_by_text("Makeup", exact=True).click()
+    page.locator('[aria-controls="pane-makeup"]').click()
     expect(lips).to_have_value("0")
-    page.get_by_text("Hair Studio", exact=True).click()
+    page.locator('[aria-controls="pane-hair"]').click()
     expect(style).to_have_value("bob")
     style.select_option("softBob")
     fringe = page.get_by_label("Fringe", exact=True)
@@ -145,7 +146,7 @@ def check(browser, base):
     fringe.select_option("full")
     page.reload()
     page.wait_for_selector(ready)
-    page.get_by_text("Hair Studio", exact=True).click()
+    page.locator('[aria-controls="pane-hair"]').click()
     expect(style).to_have_value("softBob")
     expect(fringe).to_have_value("full")
     for value in ("right", "curtain", "none"):
@@ -192,12 +193,12 @@ def check_trio(browser, base):
         studio.goto(base + "?id=" + key)
         studio.wait_for_selector("canvas[data-ready=true]")
         assert studio.evaluate("localStorage.current") == key
-        studio.get_by_text("Hair Studio", exact=True).click()
+        studio.locator('[aria-controls="pane-hair"]').click()
         expect(studio.get_by_label("Hairstyle", exact=True)).to_have_value(
             avatar["look"]["hair"]["style"]
         )
-        studio.get_by_text("Makeup", exact=True).click()
-        expect(studio.get_by_label("Lips", exact=True)).to_have_value(
+        studio.locator('[aria-controls="pane-makeup"]').click()
+        expect(studio.get_by_role("slider", name="Lips", exact=True)).to_have_value(
             numeric_text(avatar["look"]["makeup"]["lips"])
         )
     studio.close()

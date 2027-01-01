@@ -99,6 +99,27 @@ Options expérimentales du serveur, désactivées par défaut :
 - `GNM_VULKAN_SHORT_CONTEXT=1` limite la fenêtre de calcul pour les prises anticipées de 10 s maximum, sans changer de modèle. Recompilez l’adaptateur `deploy/vulkan` pour en bénéficier. Une ancienne version conserve la fenêtre standard.
 - `GNM_ANTICIPATE=1` permet à PolyStrata local (`http://127.0.0.1:8081/v1`, modèle configuré, sans clé ni agent) de préparer une réponse sans recherche en ligne. Ajoutez `GNM_ANTICIPATE_QWEN=1` pour préparer aussi le premier segment avec Qwen français local (`http://127.0.0.1:15003`). Aucun son n’est envoyé avant confirmation de la transcription. Une reprise de parole annule le brouillon.
 
+Avec le lanceur portable, ajoutez ce bloc à `config.json` (conservez les autres clés). Les options sont désactivées si le bloc est absent. Installez ou recompilez l’adaptateur via `./gnm whisper large-vulkan` après mise à jour des sources. Placez le modèle Smart Turn indiqué ci-dessus à côté de `config.json`, puis redémarrez Studio.
+
+```json
+{
+  "voice_options": {
+    "language_turn": true,
+    "perform": true,
+    "anticipate": true,
+    "guarded_draft": true,
+    "local_turn": true,
+    "smart_turn": true,
+    "vulkan_short_context": true,
+    "anticipate_qwen": true
+  }
+}
+```
+
+Sélectionnez PolyStrata local, sans clé LLM ni agent, puis une voix Fish autorisée ou Qwen français. Les identifiants Fish se configurent séparément. Utilisez **Hands-free** avec la latence réduite et sans interruption. Le préréglage Large Vulkan reste `fr` dans la configuration ; `language_turn` passe le moteur en détection automatique. Le menu de gestes fonctionne indépendamment du microphone.
+
+Avec `perform` et `guarded_draft`, la synthèse anticipée Qwen reste désactivée même si elle est demandée. Un brouillon reste privé jusqu’à la transcription finale, à la vérification de la langue et au feu vert explicite du routeur. Une reprise ou une correction peut l’annuler. `local_turn` active les décisions locales bornées et les validations ASR pendant les pauses ; les cas incertains gardent le traitement multilingue. Les gestes vocaux ne partent qu’après la finale. Le mode rapide peut refuser une commande transcrite comme une citation. Les clés booléennes correspondent aux variables `GNM_` suivies du nom en majuscules (`1` pour activer), sauf `GNM_SMART_TURN` qui attend un chemin.
+
 Pour couper la parole à l’avatar, cochez **Settings → Voice → Interrupt by speaking · Hands-free**, puis démarrez **Hands-free**. Cette option est désactivée par défaut et mémorisée par avatar sur cet appareil. Le micro reste actif pendant la réponse. Le navigateur compare localement le micro à la voix diffusée et conserve le début de votre intervention. Si le haut-parleur déclenche de fausses interruptions, utilisez des écouteurs. **Stop** ferme le micro.
 
 ### Whisper Large V3 sur GPU
@@ -189,7 +210,7 @@ Enregistrez chaque image dans un fichier distinct. Comparez le nez, les oreilles
 
 1. Dans **Studio → Library**, choisissez **Refined · GNM** ou **High Fidelity · contour** avant de cliquer sur **Import portrait**. **Fast · GMR** accepte une seule photo.
 2. Sélectionnez les fichiers ensemble, **la face en premier** : `01-face.png`, `02-gauche.png`, `03-droite.png`. Studio accepte de 1 à 4 images de la même personne (JPEG, PNG ou WebP, 12 Mo maximum par fichier). Une planche de trois portraits ne compte pas comme trois vues.
-3. Vérifiez le front et les tempes avec **Front**, **¾** et **Side**. Dans **Look → Hair Studio**, recréez la coiffure souhaitée, frange comprise. Cliquez sur **Save appearance to avatar** pour la retrouver sur vos autres appareils.
+3. Vérifiez le front et les tempes avec **Front**, **¾** et **Side**. Dans **Hair → Hair Studio**, recréez la coiffure souhaitée, frange comprise. Cliquez sur **Save appearance to avatar** pour la retrouver sur vos autres appareils.
 
 ## Avatars de démonstration
 

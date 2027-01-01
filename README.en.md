@@ -141,6 +141,27 @@ Experimental server options, off by default:
 - `GNM_VULKAN_SHORT_CONTEXT=1` reduces the processing window for early recognition of utterances up to 10 seconds long, without switching models. Rebuild the `deploy/vulkan` adapter to use it. Older adapters keep the standard window.
 - `GNM_ANTICIPATE=1` lets local PolyStrata (`http://127.0.0.1:8081/v1`, configured model, no key or agent) draft a reply without web searches. Add `GNM_ANTICIPATE_QWEN=1` to also prepare the opening with local French Qwen (`http://127.0.0.1:15003`). No audio is sent before the transcript is confirmed. Resuming speech discards the draft.
 
+For the portable launcher, merge this block into `config.json` without replacing other keys. These options are off when omitted. Install or rebuild the adapter with `./gnm whisper large-vulkan` after updating the sources. Place the Smart Turn model named above next to `config.json`, then restart Studio.
+
+```json
+{
+  "voice_options": {
+    "language_turn": true,
+    "perform": true,
+    "anticipate": true,
+    "guarded_draft": true,
+    "local_turn": true,
+    "smart_turn": true,
+    "vulkan_short_context": true,
+    "anticipate_qwen": true
+  }
+}
+```
+
+Select local PolyStrata without an LLM key or agent, then a licensed Fish voice or French Qwen. Configure Fish credentials separately. Use low-latency **Hands-free** with interruption off. Keep `fr` in the Large Vulkan preset; `language_turn` enables automatic language detection at runtime. The gesture menu also works without microphone access.
+
+With `perform` and `guarded_draft`, speculative Qwen synthesis stays off even if requested. A draft stays private until final transcription, a language check and an explicit router pass. Resumed or revised speech can cancel it. `local_turn` enables bounded local decisions and reversible ASR during pauses; uncertain cases retain multilingual handling. Spoken gestures only fire after the final transcript. The fast path can decline an order transcribed as a quotation. Direct server launches use the uppercase option names prefixed with `GNM_` (`1` to enable), except `GNM_SMART_TURN`, which takes a file path.
+
 To interrupt a reply, enable **Settings → Voice → Interrupt by speaking · Hands-free**, then start **Hands-free**. This option is off by default and remembered per avatar on this device. The microphone stays active during playback. The browser compares the microphone with playback locally and retains the beginning of your interruption. Use headphones if speaker echo causes false interruptions. **Stop** closes the microphone.
 
 Local French Qwen starts synthesis on the first usable sentence. Fish receives short single-language replies in one request to avoid gaps between sentences. Fish receives text and may bill you. **Expressive Fish** adds voice cues to captions but is not required for low latency. For a shared Vulkan preview and final decoder, choose [large-vulkan](#whisper-large-v3-on-gpu), not `turbo-vulkan`.
@@ -251,7 +272,7 @@ Save each image as a separate file. Compare the nose, ears and jawline with the 
 
 1. In **Studio → Library**, select **Refined · GNM** or **High Fidelity · contour** before clicking **Import portrait**. **Fast · GMR** accepts a single photo.
 2. Select the files together, **front view first**: `01-front.png`, `02-left.png`, `03-right.png`. Studio accepts 1–4 images of the same person (JPEG, PNG or WebP, up to 12 MB per file). A collage of three portraits does not count as three views.
-3. Check the forehead and temples using **Front**, **¾** and **Side**. In **Look → Hair Studio**, recreate the hairstyle you want, including bangs. Click **Save appearance to avatar** to share it across your devices.
+3. Check the forehead and temples using **Front**, **¾** and **Side**. In **Hair → Hair Studio**, recreate the hairstyle you want, including bangs. Click **Save appearance to avatar** to share it across your devices.
 
 ## Demo avatars
 
@@ -263,7 +284,7 @@ In **Hair Studio**, use **Estimate from photo** to re-estimate an existing avata
 
 In **Library**, click the pencil to rename an avatar (up to 50 characters). Save with ✓ or Enter, or cancel with × or Escape. Reload Studio or Player on other devices to see the new name. The avatar keeps its ID, appearance and conversations.
 
-To share hair (including cuts and comb strokes), eyes, face shape, skin, mouth, makeup and lighting across devices, open the browser with your edits and click **Save appearance to avatar** below **Portrait lighting**. This saves the appearance on the server for everyone using that avatar. Reload Studio or Player on other devices. **Player** waits for the save to complete. **Try in conversation**, poses and diagnostics remain temporary. If two devices edit the same appearance, reload after the conflict message and use **Restore local draft** to recover the last local preview before deciding whether to save it.
+To share hair (including cuts and comb strokes), eyes, face shape, skin, mouth, makeup and lighting across devices, open the browser with your edits and click **Save appearance to avatar** in **Export**. This saves the appearance on the server for everyone using that avatar. Reload Studio or Player on other devices. **Player** waits for the save to complete. **Try in conversation**, poses and diagnostics remain temporary. If two devices edit the same appearance, reload after the conflict message and use **Restore local draft** to recover the last local preview before deciding whether to save it.
 
 [Hazel mi-long · Styled GLB with hair and makeup](examples/Hazel.glb)
 
