@@ -29,12 +29,17 @@ export function Pigment({
       <span>
         Hair color <strong>{label}</strong>
       </span>
-      <div role="group" aria-label="Hair colors">
+      <div
+        role="group"
+        aria-label="Hair colors"
+        data-help="Choisir une couleur prédéfinie pour toute la chevelure."
+      >
         {Object.entries(palette).map(([name, hex]) => (
           <button
             key={name}
             title={name}
             aria-label={name}
+            data-help={`Choisir la nuance prédéfinie «${name}» pour la chevelure.`}
             aria-pressed={value === hex}
             style={{ background: hex }}
             onClick={() => on(hex)}
@@ -42,7 +47,11 @@ export function Pigment({
         ))}
       </div>
       <span>
-        <button aria-pressed={!value} onClick={() => on("")}>
+        <button
+          data-help="Revenir à la couleur fournie par la photo de l’avatar."
+          aria-pressed={!value}
+          onClick={() => on("")}
+        >
           Photo color
         </button>
         <label>
@@ -50,6 +59,7 @@ export function Pigment({
           <input
             aria-label="Hair pigment"
             type="color"
+            data-help="Choisir une couleur personnalisée pour la chevelure."
             value={value || photo}
             onChange={(e) => on(e.target.value)}
           />

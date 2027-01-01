@@ -89,7 +89,8 @@ export function eyeRig(
       const dt = Math.max(0, Math.min(100, t - last));
       last = t;
       const follow = opt.mode !== "legacy" && eyes.every((e) => e.axis);
-      const assist = follow && allowHead && opt.assist;
+      const requested=rx?.performanceLayer?.gaze;
+      const assist = follow && allowHead && opt.assist && !requested;
       if (!assist) pan = tilt = 0;
       if (assist) {
         // Excess is measured in the animated parent frame, including roll.
@@ -123,6 +124,16 @@ export function eyeRig(
               .lerp(new V(...intent.point).sub(mid).normalize(), intent.mix)
               .normalize(),
           };
+      }
+      if(follow && rx?.performanceLayer?.contact){
+        const origin=eyes[0].bone.getWorldPosition(new V()).lerp(eyes[1].bone.getWorldPosition(new V()),.5);
+        const distance='point' in lens ? origin.distanceTo(lens.point) : 1;
+        const from='point' in target ? target.point.clone() : origin.clone().addScaledVector(ray(target,origin),distance);
+        target='point' in lens ? {point:from.lerp(lens.point,rx.performanceLayer.contact)} : lens;
+      }
+      if(requested && rx && follow){
+        const origin=eyes[0].bone.getWorldPosition(new V()).lerp(eyes[1].bone.getWorldPosition(new V()),.5);
+        target={parallel:ray(target,origin).clone().lerp(new V(...requested).sub(origin).normalize(),rx.performanceLayer.value).normalize()};
       }
       let demand = 0,
         ex = 0,

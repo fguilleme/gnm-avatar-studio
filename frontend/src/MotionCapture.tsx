@@ -71,6 +71,7 @@ const time = (i: number) => (i / 25).toFixed(2) + " s";
 const bound = (n: number, max: number) => Math.max(0, Math.min(max, n));
 function download(name: string, score: Capture) {
   const a = document.createElement("a");
+  a.dataset.help = "Télécharge la séquence de mouvement au format JSON.";
   a.href = URL.createObjectURL(
     new Blob(
       [
@@ -232,6 +233,7 @@ export default function MotionCapture(props: Props) {
     <dialog
       className="mc"
       aria-label="Motion Capture"
+      data-help="Importe une vidéo, recadre le visage et analyse ses mouvements."
       ref={dialog}
       onCancel={props.close}
       onDragOver={(e) => e.preventDefault()}
@@ -250,17 +252,26 @@ export default function MotionCapture(props: Props) {
           ref={file}
           type="file"
           accept="video/mp4,video/quicktime,video/webm,.mov,.mkv"
+          data-help="Choisis une vidéo MP4, MOV ou WebM à analyser."
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
             if (f) void upload(f);
           }}
         />
-        <button disabled={!!busy} onClick={choose}>
+        <button
+          data-help="Choisis une vidéo à importer dans Motion Capture."
+          disabled={!!busy}
+          onClick={choose}
+        >
           <Upload />
           Import video
         </button>
-        <button onClick={props.close} aria-label="Close motion capture">
+        <button
+          data-help="Ferme Motion Capture sans modifier la pose actuelle."
+          onClick={props.close}
+          aria-label="Close motion capture"
+        >
           <X />
         </button>
       </div>
@@ -272,7 +283,12 @@ export default function MotionCapture(props: Props) {
           </div>
         )}
         {!take && !scan && (
-          <button className="mc-drop" disabled={!!busy} onClick={choose}>
+          <button
+            className="mc-drop"
+            data-help="Choisis une vidéo à analyser ou dépose-la dans cette zone."
+            disabled={!!busy}
+            onClick={choose}
+          >
             <Upload />
             <b>Drop a video here or browse</b>
             <span>MP4 · MOV · WebM · 256 MB max</span>
@@ -283,6 +299,7 @@ export default function MotionCapture(props: Props) {
           <div className="mc-setup">
             <div
               className="mc-poster"
+              data-help="Clique sur l’image pour centrer le carré de recadrage."
               style={{
                 width: `min(100%, ${(67 * scan.width) / scan.height}dvh)`,
               }}
@@ -321,6 +338,7 @@ export default function MotionCapture(props: Props) {
                 {scan.faces.map((r, i) => (
                   <button
                     key={i}
+                    data-help={`Sélectionne le visage ${i + 1} pour le recadrage.`}
                     aria-pressed={crop === r}
                     onClick={() => setCrop(r)}
                   >
@@ -334,10 +352,26 @@ export default function MotionCapture(props: Props) {
                 take.
               </span>
               {(["size", "x", "y"] as const).map((k) => (
-                <label key={k}>
+                <label
+                  key={k}
+                  data-help={
+                    k === "size"
+                      ? "Ajuste la taille du carré de recadrage."
+                      : k === "x"
+                        ? "Déplace le recadrage horizontalement."
+                        : "Déplace le recadrage verticalement."
+                  }
+                >
                   {k === "size" ? "Crop size" : k.toUpperCase()}
                   <input
                     type="range"
+                    data-help={
+                      k === "size"
+                        ? "Ajuste la taille du carré de recadrage."
+                        : k === "x"
+                          ? "Déplace le recadrage horizontalement."
+                          : "Déplace le recadrage verticalement."
+                    }
                     min={k === "size" ? 128 : 0}
                     max={
                       k === "size"
@@ -351,10 +385,11 @@ export default function MotionCapture(props: Props) {
                 </label>
               ))}
               <div className="mc-row">
-                <label>
+                <label data-help="Choisit le début de l’extrait vidéo à analyser.">
                   Start (s)
                   <input
                     type="number"
+                    data-help="Choisit le début de l’extrait en secondes."
                     min="0"
                     step="0.04"
                     value={start}
@@ -367,10 +402,11 @@ export default function MotionCapture(props: Props) {
                     }}
                   />
                 </label>
-                <label>
+                <label data-help="Choisit la durée de l’extrait vidéo à analyser.">
                   Duration (s)
                   <input
                     type="number"
+                    data-help="Choisit la durée de l’extrait en secondes."
                     min="0.08"
                     max={Math.min(30, scan.duration - start)}
                     step="0.04"
@@ -378,7 +414,10 @@ export default function MotionCapture(props: Props) {
                     onChange={(e) => setDuration(+e.target.value)}
                   />
                 </label>
-                <button onClick={() => upload(video, true, start)}>
+                <button
+                  data-help="Relance la détection au nouveau point de départ."
+                  onClick={() => upload(video, true, start)}
+                >
                   Rescan at start
                 </button>
               </div>
@@ -386,22 +425,26 @@ export default function MotionCapture(props: Props) {
                 Up to 30 s per take · rescan after changing the start to refresh
                 the image.
               </small>
-              <label>
+              <label data-help="Masque les sous-titres blancs fixes pendant le suivi.">
                 <input
                   type="checkbox"
+                  data-help="Masque les sous-titres blancs fixes pendant le suivi."
                   checked={captions}
                   onChange={(e) => setCaptions(e.target.checked)}
                 />
                 Filter fixed white captions
               </label>
-              <details>
-                <summary>Phoneme alignment · optional</summary>
+              <details data-help="Ouvre l’alignement facultatif du texte parlé.">
+                <summary data-help="Ouvre l’alignement facultatif du texte parlé.">
+                  Phoneme alignment · optional
+                </summary>
                 <p>
                   One speaker only. Enter the exact words in the selected
                   interval. No speech synthesis.
                 </p>
                 <select
                   aria-label="Language"
+                  data-help="Choisit la langue du texte à aligner."
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
                 >
@@ -411,6 +454,7 @@ export default function MotionCapture(props: Props) {
                 </select>
                 <textarea
                   aria-label="Transcript"
+                  data-help="Saisis le texte exact prononcé dans l’extrait."
                   maxLength={950}
                   placeholder="Exact transcript"
                   value={text}
@@ -419,6 +463,7 @@ export default function MotionCapture(props: Props) {
               </details>
               <button
                 className="mc-primary"
+                data-help="Analyse le mouvement du visage dans l’extrait choisi."
                 disabled={
                   duration < (captions ? 1 : 0.08) ||
                   duration > 30 ||
@@ -454,6 +499,7 @@ export default function MotionCapture(props: Props) {
             <div key={c.name}>
               <button
                 disabled={!!busy}
+                data-help={`Ouvre le clip de mouvement « ${c.name} ».`}
                 onClick={() => {
                   setTitle(c.name);
                   setTake({ score: c.score });
@@ -465,6 +511,7 @@ export default function MotionCapture(props: Props) {
               <button
                 aria-label="Delete clip"
                 title={"Delete " + c.name}
+                data-help={`Supprime le clip de mouvement « ${c.name} ».`}
                 onClick={() => persist(clips.filter((item) => item !== c))}
               >
                 <X />
@@ -659,11 +706,12 @@ function Review({
   return (
     <>
       <div className="mc-row mc-bar">
-        <button onClick={back}>
+        <button data-help="Revient au choix de la vidéo et du recadrage." onClick={back}>
           ← {studio.list.length ? "Import / crop" : "Back"}
         </button>
         <select
           aria-label="Target avatar"
+          data-help="Choisit l’avatar qui recevra le mouvement analysé."
           value={target}
           onChange={(e) => setTarget(e.target.value)}
         >
@@ -673,19 +721,21 @@ function Review({
             </option>
           ))}
         </select>
-        <label>
+        <label data-help="Active les corrections d’articulation de la bouche.">
           <input
             type="checkbox"
             checked={articulate}
+            data-help="Active les corrections d’articulation de la bouche."
             onChange={(e) => enable(e.target.checked)}
           />
           Articulation
         </label>
         {source && (
-          <label>
+          <label data-help="Affiche les points de repère du visage sur la vidéo.">
             <input
               type="checkbox"
               checked={dots}
+              data-help="Affiche les points de repère du visage sur la vidéo."
               onChange={(e) => show(e.target.checked)}
             />
             Landmarks
@@ -713,7 +763,10 @@ function Review({
             <small>Source · {(source.start + i / 25).toFixed(2)} s</small>
           </div>
         )}
-        <div className="mc-square">
+        <div
+          className="mc-square"
+          data-help="Inspecte l’avatar et sa pose produite par la capture."
+        >
           <Stage
             player={false}
             id={target}
@@ -770,25 +823,32 @@ function Review({
           <button
             onClick={() => seek(i - 1)}
             aria-label="Previous frame"
+            data-help="Affiche l’image précédente de la vidéo."
             disabled={!i}
           >
             <StepBack />
           </button>
-          <button className="mc-primary" onClick={toggle}>
+          <button
+            className="mc-primary"
+            data-help="Lit ou met en pause la prévisualisation du mouvement."
+            onClick={toggle}
+          >
             {playing ? <Pause /> : <Play />}
             {playing ? "Pause" : "Play"}
           </button>
           <button
             onClick={() => seek(i + 1)}
             aria-label="Next frame"
+            data-help="Affiche l’image suivante de la vidéo."
             disabled={i === last}
           >
             <StepForward />
           </button>
-          <label>
+          <label data-help="Lit la prévisualisation à demi-vitesse.">
             <input
               type="checkbox"
               checked={slow}
+              data-help="Lit la prévisualisation à demi-vitesse."
               onChange={(e) => half(e.target.checked)}
             />
             Half speed
@@ -801,6 +861,7 @@ function Review({
               pause();
               setA(i);
             }}
+            data-help="Définit l’image actuelle comme début de l’extrait exporté."
             disabled={i >= b}
           >
             Set in
@@ -810,6 +871,7 @@ function Review({
               pause();
               setB(i);
             }}
+            data-help="Définit l’image actuelle comme fin de l’extrait exporté."
             disabled={i <= a}
           >
             Set out
@@ -820,12 +882,14 @@ function Review({
               setA(0);
               setB(last);
             }}
+            data-help="Sélectionne toute la prise pour l’export."
           >
             Full take
           </button>
         </div>
         <div
           className="mc-plot"
+          data-help="Clique sur la courbe pour aller à une image précise."
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             seek(Math.round((last * (e.clientX - r.left)) / r.width));
@@ -856,6 +920,7 @@ function Review({
         </div>
         <input
           aria-label="Frame"
+          data-help="Déplace la tête de lecture sur une image précise."
           type="range"
           min={0}
           max={last}
@@ -889,6 +954,7 @@ function Review({
                   key={p.peak}
                   aria-pressed={p === phone}
                   title={`${p.peak.toFixed(3)} s · ${p.family}`}
+                  data-help={`Va au phonème ${p.symbol} dans la vidéo.`}
                   onClick={() => seek(p.frame, p)}
                 >
                   {p.symbol}
@@ -904,6 +970,7 @@ function Review({
         </output>
         <input
           aria-label="Clip name"
+          data-help="Saisis le nom du clip avant de l’enregistrer."
           placeholder="Clip name"
           value={name}
           onChange={(e) => {
@@ -913,6 +980,7 @@ function Review({
           maxLength={54}
         />
         <button
+          data-help="Enregistre la portion sélectionnée dans la bibliothèque locale."
           onClick={() => {
             if (save(name.trim(), range())) notify("Saved on this browser.");
           }}
@@ -920,7 +988,10 @@ function Review({
         >
           Save clip
         </button>
-        <button onClick={() => download(name, range())}>
+        <button
+          data-help="Exporte la portion sélectionnée au format JSON."
+          onClick={() => download(name, range())}
+        >
           <Download />
           Export JSON
         </button>

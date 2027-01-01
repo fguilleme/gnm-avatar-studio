@@ -20,6 +20,7 @@ export function ProcessingTimes({ log }: { log: TurnTiming }) {
   return (
     <section
       aria-label="Processing times"
+      data-help="Consultez ici les temps locaux de la première réponse audio."
       className="turn-times"
       aria-live="off"
     >

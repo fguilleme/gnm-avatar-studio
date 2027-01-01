@@ -72,6 +72,7 @@ export function ReactionDebug({
   return (
     <>
       <label
+        data-help="Affichez les diagnostics de réaction et les temps de traitement."
         style={
           demo
             ? {
@@ -86,6 +87,7 @@ export function ReactionDebug({
         <input
           type="checkbox"
           aria-label="Diagnostics"
+          data-help="Affichez ou masquez les diagnostics de réaction."
           checked={!!host}
           onChange={(e) =>
             mount(
@@ -100,12 +102,21 @@ export function ReactionDebug({
       {host && !demo && (
         <>
           <ProcessingTimes log={rx.timingLog} />
-          <div ref={details} className="reaction-details" aria-live="off" />
+          <div
+            ref={details}
+            className="reaction-details"
+            aria-live="off"
+            data-help="Consultez les détails chiffrés de la réaction active."
+          />
         </>
       )}
       {host &&
         createPortal(
-          <div data-reaction-debug="" aria-live="off">
+          <div
+            data-reaction-debug=""
+            aria-live="off"
+            data-help="Suivez au-dessus du portrait l’état de la réaction."
+          >
             <strong ref={title} />
             <span ref={status} />
           </div>,

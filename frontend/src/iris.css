@@ -1,0 +1,8 @@
+.eye-panel .iris-gallery{min-width:0;margin:6px 0;padding:10px;border:1px solid var(--line);border-radius:14px}
+.iris-gallery legend{font-weight:600;padding:0 6px}.iris-gallery legend span,.iris-gallery small{color:#c1c8cc;font-weight:400}
+.iris-gallery .iris-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(74px,100%),1fr));gap:7px;margin-bottom:8px}
+.iris-grid button[data-iris]{position:relative;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px;padding:3px 3px 6px;min-width:0;min-height:62px;background:#1a1d23;color:#eef3f6;border:2px solid transparent;border-radius:11px;font-size:12px;line-height:1.2;touch-action:manipulation}
+.iris-grid i{display:block;background:radial-gradient(circle at 44% 39%,white 0 3%,transparent 4%),radial-gradient(circle,#111 0 12%,currentColor 13% 35%,#283034 36% 39%,#ece5db 40%);width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:7px}
+.iris-grid button[aria-pressed=true]{border-color:#94ebbd;background:#193b30}
+.iris-grid b{position:absolute;top:3px;right:3px;border-radius:50%;background:#a6f1c6;color:#10271d;width:18px;line-height:18px}
+.iris-grid button:focus-visible{outline:2px solid #fff;outline-offset:2px}.iris-grid button[aria-disabled=true]{opacity:.64;cursor:not-allowed}

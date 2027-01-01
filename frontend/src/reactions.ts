@@ -370,7 +370,9 @@ function sampleCue(cue: Cue, time: number, out: Weights) {
   );
   return addLayer(out, cue.layer, time, u);
 }
+import {PerformanceLayer} from './perform.ts';
 export class Reactions {
+  readonly performanceLayer = new PerformanceLayer();
   readonly timingLog = new TurnTiming();
   settings = { ...natural };
   temperament: Temperament = "balanced";

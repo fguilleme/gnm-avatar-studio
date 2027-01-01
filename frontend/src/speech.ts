@@ -100,6 +100,7 @@ export class Speech {
   settings = { ...calibration };
   private sheet?: Sheet;
   private phrasing = new Phrasing();
+  get bound() {return !!this.clock && !this.clock.ended;}
   get head() {
     if (
       !this.sheet ||

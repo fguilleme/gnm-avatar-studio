@@ -1,0 +1,309 @@
+/* Distinct from Player: one persistent camera and independent scroll per panel. */
+.app.rail-app {
+  grid-template:
+    "top top top" 56px "rail controls stage" minmax(0, 1fr)
+    / 88px clamp(350px, 30vw, 430px) minmax(0, 1fr);
+  height: 100dvh;
+  background: #101116;
+  overflow: hidden;
+}
+.rail-app .studio-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 6px;
+  overflow: auto;
+  background: #111318;
+  border-right: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.rail-app .studio-rail button {
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 62px;
+  background: transparent;
+  color: #adb3c0;
+  border: 1px solid transparent;
+  font-size: 12px;
+  padding: 6px;
+}
+.rail-app .studio-rail button:hover {
+  background: #242730;
+  color: white;
+}
+.rail-app .studio-rail button svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
+}
+.rail-app .studio-rail button[aria-pressed="true"],
+.rail-page button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: #46765c;
+  background: #213b31;
+}
+.rail-app .studio-scroll.rail-panel {
+  grid-area: controls;
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #181a20;
+  border-right: 1px solid #343841;
+  padding: 0;
+}
+.rail-page {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #434856 transparent;
+  padding: 0 6px 24px;
+  min-width: 0;
+}
+.rail-page[hidden] {
+  display: none;
+}
+.rail-app .rail-page > h3:first-child {
+  padding: 18px 12px;
+  color: var(--accent);
+  font-size: 12px;
+  letter-spacing: 1.3px;
+  border-bottom: 1px solid #32363d;
+  margin-bottom: 10px;
+}
+.rail-app .rail-page section {
+  padding: 5px 10px 12px;
+}
+.rail-app .rail-page summary {
+  padding: 13px 0;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;
+}
+.rail-page .head-angles,
+.rail-page .identity {
+  display: block;
+}
+.rail-page .mode-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  width: 100%;
+}
+.mode-list fieldset {
+  margin: 0;
+  padding: 4px 0 8px;
+  min-width: 0;
+  border: 0;
+  display: flex;
+  gap: 3px;
+}
+.mode-list legend {
+  color: #c7ccd6;
+  padding: 6px 0;
+}
+.mode-list fieldset button {
+  flex: 1;
+  padding: 5px;
+  font-size: 12px;
+  text-transform: capitalize;
+  min-height: 42px;
+}
+.rail-page .eye-panel > output {
+  overflow-wrap: anywhere;
+  max-height: 52px;
+  overflow: auto;
+}
+.rail-page .cut-strip {
+  display: flex;
+  overflow-x: auto;
+  gap: 6px;
+  margin: 12px 0;
+  scroll-snap-type: x proximity;
+  padding: 3px 2px 8px;
+  scrollbar-width: thin;
+}
+.rail-page .cut-strip button {
+  display: grid;
+  grid-template-rows: 80px 30px;
+  flex: 0 0 90px;
+  white-space: normal;
+  scroll-snap-align: start;
+  padding: 4px;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.cut-strip span {
+  display: block;
+  width: 80px;
+  height: 80px;
+  border-radius: 4px;
+  background: #222830;
+  background-size: auto 100%;
+}
+.rail-app .rail-panel footer {
+  display: block;
+  height: auto;
+  position: static;
+  padding: 10px;
+  overflow: auto;
+}
+.rail-app .rail-panel footer .tools {
+  flex-wrap: wrap;
+}
+.rail-app .rail-panel select {
+  min-height: 40px;
+}
+.rail-app .rail-page input[type="checkbox"] {
+  appearance: none;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 22px;
+  border-radius: 14px;
+  background: #464b57;
+  position: relative;
+  cursor: pointer;
+  margin: 4px;
+}
+.rail-app .rail-page input[type="checkbox"]:before {
+  content: "";
+  position: absolute;
+  inset: 3px auto auto 3px;
+  border-radius: 100%;
+  width: 16px;
+  height: 16px;
+  background: #e2e7ec;
+}
+.rail-app .rail-page input[type="checkbox"]:checked {
+  background: #467b5d;
+}
+.rail-app .rail-page input[type="checkbox"]:checked:before {
+  left: 17px;
+  background: #bcf5c5;
+}
+.rail-app .rail-page label:has(input[type="checkbox"]) {
+  min-height: 42px;
+  cursor: pointer;
+}
+.rail-app main > .tag {
+  top: 56px;
+  left: 14px;
+}
+.rail-app .rail-page .gnm-dial {
+  grid-column: 1/-1;
+}
+@media (max-width: 940px) {
+  .app.rail-app {
+    grid-template-columns: 76px 340px minmax(0, 1fr);
+  }
+  .rail-app header .connection {
+    display: none;
+  }
+  .rail-app header .logo {
+    margin-right: auto;
+  }
+}
+@media (max-width: 780px) and (min-height: 481px), (max-width: 599px) {
+  .app.rail-app {
+    grid-template:
+      "top" 50px "stage" minmax(0, 40fr)
+      "rail" 62px "controls" minmax(0, 60fr) / 100%;
+  }
+  .rail-app .studio-rail {
+    flex-direction: row;
+    padding: 3px 6px;
+    gap: 3px;
+    scrollbar-width: none;
+    border-block: 1px solid var(--line);
+  }
+  .rail-app .studio-rail button {
+    min-width: 64px;
+    min-height: 52px;
+    gap: 4px;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+  .rail-app .studio-rail button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .rail-app .rail-page > h3:first-child {
+    padding: 11px 10px;
+    margin-bottom: 4px;
+  }
+  .rail-app .rail-page {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+  .rail-app header {
+    gap: 5px;
+    padding: 0 8px;
+    justify-content: space-between;
+  }
+  .rail-app .logo span,
+  .rail-app .connection,
+  .rail-app main > .tag,
+  .rail-app .axis,
+  .rail-app header .try-look span {
+    display: none;
+  }
+  .rail-app main .surface .stage-camera-zones {
+    bottom: auto;
+    top: 3px;
+    padding: 2px;
+    max-width: 100%;
+  }
+  .rail-app main > .camera-toolbar {
+    bottom: 4px;
+    padding: 2px;
+    max-width: 100%;
+  }
+  .rail-app main > .camera-toolbar button {
+    min-height: 34px;
+    padding: 6px;
+  }
+}
+@media (min-width: 600px) and (max-height: 480px) {
+  .app.rail-app {
+    grid-template:
+      "top top top" 46px "rail controls stage" minmax(0, 1fr)
+      / 70px 316px minmax(0, 1fr);
+  }
+  .rail-app .studio-rail button {
+    font-size: 11px;
+  }
+  .rail-app header {
+    justify-content: space-between;
+  }
+}
+.rail-page .cut-strip {
+  position: relative;
+}
+.rail-page .group-reset {
+  margin-left: auto;
+  min-height: 40px;
+  color: var(--accent);
+}
+.rail-app .rail-page .dial-readout span {
+  height: auto;
+  min-width: 12px;
+  width: auto;
+  box-shadow: none;
+  font-size: 12px;
+}
+.rail-app .rail-page .gnm-dial .dial-readout input {
+  padding: 2px;
+}
+.rail-page .identity > .fringe-buttons {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #181a20;
+  padding-block: 4px;
+}
+.rail-app .head-tests {display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:center}
+.rail-app .head-tests button {min-height:44px;justify-content:center}
+.rail-app .head-tests button[aria-pressed=true] {opacity:1;color:var(--accent);border-color:currentColor}
+.rail-app .head-tests small {line-height:1.35}

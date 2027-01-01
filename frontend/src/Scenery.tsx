@@ -161,6 +161,7 @@ export function Scenery({ id }: { id: string }) {
         popover="auto"
         role="group"
         aria-label="Player backgrounds"
+        data-help="Choisissez l’arrière-plan de cet avatar dans ce navigateur."
       >
         <div className="scene-head">
           <strong>Background</strong>
@@ -169,17 +170,22 @@ export function Scenery({ id }: { id: string }) {
             popoverTarget="decors"
             popoverTargetAction="hide"
             aria-label="Close backgrounds"
+            data-help="Fermez le choix des arrière-plans."
           >
             <X size={18} />
           </button>
         </div>
-        <div className="scene-grid">
+        <div
+          className="scene-grid"
+          data-help="Sélectionnez une couleur, un décor ou votre photo locale."
+        >
           {(Object.keys(choices) as Choice[]).map((n) =>
             n === "Photo" && !decor.photo ? (
               <button
                 type="button"
                 className="add-photo"
                 key={n}
+                data-help="Ajoutez une photo locale comme arrière-plan de l’avatar."
                 onClick={() => picker.current?.click()}
               >
                 <ImagePlus size={19} />
@@ -190,6 +196,11 @@ export function Scenery({ id }: { id: string }) {
                 type="button"
                 key={n}
                 aria-pressed={name === n}
+                data-help={
+                  name === n
+                    ? `Le fond ${n} est actif pour cet avatar.`
+                    : `Appliquez le fond ${n} à cet avatar.`
+                }
                 onClick={() => update({ name: n })}
                 style={{
                   backgroundColor: color,
@@ -209,6 +220,7 @@ export function Scenery({ id }: { id: string }) {
           ref={picker}
           type="file"
           aria-label="Upload a background"
+          data-help="Choisissez une image JPEG, PNG ou WebP pour l’arrière-plan."
           accept="image/jpeg,image/png,image/webp"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -221,6 +233,7 @@ export function Scenery({ id }: { id: string }) {
             Background blur
             <input
               type="range"
+              data-help="Réglez le flou appliqué à l’image d’arrière-plan."
               min={0}
               max={12}
               value={blur}
@@ -232,6 +245,7 @@ export function Scenery({ id }: { id: string }) {
             Background color
             <input
               type="color"
+              data-help="Choisissez la couleur de fond derrière l’avatar."
               value={color}
               onChange={(e) => update({ color: e.target.value })}
             />
@@ -239,11 +253,16 @@ export function Scenery({ id }: { id: string }) {
         )}
         {decor.photo && (
           <div className="photo-tools">
-            <button type="button" onClick={() => picker.current?.click()}>
+            <button
+              type="button"
+              data-help="Remplacez la photo locale utilisée comme arrière-plan."
+              onClick={() => picker.current?.click()}
+            >
               Replace
             </button>
             <button
               type="button"
+              data-help="Supprimez la photo locale et revenez au fond précédent."
               onClick={() =>
                 update({
                   name: name === "Photo" ? "Couleur" : name,

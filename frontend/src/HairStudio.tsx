@@ -1,3 +1,4 @@
+import { Dial } from "./Dial";
 import { useState } from "react";
 import { FringeTools } from "./FringeEditor";
 import type { View } from "./Stage";
@@ -78,6 +79,68 @@ const sections: Record<string, [keyof Groom, string, number, number][]> = {
     ["z", "Z", -12, 12],
   ],
 };
+const groomHelp: Partial<Record<keyof Groom, string>> = {
+  bangs: "Allonger ou raccourcir les mèches qui tombent sur le front.",
+  fringe: "Augmenter ou réduire la couverture de la frange sur le front.",
+  fringeDirection: "Orienter la frange vers la gauche ou la droite; le signe choisit le côté.",
+  length: "Allonger ou raccourcir la chevelure globale.",
+  layers: "Ajouter des dégradés; les couches raccourcissent les sections extérieures en gardant les pointes les plus longues.",
+  front: "Régler la longueur des mèches à l’avant.",
+  sides: "Régler la longueur des mèches sur les côtés.",
+  back: "Régler la longueur des mèches à l’arrière.",
+  crown: "Régler la longueur des mèches au sommet.",
+  volume: "Augmenter ou réduire le volume global.",
+  topVolume: "Augmenter ou réduire le volume au sommet.",
+  sideVolume: "Augmenter ou réduire le volume sur les côtés.",
+  rearVolume: "Augmenter ou réduire le volume à l’arrière.",
+  lift: "Soulever ou aplatir les racines; une valeur élevée donne plus de volume à la racine.",
+  spread: "Écarter ou rapprocher les pointes des mèches.",
+  density: "Augmenter ou réduire le nombre de mèches générées.",
+  clump: "Resserrer ou relâcher la largeur des bouquets de mèches.",
+  wave: "Augmenter ou réduire l’amplitude de l’ondulation; zéro garde des mèches droites.",
+  wavelength: "Régler la distance d’une ondulation à l’autre; une grande valeur espace les vagues.",
+  radius: "Régler le rayon des boucles; une grande valeur forme des boucles plus larges.",
+  frequency: "Régler le nombre de tours d’une boucle sur 21 cm; une grande valeur resserre la boucle.",
+  crownTexture: "Ajouter une texture ondulée au sommet quand la chevelure est ondulée ou bouclée.",
+  shrinkage: "Réduire la longueur visible quand les boucles se resserrent; zéro conserve toute la longueur.",
+  irregular: "Ajouter des écarts irréguliers entre les formes de boucles.",
+  variation: "Varier la position et la phase des mèches pour casser l’uniformité.",
+  straight: "Garder la racine plus droite avant de commencer la boucle; une valeur élevée retarde la boucle.",
+  tips: "Régler l’intensité de la boucle vers les pointes.",
+  line: "Monter ou descendre la ligne des cheveux sur le front.",
+  lineWidth: "Élargir ou resserrer la ligne des cheveux.",
+  temple: "Régler le recul de la ligne des cheveux aux tempes.",
+  part: "Déplacer la raie vers un côté ou vers l’autre.",
+  direction: "Orienter le départ de la raie.",
+  sweep: "Balayer les mèches latéralement pour accentuer le mouvement.",
+  ear: "Couvrir davantage ou dégager les oreilles.",
+  asym: "Introduire une différence de longueur ou de volume entre les côtés.",
+  flow: "Faire tourner le flux global des mèches autour de la tête.",
+  highlights: "Augmenter la proportion de mèches éclaircies.",
+  contrast: "Renforcer ou atténuer la variation de luminosité entre les mèches.",
+  grey: "Augmenter la proportion de mèches grises ou blanches.",
+  rough: "Rendre la surface des fibres plus mate ou plus lisse.",
+  spec: "Renforcer ou réduire les reflets brillants des fibres.",
+  aniso: "Régler l’allongement des reflets dans le sens des fibres.",
+  opacity: "Rendre les fibres plus ou moins opaques.",
+  scale: "Agrandir ou réduire toute la chevelure.",
+  turn: "Faire pivoter la chevelure autour de l’axe vertical.",
+  x: "Déplacer la chevelure sur l’axe X; la plage est de -12 à +12 mm.",
+  y: "Déplacer la chevelure sur l’axe Y; la plage est de -12 à +12 mm.",
+  z: "Déplacer la chevelure sur l’axe Z; la plage est de -12 à +12 mm.",
+};
+const locksHelp = [
+  "Resserrer ou relâcher les mèches en bouquets.",
+  "Écarter ou rapprocher les pointes des mèches.",
+  "Augmenter ou réduire la proportion de fibres libres.",
+  "Varier la couleur entre les mèches.",
+  "Renforcer ou réduire l’ombrage à l’intérieur des mèches.",
+  "Élargir ou resserrer la largeur des reflets.",
+  "Renforcer ou réduire l’occlusion entre les mèches.",
+  "Augmenter ou réduire la diffusion de la lumière dans les fibres.",
+  "Régler la longueur de la zone racine en millimètres.",
+  "Refroidir ou réchauffer la tonalité blonde.",
+] as const;
 type CutProps = {
   h: Groom;
   fit: { style: string; settings?: Partial<Groom> };
@@ -92,8 +155,41 @@ export function CutPicker({ h, fit, on }: CutProps) {
   }
   return (
     <>
+      <div
+        className="cut-strip"
+        role="group"
+        aria-label="Haircuts"
+        data-help="Parcourir les coupes disponibles et appliquer celle qui est sélectionnée."
+        ref={(el) => {
+          const current = el?.querySelector<HTMLElement>("[aria-pressed=true]");
+          if (
+            el &&
+            current &&
+            el.clientWidth &&
+            el.dataset.center !== h.style
+          ) {
+            el.dataset.center = h.style;
+            el.scrollLeft =
+              current.offsetLeft - (el.clientWidth - current.clientWidth) / 2;
+          }
+        }}
+      >
+        {styles.map((style, i) => (
+          <button
+            type="button"
+            key={style}
+            aria-pressed={h.style === style}
+            data-help="Appliquer cette coupe; la couleur, la ligne des cheveux et le placement restent inchangés."
+            onClick={() => apply(style)}
+          >
+            <span aria-hidden><CutIcon index={i} /></span>
+            {labels[style]}
+          </button>
+        ))}
+      </div>
       <select
         aria-label="Hairstyle"
+        data-help="Choisir la coupe à appliquer; ses réglages remplacent la coupe courante sans modifier la couleur ni le placement."
         value={h.style}
         onChange={(e) => apply(e.target.value)}
       >
@@ -105,9 +201,15 @@ export function CutPicker({ h, fit, on }: CutProps) {
         ))}
       </select>
       <div className="row3">
-        <button onClick={() => apply(h.style)}>Reset cut</button>
+        <button
+          data-help="Réinitialiser les paramètres de coupe à la coupe actuellement sélectionnée."
+          onClick={() => apply(h.style)}
+        >
+          Reset cut
+        </button>
         <button
           disabled={!undo}
+          data-help="Annuler la dernière application de coupe."
           onClick={() => {
             if (undo) on(undo);
             setUndo(undefined);
@@ -148,6 +250,7 @@ function RenderControls({ h, on }: Pick<CutProps, "h" | "on">) {
         Hair renderer
         <select
           aria-label="Hair renderer"
+          data-help="Choisir le moteur qui génère les cheveux; le choix change le rendu utilisé par l’avatar."
           value={h.renderer ?? "classic"}
           onChange={(e) =>
             on({ renderer: e.target.value as Groom["renderer"] })
@@ -163,6 +266,7 @@ function RenderControls({ h, on }: Pick<CutProps, "h" | "on">) {
         Live preview
         <select
           aria-label="Live hair preview"
+          data-help="Changer temporairement le mode d’aperçu F ou G via le lien de la page, sans modifier les réglages enregistrés."
           value={mode === "f" || mode === "g" ? mode : ""}
           onChange={(e) => preview("hair", e.target.value)}
         >
@@ -173,8 +277,13 @@ function RenderControls({ h, on }: Pick<CutProps, "h" | "on">) {
       </label>
       {mode === "f" && <ExperimentalHair />}
       {mode === "g" && (
-        <details open>
-          <summary>G · Advanced locks</summary>
+        <details
+          open
+          data-help="Afficher ou masquer les réglages avancés des bouquets et fibres du mode G."
+        >
+          <summary data-help="Ouvrir les réglages avancés des bouquets et fibres du mode G.">
+            G · Advanced locks
+          </summary>
           <p>
             Save appearance to avatar stores these settings. Preview mode and
             palette are temporary.
@@ -183,6 +292,7 @@ function RenderControls({ h, on }: Pick<CutProps, "h" | "on">) {
             Palette
             <select
               aria-label="G palette"
+              data-help="Choisir la palette blonde de l’aperçu G; elle règle la chaleur de la couleur quand le blond est disponible."
               disabled={!!blondHint}
               value={query.get("blond") ?? ""}
               onChange={(e) => preview("blond", e.target.value)}
@@ -201,82 +311,62 @@ function RenderControls({ h, on }: Pick<CutProps, "h" | "on">) {
           ) : null}
           {/* Show warmth beside the palette without reordering saved locksG. */}
           {[9, 0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-            <label key={knobsG[i]}>
-              {knobsG[i]} · {values[i]}
-              <input
-                type="range"
-                aria-label={knobsG[i]}
-                disabled={
-                  (i === 9 && (!!blondHint || query.get("blond") === "art")) ||
-                  (i === 6 &&
-                    (query.get("lite") === "1" || query.get("deep") === "0"))
-                }
-                min={i === 2 ? 1 : 0}
-                max={maximaG[i]}
-                step={i === 2 ? 0.1 : 1}
-                value={values[i]}
-                onChange={(e) =>
-                  on({
-                    locksG: values.map((v, j) =>
-                      j === i ? Number(e.target.value) : v,
-                    ),
-                  })
-                }
-              />
-            </label>
+            <Dial
+              key={i}
+              name={knobsG[i]}
+              help={locksHelp[i]}
+              unit={i === 8 ? "mm" : "%"}
+              reset={settingsG({ ...h, locksG: undefined })[i]}
+              disabled={
+                (i === 9 && (!!blondHint || query.get("blond") === "art")) ||
+                (i === 6 &&
+                  (query.get("lite") === "1" || query.get("deep") === "0"))
+              }
+              min={i === 2 ? 1 : 0}
+              max={maximaG[i]}
+              step={i === 2 ? 0.1 : 1}
+              value={values[i]}
+              on={(n) =>
+                on({ locksG: values.map((v, j) => (j === i ? n : v)) })
+              }
+            />
           ))}
           <label>
             Lightweight preview
             <input
               type="checkbox"
+              data-help="Alléger l’aperçu G pour réduire le coût de rendu; ce réglage reste temporaire."
               checked={query.get("lite") === "1"}
               onChange={(e) => preview("lite", e.target.checked ? "1" : "")}
             />
           </label>
-          <button type="button" onClick={() => on({ locksG: undefined })}>
+          <button
+            type="button"
+            data-help="Réinitialiser les réglages G pour revenir aux valeurs dérivées de la coupe."
+            onClick={() => on({ locksG: undefined })}
+          >
             Reset G
           </button>
         </details>
       )}
       {(h.renderer === "e" || mode === "e" || mode === "f" || mode === "g") && (
-        <div className="strand-budget">
-          <span>Strands</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            aria-label="Strands"
-            min={0}
-            max={maxStrands}
-            placeholder="Auto"
-            value={h.strands ?? ""}
-            onChange={(e) => {
-              const n = e.target.valueAsNumber;
-              on({
-                strands: Number.isNaN(n)
-                  ? undefined
-                  : Math.max(0, Math.min(maxStrands, Math.round(n))),
-              });
-            }}
-          />
-          <button
-            aria-label="Auto strands"
-            disabled={h.strands === undefined}
-            onClick={() => on({ strands: undefined })}
-          >
-            Auto
-          </button>
-          <input
-            type="range"
-            aria-label="Strand count"
-            aria-valuetext={
-              h.strands === undefined ? "Auto" : String(h.strands)
-            }
-            min={0}
+        <div>
+          <Dial
+            name="Strand count"
+            help="Régler le nombre de mèches générées pour les rendus E, F ou G; la valeur est limitée à 30 000."
+            unit=""
             max={maxStrands}
             value={h.strands ?? autoStrands}
-            onChange={(e) => on({ strands: e.target.valueAsNumber })}
+            reset={() => on({ strands: undefined })}
+            on={(strands) => on({ strands })}
           />
-          <p>Auto adjusts up to 10,000. Enter 0–30,000 for a fixed count.</p>
+          <button
+            aria-pressed={h.strands === undefined}
+            data-help="Revenir au nombre automatique de mèches, jusqu’à 10 000."
+            onClick={() => on({ strands: undefined })}
+          >
+            Auto · up to 10,000
+          </button>
         </div>
       )}
       {(query.has("hair") || query.has("strands")) && (
@@ -356,11 +446,17 @@ export function HairStudio({
   }
   return (
     <div className="identity">
-      <RenderControls h={h} on={on} />
+      <details data-help="Afficher ou masquer les réglages de rendu et de fibres.">
+        <summary data-help="Ouvrir ou fermer les réglages de rendu et de fibres.">
+          Rendering & fibres
+        </summary>
+        <RenderControls h={h} on={on} />
+      </details>
       <label>
         Fringe
         <select
           aria-label="Fringe"
+          data-help="Choisir la forme de la frange; None la retire et les autres options appliquent une couverture et une direction prédéfinies."
           disabled={family === "bald" || family === "buzz"}
           value={
             !h.fringe
@@ -406,7 +502,12 @@ export function HairStudio({
       )}
       {children}
       <label className="check">
-        <input type="checkbox" checked={fine} onChange={() => F(!fine)} /> Fine
+        <input
+          type="checkbox"
+          data-help="Activer les pas de réglage fins de 0,1 pour les curseurs de coiffage."
+          checked={fine}
+          onChange={() => F(!fine)}
+        /> Fine
         adjustment
       </label>
       {Object.entries(sections)
@@ -417,8 +518,29 @@ export function HairStudio({
             !(group === "Fringe tuning" && !h.fringe),
         )
         .map(([group, items]) => (
-          <details key={group}>
-            <summary>{group}</summary>
+          <details
+            key={group}
+            data-help="Afficher ou masquer ce groupe de réglages de coiffage."
+          >
+            <summary data-help="Ouvrir ou fermer ce groupe de réglages de coiffage.">
+              {group}
+            </summary>
+            <button
+              type="button"
+              className="group-reset"
+              data-help="Réinitialiser les paramètres disponibles de ce groupe sans modifier les autres groupes."
+              onClick={() =>
+                on(
+                  Object.fromEntries(
+                    items
+                      .filter(([k]) => available(k))
+                      .map(([k]) => [k, defaults[k]]),
+                  ),
+                )
+              }
+            >
+              Reset {group}
+            </button>
             {group === "Length" && loose && (
               <p>
                 Layering shortens the outer sections while keeping the longest
@@ -430,6 +552,7 @@ export function HairStudio({
                 <select
                   value=""
                   aria-label="Curl preset"
+                  data-help="Appliquer un préréglage de boucles qui règle ensemble l’ondulation, le rayon, la fréquence et le rétrécissement."
                   onChange={(e) => on(curlPreset(family, e.target.value))}
                 >
                   <option value="" disabled>
@@ -453,10 +576,20 @@ export function HairStudio({
                   {k}
                   <input
                     type="color"
+                    data-help={
+                      k === "root"
+                        ? "Choisir la couleur des racines; une valeur vide suit la couleur principale."
+                        : "Choisir la couleur des pointes; une valeur vide suit la couleur principale."
+                    }
                     value={h[k] || h.color || photo}
                     onChange={(e) => on({ [k]: e.target.value })}
                   />
-                  <button onClick={() => on({ [k]: "" })}>Auto</button>
+                  <button
+                    data-help={`Revenir à la couleur automatique des ${k === "root" ? "racines" : "pointes"}.`}
+                    onClick={() => on({ [k]: "" })}
+                  >
+                    Auto
+                  </button>
                 </label>
               ))}
             {items.map(([k, label, min, max]) => {
@@ -472,36 +605,25 @@ export function HairStudio({
                   : k === "frequency"
                     ? " / 21 cm"
                     : "";
-              const display = `${Number(Number(value).toFixed(1))}${unit}`;
               return (
-                <div key={k} className="slider">
-                  <span>
-                    {label}
-                    <button aria-label={"Reset " + label} onClick={reset}>
-                      {display} ↺
-                    </button>
-                  </span>
-                  <input
-                    type="range"
-                    aria-label={label}
-                    min={min}
-                    max={max + offset}
-                    value={value}
-                    aria-valuetext={display}
-                    step={fine ? 0.1 : 1}
-                    onDoubleClick={reset}
-                    onChange={(e) =>
-                      on({
-                        [k]: Math.round((+e.target.value - offset) * 10) / 10,
-                      })
-                    }
-                  />
-                </div>
+                <Dial
+                  key={k}
+                  name={label}
+                  unit={unit.trim()}
+                  min={min}
+                  max={max + offset}
+                  step={fine ? 0.1 : 1}
+                  value={value}
+                  help={groomHelp[k] ?? "Ajuster ce paramètre de coiffage."}
+                  reset={reset}
+                  on={(n) => on({ [k]: Math.round((n - offset) * 10) / 10 })}
+                />
               );
             })}
           </details>
         ))}
       <button
+        data-help="Enregistrer cette apparence de coiffure sur cet appareil sans exporter les réglages de rendu."
         onClick={() => {
           // A reusable cut must not transfer this avatar's GPU settings.
           const s = JSON.stringify({
@@ -517,6 +639,7 @@ export function HairStudio({
       </button>{" "}
       <button
         disabled={!saved}
+        data-help="Charger l’apparence de coiffure enregistrée sur cet appareil."
         onClick={() => saved && on({ ...groom, ...JSON.parse(saved) })}
       >
         Load look
@@ -524,4 +647,18 @@ export function HairStudio({
       <small>Local haircut only. To update Player, use Export → Save appearance to avatar.</small>
     </div>
   );
+}
+// Schematic previews, independent of portraits and saved looks.
+function CutIcon({index:i}:{index:number}) {
+  const end = [18,22,32,38,41,43,51,59,55,64,65,66,78,78,78,72,37,44][i];
+  const curls = [5,11,14].includes(i), waves = [4,8,10,13].includes(i);
+  return <svg viewBox="0 0 80 80" fill="#a77855">
+    {i===16 && <circle cx="40" cy="11" r="11"/>}
+    {i===15 && <ellipse cx="60" cy="47" rx="9" ry="28"/>}
+    {i>1 && i<15 && <path d={`M20 32 Q40 -10 60 32 L66 ${end} H14 Z`}/>}
+    <ellipse cx="40" cy="38" rx="19" ry="25" fill="#efc7a9"/>
+    {i>0 && <path d={`M19 36 Q18 10 40 10 Q62 10 61 36 L${i===2?52:42} ${i===1?15:23} Q30 ${i===3?39:28} 19 36`}/>}
+    {(curls||waves) && [18,62].map(x=><g key={x}>{Array.from({length:Math.floor((end-20)/6)},(_,j)=><circle key={j} cx={x+(j%2?2:-2)} cy={24+6*j} r={curls?7:5}/>)}</g>)}
+    {i===17 && <circle cx="61" cy="43" r="7"/>}
+  </svg>;
 }

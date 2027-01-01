@@ -1,3 +1,4 @@
+import { catalog } from "./perform";
 import { TemperamentSelect } from "./TemperamentSelect";
 import { PersonaEditor } from "./PersonaEditor";
 import { PersonalMemory, memoryDevice } from "./PersonalMemory";
@@ -155,6 +156,9 @@ export default function Talk({
   const liveAudio = useRef<LiveVoice | null>(null);
   const selected = selection(engines, profile);
   const { engine, voices } = selected;
+  const [replyLanguage, setReplyLanguage] = useState('auto');
+  const replyRef = useRef(replyLanguage);
+  replyRef.current = replyLanguage;
   const currentProfile = useRef({
     voice: selected.voice,
     tts_engine: engine,
@@ -239,6 +243,7 @@ export default function Talk({
   const override = params.get("model");
   const choice = override ? "ani:" + override : profile.choice;
   const [sources, setSources] = useState<WebSource[]>([]);
+  const [gestureHint, setGestureHint] = useState('');
   const [webStatus, setWebStatus] = useState<
     "pending" | "found" | "empty" | "skipped" | null
   >(null);
@@ -300,6 +305,7 @@ export default function Talk({
       setSources([]);
       // Keep listening, the draft and the spoken reply on one delivery style.
       rx.temperament = currentProfile.current.temperament ?? "balanced";
+      rx.performanceLayer.cancel();
       rx.begin(floor.current, type === "user.message");
       if (capable.current && rx.enabled) data = { ...data, reactions: true };
     }
@@ -314,6 +320,8 @@ export default function Talk({
         ...(lookup
           ? {
               web,
+              reply_language: replyRef.current,
+              locale: (navigator.language || navigator.languages?.[0] || '').toLowerCase().split(/[-_]/)[0].slice(0, 3),
               memory_device:
                 personal.current && provider === "polystrata"
                   ? memoryDevice()
@@ -354,6 +362,7 @@ export default function Talk({
   // Cut the reply without closing the hands-free stream. Invalidate pending
   // play/fetch callbacks as well as already scheduled audio and visemes.
   function cutReply() {
+    rx.performanceLayer.cancel();
     liveAudio.current?.stop();
     rx.timingLog.event("interrupt");
     rx.clear();
@@ -672,6 +681,7 @@ export default function Talk({
       ));
       let last = 0,
         turn = 0;
+      let performed = -1;
       const seen = new Set<string>();
       let chain = Promise.resolve();
       ws.onopen = () => {
@@ -739,6 +749,7 @@ export default function Talk({
             break;
           case "transcription.completed":
             rx.confirmed();
+            setGestureHint(typeof m.gesture_hint === "string" ? m.gesture_hint : "");
             showInput(m.text);
             break;
           case "assistant.thinking":
@@ -772,6 +783,14 @@ export default function Talk({
               showReply(typeof m.caption === "string" ? m.caption : m.text);
             }
             break;
+          case "assistant.perform": {
+            if(m.tool!=='avatar_perform'||m.avatar!==id||m.turn!==floor.current||m.turn<=performed||
+               typeof m.call_id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(m.call_id)||seen.has('perform:'+m.call_id))break;
+            if(rx.performanceLayer.accept(m.action)){
+              performed=m.turn;seen.add('perform:'+m.call_id);
+            }
+            break;
+          }
           case "assistant.response.started":
             // Report the Player's lookup only, never infer it from model text.
             setWebStatus((last) => last ?? "skipped");
@@ -1220,11 +1239,15 @@ export default function Talk({
         </small>
         <details
           ref={settings}
+          data-help="Ouvrez les réglages de la voix, du mouvement et de la conversation."
           onToggle={(e) => {
             if (!e.currentTarget.open) flush();
           }}
         >
-          <summary onTouchEnd={touchControl}>
+          <summary
+            data-help="Ouvrez ou fermez le panneau des réglages du Player."
+            onTouchEnd={touchControl}
+          >
             <span>
               {status === "failed" || status === "conflict"
                 ? "Settings · Unsaved"
@@ -1236,9 +1259,18 @@ export default function Talk({
           </summary>
           <PanelJumps panel="settings" />
           <div className="talk-options" id="settings-scroll">
-            <div className="option-group" id="settings-Voice" tabIndex={-1}>
+            <div
+              className="option-group"
+              id="settings-Voice"
+              tabIndex={-1}
+              data-help="Réglez la voix, la persona et les options visibles du Player."
+            >
               {status === "unavailable" && (
-                <button type="button" onClick={retry}>
+                <button
+                  type="button"
+                  data-help="Réessayez de charger les réglages du Player."
+                  onClick={retry}
+                >
                   Retry loading settings
                 </button>
               )}
@@ -1248,7 +1280,11 @@ export default function Talk({
                 </span>
               )}
               {status === "failed" && (
-                <button type="button" onClick={retry}>
+                <button
+                  type="button"
+                  data-help="Relancez l’enregistrement des réglages modifiés."
+                  onClick={retry}
+                >
                   Not saved · Retry
                 </button>
               )}
@@ -1256,6 +1292,7 @@ export default function Talk({
                 Avatar
                 <select
                   aria-label="Avatar"
+                  data-help="Choisissez l’avatar qui répondra à la conversation."
                   value={id}
                   onChange={(e) => {
                     interrupt();
@@ -1274,6 +1311,7 @@ export default function Talk({
                 Engine
                 <select
                   aria-label="TTS engine"
+                  data-help="Choisissez le moteur qui synthétise la voix de l’avatar."
                   value={engine}
                   disabled={!online || engines.length < 2}
                   onChange={(e) => {
@@ -1298,6 +1336,7 @@ export default function Talk({
                 Voice
                 <select
                   aria-label="Voice"
+                  data-help="Choisissez la voix disponible pour ce moteur."
                   value={selected.voice}
                   disabled={!online}
                   onChange={(e) =>
@@ -1316,6 +1355,7 @@ export default function Talk({
                 <label>
                   <input
                     type="checkbox"
+                    data-help="Autorisez une nouvelle parole à interrompre la réponse audio."
                     disabled={!protocol.current}
                     checked={barge}
                     aria-describedby="barge-hint"
@@ -1347,6 +1387,7 @@ export default function Talk({
                     <input
                       type="checkbox"
                       aria-describedby="low-latency-hint"
+                      data-help="Activez la lecture à faible latence pendant le mode mains libres."
                       checked={fast}
                       onChange={(e) => {
                         interrupt();
@@ -1367,6 +1408,7 @@ export default function Talk({
                 <label>
                   <input
                     type="checkbox"
+                    data-help="Ajoutez les balises expressives aux requêtes Fish."
                     checked={expressive}
                     onChange={(e) => {
                       interrupt();
@@ -1395,6 +1437,7 @@ export default function Talk({
               <label>
                 <input
                   type="checkbox"
+                  data-help="Affichez les sous-titres des messages dans le Player."
                   disabled={!loaded}
                   checked={subtitles}
                   onChange={(e) =>
@@ -1406,6 +1449,7 @@ export default function Talk({
               <button
                 type="button"
                 popoverTarget="decors"
+                data-help="Choisissez l’arrière-plan visuel de cet avatar."
                 onClick={() => {
                   if (settings.current) settings.current.open = false;
                 }}
@@ -1416,6 +1460,7 @@ export default function Talk({
                 Angle
                 <input
                   type="range"
+                  data-help="Réglez l’angle de caméra enregistré pour cet avatar."
                   min={-60}
                   max={60}
                   disabled={!loaded}
@@ -1429,6 +1474,7 @@ export default function Talk({
               id="settings-Motion"
               tabIndex={-1}
               inert={!loaded}
+              data-help="Réglez les mouvements de tête, le regard, la bouche et les réactions."
             >
               <h3>Movement</h3>
               <label>
@@ -1436,6 +1482,7 @@ export default function Talk({
                 <input
                   type="range"
                   aria-label="Head movement"
+                  data-help="Réglez l’amplitude des mouvements de tête."
                   min={0}
                   max={1.75}
                   step={0.05}
@@ -1464,12 +1511,14 @@ export default function Talk({
               id="settings-Chat"
               tabIndex={-1}
               inert={!loaded}
+              data-help="Réglez le modèle, la recherche et la mémoire de conversation."
             >
               <h3>Conversation</h3>
               <label className="talk-model">
                 Model
                 <select
                   aria-label="Conversation model"
+                  data-help="Choisissez le modèle qui génère les réponses de la conversation."
                   disabled={!!models?.portable}
                   value={models?.portable ? "polystrata" : choice}
                   onChange={(e) => {
@@ -1511,9 +1560,20 @@ export default function Talk({
                 )}
               </label>
               <label className="talk-model">
+                Reply language
+                <select aria-label="Reply language" value={replyLanguage}
+                  data-help="Auto démarre dans la langue du navigateur, puis suit les tours clairs. English ou Français impose la réponse et aide à reconnaître les phrases ambiguës sans modifier le profil."
+                  onChange={e=>setReplyLanguage(e.target.value)}>
+                  <option value="auto">Auto · System → conversation</option>
+                  <option value="en">English</option>
+                  <option value="fr">Français</option>
+                </select>
+              </label>
+              <label className="talk-model">
                 Web search
                 <select
                   aria-label="Web search"
+                  data-help="Choisissez si la conversation peut rechercher des informations sur le Web."
                   value={web}
                   onChange={(e) => {
                     const next = e.target.value;
@@ -1544,6 +1604,7 @@ export default function Talk({
               <div className="talk-model">
                 <button
                   type="button"
+                  data-help="Commencez une nouvelle conversation sans modifier la voix ni la persona."
                   disabled={!online || !protocol.current}
                   onClick={() => {
                     if (
@@ -1629,14 +1690,18 @@ export default function Talk({
         </div>
       )}
       {sources.length > 0 && (
-        <details className="web-sources">
-          <summary>
+        <details
+          className="web-sources"
+          data-help="Consultez les sources utilisées pour la dernière recherche Web."
+        >
+          <summary data-help="Ouvrez ou fermez la liste des sources Web.">
             Web sources · {sources.length}
             {webMs !== undefined && ` · ${Math.round(webMs)} ms`}
           </summary>
           {sources.map((s) => (
             <a
               key={s.url}
+              data-help={`Ouvrez la source Web ${s.host} dans un nouvel onglet.`}
               href={s.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -1649,8 +1714,11 @@ export default function Talk({
         </details>
       )}
       {missed.length > 0 && (
-        <details className="missed">
-          <summary>
+        <details
+          className="missed"
+          data-help="Consultez le texte des passages dont l’audio n’a pas été lu."
+        >
+          <summary data-help="Affichez ou masquez les passages audio manquants.">
             {missed.length === 1
               ? "Audio unavailable for 1 passage · Show text"
               : `Audio unavailable for ${missed.length} passages · Show text`}
@@ -1674,12 +1742,21 @@ export default function Talk({
           }}
         />
       )}
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'center',marginBottom:6}}>
+        {gestureHint && <small role="status">{gestureHint}</small>}
+        <select aria-label="Geste direct" style={{width:155,minHeight:38}} disabled={active || playing.current || generating.current} value="" onChange={e=>{if(e.target.value)rx.performanceLayer.accept(e.target.value)}}>
+          <option value="">Geste direct…</option>
+          {Object.entries(catalog).map(([id,a])=><option key={id} value={id}>{a.label}</option>)}
+        </select>
+      </div>
       <form
+        data-help="Écrivez un message ou utilisez le micro pour parler à l’avatar."
         onSubmit={(e) => {
           e.preventDefault();
           if (!text.trim() || !online) return;
           interrupt();
           send("user.message", { text, provider, model });
+          setGestureHint('');
           showInput(text);
           T("");
           state("thinking");
@@ -1690,6 +1767,11 @@ export default function Talk({
           className={auto ? "hot" : ""}
           aria-label="Hands-free"
           aria-pressed={auto}
+          data-help={
+            auto
+              ? "Arrêtez l’écoute mains libres et fermez la conversation automatique."
+              : "Écoutez et envoyez automatiquement votre parole après une pause."
+          }
           disabled={!online}
           onTouchEnd={auto ? touchControl : undefined}
           onClick={handsFree}
@@ -1702,7 +1784,11 @@ export default function Talk({
           {auto ? "Stop" : "Hands-free"}
         </button>
         {blocked ? (
-          <button type="button" onClick={() => sound.current?.play()}>
+          <button
+            type="button"
+            data-help="Relancez la lecture de la réponse audio bloquée."
+            onClick={() => sound.current?.play()}
+          >
             Listen
           </button>
         ) : (
@@ -1710,6 +1796,11 @@ export default function Talk({
             <button
               type="button"
               aria-label={active ? "Send" : "Microphone"}
+              data-help={
+                active
+                  ? "Arrêtez l’enregistrement et envoyez votre parole."
+                  : "Démarrez une dictée manuelle avec le microphone."
+              }
               title={active ? "Send" : "Manual dictation"}
               className={active ? "hot" : ""}
               disabled={!online}
@@ -1724,12 +1815,19 @@ export default function Talk({
           onChange={(e) => T(e.target.value)}
           placeholder="Type a message…"
           aria-label="Message"
+          data-help="Saisissez ici le message à envoyer à l’avatar."
           autoComplete="off"
           enterKeyHint="send"
         />
-        <button disabled={!online || !text.trim()}>↑</button>
+        <button
+          data-help="Envoyez le message saisi à l’avatar."
+          disabled={!online || !text.trim()}
+        >
+          ↑
+        </button>
         <button
           type="button"
+          data-help="Interrompez la réponse ou l’enregistrement en cours."
           onTouchEnd={touchControl}
           onClick={interrupt}
           aria-label="Interrupt"

@@ -1,0 +1,53 @@
+#gnm-guide,
+#gnm-tip {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  margin: 0;
+  color: #f6fff9;
+  background: #152b27;
+  border: 1px solid #87c6a6;
+  box-shadow: 0 3px 14px #0006;
+  font: 500 15px/1.4 system-ui;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  letter-spacing: normal;
+  text-transform: none;
+}
+#gnm-guide {
+  top: 35%;
+  right: max(8px, env(safe-area-inset-right));
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 23px;
+  cursor: help;
+  touch-action: manipulation;
+}
+#gnm-guide[aria-pressed="true"] {
+  background: #aff3cb;
+  color: #10271d;
+  cursor: pointer;
+}
+#gnm-guide:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+#gnm-tip {
+  pointer-events: none;
+  width: max-content;
+  max-width: min(330px, calc(100vw - 14px));
+  padding: 10px 14px;
+  border-radius: 12px;
+  bottom: auto;
+  right: auto;
+}
+#gnm-tip[hidden] {
+  display: none;
+}

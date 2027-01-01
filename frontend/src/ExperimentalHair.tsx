@@ -1,3 +1,4 @@
+import { Dial } from "./Dial";
 import { useState } from "react";
 import { optionsF, switchesF, rangesF } from "./hairDetail";
 const labels = {
@@ -13,6 +14,22 @@ const labels = {
   separation: "Tip separation",
   shadow: "Shadow strength",
   bounce: "Scatter strength",
+};
+const switchHelp: Record<(typeof switchesF)[number], string> = {
+  pigment: "Activer la teinte naturelle appliquée aux fibres.",
+  roots: "Activer l’ombrage progressif des racines.",
+  clumps: "Activer le regroupement des mèches en bouquets.",
+  deep: "Activer les ombres internes entre les mèches.",
+  scatter: "Activer la diffusion multiple de la lumière dans les fibres.",
+};
+const rangeHelp: Record<keyof typeof rangesF, string> = {
+  warmth: "Régler la chaleur du blond de froid à cuivré, de 0 à 100.",
+  rootPower: "Renforcer ou réduire l’intensité de l’ombrage des racines, de 0 à 100.",
+  rootMM: "Régler la longueur de l’ombrage des racines, de 0 à 60 mm.",
+  cohesion: "Rapprocher ou relâcher les mèches d’un même bouquet.",
+  separation: "Écarter ou rapprocher les pointes des mèches libres.",
+  shadow: "Renforcer ou réduire la force des ombres internes.",
+  bounce: "Régler la force de la lumière renvoyée entre les mèches.",
 };
 export function ExperimentalHair() {
   const [f, set] = useState(() =>
@@ -42,8 +59,13 @@ export function ExperimentalHair() {
     window.dispatchEvent(new Event("gnm-preview-f"));
   }
   return (
-    <details open>
-      <summary>F · Experimental preview</summary>
+    <details
+      open
+      data-help="Afficher ou masquer les réglages temporaires de l’aperçu expérimental F."
+    >
+      <summary data-help="Ouvrir les réglages temporaires de l’aperçu expérimental F.">
+        F · Experimental preview
+      </summary>
       <p>
         Link only. Natural blond targets light, warm colors without explicit
         gradients. F locks the strand count.
@@ -53,6 +75,7 @@ export function ExperimentalHair() {
           {labels[k]}
           <input
             type="checkbox"
+            data-help={switchHelp[k]}
             checked={f[k]}
             onChange={(e) => update(k, e.target.checked ? "1" : "0")}
           />
@@ -62,6 +85,7 @@ export function ExperimentalHair() {
         Palette
         <select
           aria-label="Blond preset"
+          data-help="Choisir une palette blonde ou conserver la couleur originale; Custom garde les valeurs réglées manuellement."
           value={
             !f.natural
               ? "art"
@@ -83,22 +107,23 @@ export function ExperimentalHair() {
         </select>
       </label>
       {(Object.keys(rangesF) as (keyof typeof rangesF)[]).map((k) => (
-        <label key={k}>
-          {labels[k]} · {f[k]}
-          <input
-            type="range"
-            aria-label={labels[k]}
-            min={rangesF[k][0]}
-            max={rangesF[k][1]}
-            value={f[k]}
-            onChange={(e) => update(k, e.target.value)}
-          />
-        </label>
+        <Dial
+          key={k}
+          name={labels[k]}
+          help={rangeHelp[k]}
+          min={rangesF[k][0]}
+          max={rangesF[k][1]}
+          unit={k === "rootMM" ? "mm" : "%"}
+          value={f[k]}
+          reset={rangesF[k][2]}
+          on={(n) => update(k, String(n))}
+        />
       ))}
       <label>
         Shadow map
         <select
           aria-label="Shadow map"
+          data-help="Choisir la résolution de la carte d’ombres; 512² × 8 privilégie la qualité et 256² × 4 la légèreté."
           value={f.size}
           onChange={(e) => update("map", e.target.value)}
         >
@@ -106,8 +131,16 @@ export function ExperimentalHair() {
           <option value="512">Quality · 512² × 8</option>
         </select>
       </label>
-      <button onClick={() => update()}>Reset F</button>{" "}
-      <a href={location.href.replace(/([?&]hair=)f(?=&|$)/, "$1e")}>
+      <button
+        data-help="Supprimer les paramètres temporaires du mode F et revenir à ses valeurs par défaut."
+        onClick={() => update()}
+      >
+        Reset F
+      </button>{" "}
+      <a
+        data-help="Quitter l’aperçu F et revenir au rendu E de la page."
+        href={location.href.replace(/([?&]hair=)f(?=&|$)/, "$1e")}
+      >
         Return to E
       </a>
     </details>

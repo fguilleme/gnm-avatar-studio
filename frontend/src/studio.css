@@ -786,18 +786,18 @@ form button {
 .pigment-row button {flex:1;padding:5px 2px;min-height:42px;font-size:13px}
 .pigment-row.zones {border-top:1px solid #ffffff20;padding-top:12px}
 @media (max-width:520px){.makeup .look-grid{display:flex;overflow-x:auto;scroll-snap-type:x proximity}.makeup .look-grid button{flex:0 0 26%;scroll-snap-align:start}}
-.makeup [role="group"] {
+.makeup [aria-label="Makeup shades"] {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
   margin: 14px 0;
 }
-.makeup [role="group"] button {
+.makeup [aria-label="Makeup shades"] button {
   flex-direction: column;
   font-size: 12px;
   padding: 9px 3px;
 }
-.makeup [role="group"] span {
+.makeup [aria-label="Makeup shades"] span {
   height: 18px;
   width: 30px;
   border-radius: 12px;

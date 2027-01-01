@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import { skinSettings, defaults, activeSkin } from "./src/skinSettings.ts";
+const read = (q, s) => skinSettings(new URLSearchParams(q), s);
+assert.equal(read("", null).mode, "a");
+assert.equal(read("", "{bad").mode, "a");
+assert.equal(read("skin=c", '{"mode":"b"}').mode, "c");
+assert.equal(read("", '{"mode":"b","radius":88}').radius, 4);
+assert.equal(activeSkin({ ...defaults, mode: "b" }, false), "A");
+assert.equal(activeSkin({ ...defaults, mode: "b" }, true), "B");
+console.log("PASS skin settings, missing material, default A");
+const c = { ...defaults, mode: "c" };
+assert.equal(activeSkin(c, true, 1400, true), "C desktop");
+assert.equal(activeSkin(c, true, 1400, false), "C mobile");
+assert.equal(activeSkin(c, true, 390, true), "C mobile");
+assert.equal(activeSkin({ ...c, scatter: 0 }, true, 1400, true), "B");
+assert.equal(activeSkin(c, true, 1400, false, false), "B");
+console.log("PASS skin HDR, LUT, B and zero fallback");

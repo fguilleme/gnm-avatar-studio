@@ -22,6 +22,7 @@ function Tools({
       <button
         aria-pressed={active && active === "Comb"}
         className={active === "Comb" ? "active" : ""}
+        data-help="Sélectionner le peigne; faire glisser sur des mèches visibles pour les déplacer."
         onClick={() => choose("Comb")}
       >
         <svg
@@ -38,13 +39,18 @@ function Tools({
       <button
         aria-pressed={active && active === "Scissors"}
         className={active === "Scissors" ? "active" : ""}
+        data-help="Sélectionner les ciseaux; tracer une ligne à travers les mèches visibles pour les couper."
         onClick={() => choose("Scissors")}
       >
         <Scissors />
         Scissors
       </button>
       {new URLSearchParams(location.search).get("lift") === "1" && (
-        <button aria-pressed={active === "Lift"} onClick={() => choose("Lift")}>
+        <button
+          aria-pressed={active === "Lift"}
+          data-help="Sélectionner Lift; faire glisser vers le haut pour donner du volume et vers le bas pour aplatir."
+          onClick={() => choose("Lift")}
+        >
           Lift
         </button>
       )}
@@ -57,7 +63,10 @@ export function FringeTools(props: Props) {
   const [tool, select] = useState<Tool>();
   return (
     <>
-      <div className="fringe-buttons">
+      <div
+        className="fringe-buttons"
+        data-help="Choisir l’outil de coiffage à utiliser sur les mèches visibles."
+      >
         <Tools choose={select} />
       </div>
       {tool &&
@@ -179,6 +188,7 @@ function Editor({
       ref={dialog}
       className="fringe-editor"
       aria-label="Hair styling"
+      data-help="Modifier les mèches de la frange avec le peigne, les ciseaux ou Lift."
       onKeyDown={(e) => {
         const action = shortcut(e.nativeEvent);
         if (action) {
@@ -202,6 +212,7 @@ function Editor({
         <button
           className="history"
           aria-label="Undo"
+          data-help="Annuler la dernière modification de coiffage."
           title={`Undo (${index})`}
           disabled={!index}
           onClick={() => go(index - 1)}
@@ -212,6 +223,7 @@ function Editor({
         <button
           className="history"
           aria-label="Redo"
+          data-help="Rétablir la modification de coiffage annulée."
           title="Redo"
           disabled={index === history.length - 1}
           onClick={() => go(index + 1)}
@@ -220,6 +232,7 @@ function Editor({
         </button>
         <button
           className="history"
+          data-help="Réinitialiser les coups de peigne, les coupes et les soulèvements de cet éditeur."
           disabled={
             !draft.sculpt?.length &&
             !draft.fringeTrim?.length &&
@@ -242,6 +255,7 @@ function Editor({
         <button
           aria-pressed={orbit}
           className={orbit ? "active" : ""}
+          data-help="Activer ou désactiver la rotation de la vue; faire glisser dans la scène pour orbiter autour de la tête."
           onClick={() => {
             go(index);
             setOrbit(!orbit);
@@ -254,6 +268,7 @@ function Editor({
         {["Front", "Side", "Back"].map((name, i) => (
           <button
             key={name}
+            data-help={`Afficher la vue ${name === "Front" ? "de face" : name === "Side" ? "de côté" : "arrière"} de la chevelure avant de tracer une modification.`}
             onClick={() => {
               aim(undefined);
               setAngle(i * 90);
@@ -268,6 +283,11 @@ function Editor({
           <input
             disabled={cut}
             aria-label="Brush radius"
+            data-help={
+              cut
+                ? "Le rayon de la brosse est désactivé avec les ciseaux."
+                : "Régler le rayon de la brosse; un grand rayon agit sur davantage de mèches autour du point visé."
+            }
             type="range"
             min={fineRadius}
             max={86}
@@ -299,6 +319,7 @@ function Editor({
         <svg
           className="trace"
           aria-label="Draw on hair"
+          data-help="Dessiner un geste sur les mèches visibles; le peigne les déplace, les ciseaux les coupent et Lift modifie leur volume."
           style={{ pointerEvents: orbit || before ? "none" : "auto" }}
           onPointerLeave={() => aim(undefined)}
           onPointerDown={(e) => {
@@ -414,6 +435,7 @@ function Editor({
         <button
           disabled={!index}
           aria-pressed={before}
+          data-help="Afficher temporairement l’état original avant les modifications de coiffage."
           onClick={() => {
             aim(undefined);
             setBefore(!before);
@@ -421,10 +443,13 @@ function Editor({
         >
           {before ? "After" : "Before"}
         </button>
-        <button onClick={close}>Cancel</button>
+        <button data-help="Fermer l’éditeur sans appliquer les modifications." onClick={close}>
+          Cancel
+        </button>
         <button
           className="apply"
           disabled={!index}
+          data-help="Appliquer toutes les modifications de coiffage et fermer l’éditeur."
           onClick={() => {
             for (const snapshot of history.slice(1, index + 1)) on(snapshot);
             close();

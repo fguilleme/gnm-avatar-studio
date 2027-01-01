@@ -176,14 +176,18 @@ export function Lab({ id, setPose }: Actor) {
   return (
     <details
       className="lab"
+      data-help="Ouvre les outils de synthèse et de synchronisation labiale."
       onToggle={(e) => {
         if (!e.currentTarget.open) stop();
       }}
     >
-      <summary>Lip Sync Lab</summary>
+      <summary data-help="Ouvre les outils de synthèse et de synchronisation labiale.">
+        Lip Sync Lab
+      </summary>
       <section>
         <textarea
           aria-label="Spoken text"
+          data-help="Saisis le texte que l’avatar doit prononcer."
           value={text}
           onChange={(e) => T(e.target.value)}
           maxLength={650}
@@ -191,6 +195,7 @@ export function Lab({ id, setPose }: Actor) {
         <div className="row3">
           <select
             aria-label="Language"
+            data-help="Choisit la langue de la parole à générer."
             value={lang}
             onChange={(e) => L(e.target.value)}
           >
@@ -200,6 +205,7 @@ export function Lab({ id, setPose }: Actor) {
           </select>
           <select
             aria-label="TTS voice"
+            data-help="Choisit la voix utilisée pour la synthèse."
             value={voice}
             onChange={(e) => {
               V(e.target.value);
@@ -212,6 +218,7 @@ export function Lab({ id, setPose }: Actor) {
           </select>
           <select
             aria-label="Voice style"
+            data-help="Choisit le style émotionnel de la voix."
             value={mood}
             onChange={(e) => M(e.target.value)}
           >
@@ -223,17 +230,31 @@ export function Lab({ id, setPose }: Actor) {
         <div className="row3">
           <button
             className="generate"
+            data-help="Génère un WAV et synchronise les mouvements des lèvres."
             disabled={busy || !text}
             onClick={() => generate(false)}
           >
             Generate WAV
           </button>
-          <button onClick={stop}>Stop</button>
+          <button data-help="Arrête la génération, la lecture et les mouvements de parole." onClick={stop}>
+            Stop
+          </button>
         </div>
-        <details>
-          <summary>Align an existing WAV</summary>
-          <input type="file" ref={file} accept="audio/wav,.wav" />
-          <button disabled={busy} onClick={() => generate(true)}>
+        <details data-help="Ouvre l’alignement d’un fichier WAV déjà enregistré.">
+          <summary data-help="Ouvre l’alignement d’un fichier WAV déjà enregistré.">
+            Align an existing WAV
+          </summary>
+          <input
+            type="file"
+            ref={file}
+            accept="audio/wav,.wav"
+            data-help="Choisis le fichier WAV à aligner sur le texte."
+          />
+          <button
+            data-help="Aligne le texte sur le WAV choisi et pilote les lèvres."
+            disabled={busy}
+            onClick={() => generate(true)}
+          >
             Align transcript
           </button>
         </details>
@@ -241,6 +262,7 @@ export function Lab({ id, setPose }: Actor) {
         <audio
           ref={sound}
           controls
+          data-help="Lit la parole générée et déplace l’avatar en temps réel."
           hidden={!sheet}
           onPlay={() => {
             sync();
@@ -256,6 +278,7 @@ export function Lab({ id, setPose }: Actor) {
             <div className="reading">
               <select
                 aria-label="Playback speed"
+                data-help="Choisit la vitesse de lecture de la parole."
                 defaultValue="1"
                 onChange={(e) => {
                   sound.current!.playbackRate = Number(e.target.value);
@@ -267,10 +290,18 @@ export function Lab({ id, setPose }: Actor) {
                   </option>
                 ))}
               </select>
-              <a href={sheet.audio_url} download>
+              <a
+                href={sheet.audio_url}
+                download
+                data-help="Télécharge le fichier WAV généré."
+              >
                 WAV ↓
               </a>
-              <a href={sheet.timeline_url} download>
+              <a
+                href={sheet.timeline_url}
+                download
+                data-help="Télécharge la chronologie JSON des visèmes."
+              >
                 JSON ↓
               </a>
             </div>
@@ -278,6 +309,7 @@ export function Lab({ id, setPose }: Actor) {
             <div className="roll">
               <div
                 className="tracks"
+                data-help="Clique sur la piste pour déplacer la lecture à un instant précis."
                 style={{ width: Math.max(270, sheet.duration * 310) }}
                 onClick={(e) => {
                   const box = e.currentTarget.getBoundingClientRect();
@@ -330,13 +362,19 @@ export function Lab({ id, setPose }: Actor) {
             </small>
           </>
         )}
-        <details>
-          <summary>Calibration · saved per avatar</summary>
+        <details data-help="Ouvre les réglages de synchronisation enregistrés pour cet avatar.">
+          <summary data-help="Ouvre les réglages de synchronisation enregistrés pour cet avatar.">
+            Calibration · saved per avatar
+          </summary>
           {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
-            <label key={k}>
+            <label
+              key={k}
+              data-help={`Ajuste le paramètre « ${labels[k]} » de la synchronisation.`}
+            >
               {labels[k]} {settings[k]}
               <input
                 type="range"
+                data-help={`Ajuste le paramètre « ${labels[k]} » de la synchronisation.`}
                 min={k === "offset" ? -350 : k === "head" ? 0 : 0.15}
                 max={k === "offset" ? 350 : 1.75}
                 step={k === "offset" ? 5 : 0.05}
@@ -351,6 +389,7 @@ export function Lab({ id, setPose }: Actor) {
             </label>
           ))}
           <button
+            data-help="Rétablit les paramètres de synchronisation par défaut."
             onClick={() => {
               localStorage.removeItem("speech:" + id);
               configure(id);

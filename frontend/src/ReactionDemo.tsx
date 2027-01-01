@@ -1123,6 +1123,7 @@ export default function ReactionDemo({
     <section
       ref={panel}
       className="simulation"
+      data-help="Choisissez une étude de réaction et contrôlez sa lecture."
       style={{
         position: "absolute",
         bottom: "max(12px,env(safe-area-inset-bottom))",
@@ -1154,6 +1155,7 @@ export default function ReactionDemo({
       </div>
       <select
         aria-label="Preview"
+        data-help="Choisissez la scène ou l’étude de réaction à simuler."
         style={{ minWidth: 0, width: "100%" }}
         value={item}
         onChange={(e) => {
@@ -1208,11 +1210,15 @@ export default function ReactionDemo({
             </option>
           ))}
       </select>
-      <output style={{ minHeight: loop || score ? "2.5em" : undefined }}>
+      <output
+        data-help="Suivez ici le temps, la phase et la réaction affichés."
+        style={{ minHeight: loop || score ? "2.5em" : undefined }}
+      >
         <span ref={caption} />
       </output>
       {score && (
         <div
+          data-help="Réglez la vitesse et l’articulation du score importé."
           style={{
             display: "flex",
             flexWrap: "wrap",
@@ -1223,6 +1229,7 @@ export default function ReactionDemo({
           <label>
             <input
               type="checkbox"
+              data-help="Lisez ce score à demi-vitesse pour examiner les détails."
               checked={slow}
               onChange={(e) => halfSpeed(e.target.checked)}
             />{" "}
@@ -1232,19 +1239,24 @@ export default function ReactionDemo({
             <label>
               <input
                 type="checkbox"
+                data-help="Activez l’articulation de la bouche dans ce score."
                 checked={articulate}
                 onChange={(e) => setArticulate(e.target.checked)}
               />{" "}
               Articulation
             </label>
           )}
-          <button onClick={() => fileInput.current?.click()}>
+          <button
+            data-help="Importez un score JSON de mouvement facial."
+            onClick={() => fileInput.current?.click()}
+          >
             {invalid ? "Invalid · Retry" : "Load score"}
           </button>
           <input
             ref={fileInput}
             hidden
             type="file"
+            data-help="Sélectionnez un fichier JSON de score facial valide."
             accept=".json"
             onChange={async (e) => {
               const file = e.target.files?.[0];
@@ -1282,6 +1294,7 @@ export default function ReactionDemo({
       )}
       <input
         aria-label="Time"
+        data-help="Déplacez ce curseur pour chercher un instant précis de la simulation."
         type="range"
         ref={bar}
         min={0}
@@ -1293,7 +1306,10 @@ export default function ReactionDemo({
           run(false);
         }}
       />
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div
+        data-help="Réglez le tempérament et l’intensité des réactions simulées."
+        style={{ display: "flex", alignItems: "center", gap: 8 }}
+      >
         {loop && (
           <TemperamentSelect
             value={temperament}
@@ -1304,6 +1320,7 @@ export default function ReactionDemo({
         Intensity
         <input
           aria-label="Intensity"
+          data-help="Ajustez l’intensité globale des réactions simulées."
           type="range"
           style={{ flex: 1, minWidth: 0 }}
           disabled={old}
@@ -1323,6 +1340,11 @@ export default function ReactionDemo({
         }}
       >
         <button
+          data-help={
+            playing
+              ? "Mettez la simulation en pause à l’instant courant."
+              : "Relancez la simulation à partir de l’instant courant."
+          }
           onClick={() => {
             if (time.current >= length) time.current = 0;
             run(!playing);
@@ -1333,12 +1355,20 @@ export default function ReactionDemo({
         <label>
           <input
             type="checkbox"
+            data-help={
+              score
+                ? "Affichez uniquement la pose de base sans le score importé."
+                : "Affichez le comportement historique sans les réactions adaptatives."
+            }
             checked={old}
             onChange={(e) => legacy(e.target.checked)}
           />{" "}
           {score ? "Base only" : "Historical"}
         </label>
-        <a href={"/player?talk=1&id=" + encodeURIComponent(id)}>
+        <a
+          data-help="Revenez au Player conversationnel de cet avatar."
+          href={"/player?talk=1&id=" + encodeURIComponent(id)}
+        >
           Back to Player
         </a>
       </div>

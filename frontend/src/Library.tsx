@@ -143,7 +143,7 @@ export default function Library({
           {list.map((a) => (
             <div key={a.id} className="library-row">
               <button
-                aria-label={a.name}
+                data-help="Charge ce portrait et son apparence dans le Studio." aria-label={a.name}
                 title={a.name}
                 disabled={pending || !!editing}
                 className={"item " + (id === a.id ? "active" : "")}
@@ -157,7 +157,7 @@ export default function Library({
               <button
                 className="rename"
                 disabled={locked}
-                title="Rename"
+                data-help="Ouvre le champ pour renommer cet avatar." title="Rename"
                 aria-label={`Rename ${a.name}`}
                 onClick={() => {
                   setError("");
@@ -170,7 +170,7 @@ export default function Library({
               <button
                 className="discard"
                 disabled={locked}
-                title="Move to trash"
+                data-help="Place cet avatar dans la corbeille. Vous pourrez le restaurer." title="Move to trash"
                 aria-label={`Remove ${a.name}`}
                 onClick={() => change(a, "remove")}
               >
@@ -185,7 +185,7 @@ export default function Library({
                   }}
                 >
                   <input
-                    aria-label="Avatar name"
+                    data-help="Saisissez le nouveau nom affiché dans la bibliothèque." aria-label="Avatar name"
                     autoFocus
                     autoComplete="off"
                     enterKeyHint="done"
@@ -201,7 +201,7 @@ export default function Library({
                   />
                   <button
                     type="submit"
-                    title="Save name"
+                    data-help="Enregistre ce nom sans changer le portrait." title="Save name"
                     aria-label="Save name"
                     disabled={pending || disabled || !draft.trim()}
                   >
@@ -209,7 +209,7 @@ export default function Library({
                   </button>
                   <button
                     type="button"
-                    title="Cancel"
+                    data-help="Abandonne le changement de nom." title="Cancel"
                     aria-label="Cancel rename"
                     disabled={pending}
                     onClick={cancelRename}
@@ -224,7 +224,7 @@ export default function Library({
         </div>
         {!editing && error && <p role="alert">{error}</p>}
         <details className="trash">
-          <summary>Trash ({trash.length})</summary>
+          <summary data-help="Affiche ou masque les avatars retirés pour les restaurer ou les supprimer.">Trash ({trash.length})</summary>
           {!trash.length && <p>The trash is empty.</p>}
           {trash.map((a) => (
             <div key={a.id} className="trash-row">
@@ -233,7 +233,7 @@ export default function Library({
               </div>
               <button
                 disabled={locked}
-                aria-label={`Restore ${a.name}`}
+                data-help="Replace cet avatar dans la bibliothèque." aria-label={`Restore ${a.name}`}
                 onClick={() => change(a, "restore")}
               >
                 <RotateCcw />
@@ -242,7 +242,7 @@ export default function Library({
               <button
                 disabled={locked}
                 className="discard"
-                title="Permanently delete"
+                data-help="Supprime définitivement cet avatar de la corbeille. Action irréversible." title="Permanently delete"
                 aria-label={`Permanently delete ${a.name}`}
                 onClick={() => change(a, "purge")}
               >

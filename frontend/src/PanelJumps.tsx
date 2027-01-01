@@ -39,7 +39,7 @@ export function PanelJumps({ panel }: { panel: keyof typeof groups }) {
   return (
     <div className={`panel-jumps ${panel === "studio" ? "studio-shortcuts" : "settings-jump"}`} role="group" aria-label="Jump to settings">
       {names.map(name => (
-        <button key={name} type="button" aria-controls={`${panel}-${name}`}
+        <button data-help={`Fait défiler le panneau jusqu’à la section ${name}.`} key={name} type="button" aria-controls={`${panel}-${name}`}
           aria-current={active === name ? "location" : undefined}
           onClick={() => jump(`${panel}-${name}`)}>
           {name}

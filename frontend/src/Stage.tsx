@@ -64,6 +64,8 @@ export const defaults: View = {
 export const url = (id: string) => "/api/v1/avatars/" + id + "/";
 export function Stage(props: {
   player: boolean;
+  headTest?: import('./headTest').HeadTest;
+  finishTest?: (test: import('./headTest').HeadTest) => void;
   fringeView?: React.RefObject<import("./fringeTools").FringeView | null>;
   capturePose?: () => import("./motion").Weights;
   rx?: import("./reactions").Reactions;
@@ -573,7 +575,16 @@ export function Stage(props: {
             );
           if (!capture && !rx?.demo) {
             rx?.apply(o, pose, t, speech.settings.head);
+            rx?.performanceLayer?.apply(o,t,speech.bound);
             speech.apply(o, rx?.enabled);
+          }
+          const test = latest.current.headTest;
+          if (test && !props.player && !capture && !rx) {
+            if (speech.head) test.stop();
+            const axis = test.move.axis;
+            const max = { yaw: 55, pitch: 30, roll: 25 }[axis];
+            o[axis] = T.MathUtils.clamp((o[axis] || 0) + test.sample(t), -max, max);
+            if (test.done) latest.current.finishTest?.(test);
           }
           // Fit-specific contact envelope. Scale both corners equally to preserve
           // asymmetry, not the jaw, the teeth, or the user's underlying mesh.
@@ -791,7 +802,7 @@ export function Stage(props: {
       }}
     >
       {props.children}
-      <canvas ref={ref} />
+      <canvas data-help="Faites glisser pour tourner la vue. Utilisez la molette ou pincez pour zoomer." ref={ref} />
       {showZoneCamera && (
         <nav
           className="stage-camera-zones"
@@ -802,6 +813,7 @@ export function Stage(props: {
             <button
               key={zone}
               type="button"
+              data-help={`Recadre la caméra sur la vue ${CAMERA_ZONE_LABELS[zone]} sans modifier le modèle.`}
               data-camera-zone={zone}
               onClick={() => zoneCamera.current?.focus(zone)}
             >
@@ -818,7 +830,7 @@ export function Stage(props: {
           {error ? (
             <div role="status">
               {error}
-              <button type="button" onClick={() => setRetry((n) => n + 1)}>
+              <button type="button" data-help="Relance le chargement du modèle 3D." onClick={() => setRetry((n) => n + 1)}>
                 Retry
               </button>
             </div>

@@ -39,22 +39,28 @@ export function ReactionSettings({
   }, [rx, s]);
   return (
     <>
-      <label>
+      <label data-help="Activez ou désactivez les réactions adaptées au sens de la conversation.">
         <input
           type="checkbox"
+          data-help="Activez les réactions adaptées au sens de la conversation."
           checked={s.enabled}
           onChange={(e) => save({ enabled: e.target.checked })}
         />{" "}
         Adaptive reactions
       </label>
-      <span className="reaction-status" aria-live="off">
+      <span
+        className="reaction-status"
+        aria-live="off"
+        data-help="Vérifiez ici le moteur de réaction actuellement utilisé."
+      >
         Reaction engine: {status}
       </span>
       {s.enabled && (
         <>
-          <label>
+          <label data-help="Choisissez l’intensité globale de la présence de l’avatar.">
             Presence
             <select
+              data-help="Choisissez un préréglage de présence ou gardez vos réglages personnalisés."
               value={
                 s.listen === expressive.listen &&
                 s.speak === expressive.speak &&
@@ -86,6 +92,13 @@ export function ReactionSettings({
               {Math.round(s[k] * 100)}%
               <input
                 type="range"
+                data-help={
+                  [
+                    "Réglez l’animation pendant l’écoute.",
+                    "Réglez l’animation pendant la parole.",
+                    "Réglez la fréquence des gestes.",
+                  ][i]
+                }
                 min={0}
                 max={maxGain[k]}
                 step={0.05}
@@ -94,9 +107,10 @@ export function ReactionSettings({
               />
             </label>
           ))}
-          <label>
+          <label data-help="Choisissez le délai de silence avant la fin de la parole.">
             End silence
             <select
+              data-help="Choisissez le temps d’attente après votre dernière parole."
               value={s.patience}
               onChange={(e) => save({ patience: +e.target.value })}
             >
@@ -107,11 +121,16 @@ export function ReactionSettings({
         </>
       )}
       <ReactionDebug rx={rx} />
-      <button type="button" onClick={() => save(natural)}>
+      <button
+        type="button"
+        data-help="Rétablissez les réglages naturels des réactions."
+        onClick={() => save(natural)}
+      >
         Reset reactions
       </button>
       <a
         aria-label="Expression studio · simulation"
+        data-help="Ouvrez la simulation pour observer les réactions sans microphone."
         href={
           "/player?talk=1&demo=1&id=" +
           id +

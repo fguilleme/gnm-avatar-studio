@@ -75,17 +75,47 @@ const lid = `
  float level=dot(deltaEye,eyeUp)-lidLift;
  float corner=smoothstep(6.,14.,across);
  float shadow=smoothstep(.2,5.4,level+corner*2.+4.*eyeDrive.w);
- float wet=1.-smoothstep(.0,.48,abs(level+3.8-1.6*corner));
+ // Keep the globe free of highlights tied to an estimated lid margin.
  diffuseColor.rgb*=1.-eyeDrive.z*.28*shadow;
 `;
+// In the globe's UVs, not screen coordinates. Only the Sclera material gets this code.
 const white = `
+ vec2 veinUV=vMapUv-vec2(.5);
+ float vx=abs(veinUV.x), vr=length(veinUV);
+ float footprint=max(length(dFdx(veinUV)),length(dFdy(veinUV)));
+ float fade=smoothstep(.211,.295,vr)*smoothstep(.15,.255,vx)
+     *(1.-smoothstep(.005,.012,footprint));
+ float vascular=0.;
+ if(fade>0. && eyeDrive.z>0.){
+   float side=step(0.,veinUV.x);
+   float aa=max(.0004,.56*footprint);
+   for(int j=0;j<5;j++){
+     float k=float(j), phase=1.73*k+side*2.35;
+     float u=.414-vx;
+     float y0=(k-2.)*.051+.012*sin(phase*3.1)+.009;
+     float path=y0*(1.-1.9*u)+.033*sin(phase+u*9.)
+        +.006*sin(91.*u+phase+.7*sin(32.*u))+.0025*sin(211.*u+phase*4.);
+     float width=.0024*(1.-smoothstep(.036,.206,u));
+     float mainVein=1.-smoothstep(width-aa,width+aa,abs(veinUV.y-path));
+     float split=u-.05-.04*sin(phase);
+     float branch=path+split*(.44+.11*cos(phase))*mix(-1.,1.,mod(k,2.))+.003*sin(split*116.);
+     float twig=smoothstep(0.,.015,split)*(1.-smoothstep(.045,.109,split))
+       *(1.-smoothstep(.55*width-aa,.55*width+aa,abs(veinUV.y-branch)));
+     vascular=max(vascular,max(mainVein,.72*twig)*min(1.,width/aa));
+   }
+ }
+ diffuseColor.rgb*=1.-eyeDrive.z*vascular*fade*vec3(.012,.205,.168);
  diffuseColor.rgb*=mix(vec3(1.),vec3(.98,.96,.93)*mix(vec3(1.),vec3(1.,.86,.84),corner),eyeDrive.z);
 `;
 const shell = `
  vec3 Veye=normalize(vViewPosition);
  vec3 lampEye=normalize(mat3(viewMatrix)*eyeKey);
  float fr=.025+.975*pow(clamp(1.-dot(normal,Veye),0.,1.),5.);
- float spot=smoothstep(.973,.998,dot(reflect(-Veye,normal),lampEye));
+ // A bright core and a weaker inner shoulder from the same key light.
+ vec3 reflectedEye=reflect(-Veye,normal);
+ float spot=smoothstep(.976,.999,dot(reflectedEye,lampEye));
+ float softbox=smoothstep(.938,.999,dot(reflectedEye,normalize(lampEye+.52*Veye)));
+ spot=max(spot,.31*softbox*softbox);
  float openEye=1.-smoothstep(.42,.93,eyeDrive.w);
  outgoingLight=reflectedLight.indirectSpecular+eyeColor*(.55+fr)*spot;
  diffuseColor.a=openEye*clamp(.055+fr+.74*spot,0.,.86);
@@ -179,7 +209,6 @@ export function eyeOptics(
                     "#include <opaque_fragment>",
                     `
  outgoingLight-=(reflectedLight.directSpecular+reflectedLight.indirectSpecular)*.72*shellActive;
- outgoingLight+=eyeDrive.z*wet*eyeColor*.038*(1.-smoothstep(.2,.8,eyeDrive.w));
  #include <opaque_fragment>`,
                   );
                 }

@@ -27,13 +27,17 @@ export function PersonaEditor({
     onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => onChange(e.target.value),
   };
   return (
-    <div className="talk-model persona-editor">
+    <div
+      className="talk-model persona-editor"
+      data-help="Définissez la personnalité et le style de parole de l’avatar."
+    >
       <div className="persona-title">
         <label htmlFor="persona">Persona</label>
         <button
           type="button"
           aria-label="Expand persona"
           aria-haspopup="dialog"
+          data-help="Ouvrez l’éditeur agrandi pour modifier la persona."
           disabled={disabled}
           onClick={() => {
             dialog.current?.showModal();
@@ -43,7 +47,12 @@ export function PersonaEditor({
           <Maximize2 size={16} /> Expand
         </button>
       </div>
-      <textarea id="persona" {...field} style={{ height }} />
+      <textarea
+        id="persona"
+        {...field}
+        data-help="Écrivez le nom, le rôle et le style de parole de l’avatar."
+        style={{ height }}
+      />
       <div
         className="persona-grip"
         role="separator"
@@ -53,6 +62,7 @@ export function PersonaEditor({
         aria-valuemin={minHeight}
         aria-valuemax={maxHeight}
         aria-valuenow={height}
+        data-help="Agrandissez ou réduisez la zone de persona avec la souris ou les flèches."
         title="Drag or use ↑ / ↓ to resize"
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0) return;
@@ -69,14 +79,28 @@ export function PersonaEditor({
           resize(height + (e.key === "ArrowUp" ? -21 : 21));
         }}
       />
-      <dialog ref={dialog} className="persona-dialog" aria-label="Persona editor">
+      <dialog
+        ref={dialog}
+        className="persona-dialog"
+        aria-label="Persona editor"
+        data-help="Modifiez la persona complète pour le prochain tour."
+      >
         <div className="persona-title">
           <strong>Persona</strong>
-          <button type="button" onClick={() => dialog.current?.close()}>
+          <button
+            type="button"
+            data-help="Fermez l’éditeur et gardez la persona modifiée."
+            onClick={() => dialog.current?.close()}
+          >
             Done
           </button>
         </div>
-        <textarea id="persona-large" aria-label="Edit persona" {...field} />
+        <textarea
+          id="persona-large"
+          aria-label="Edit persona"
+          {...field}
+          data-help="Modifiez ici la persona complète de l’avatar."
+        />
         <span>Applies next turn. Blank uses the default. · {value.length}/1600</span>
       </dialog>
     </div>

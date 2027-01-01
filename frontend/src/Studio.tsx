@@ -1,8 +1,43 @@
+import { moves, headPath, type HeadTest } from "./headTest";
+import { Dial } from "./Dial";
 import { tryConversation } from "./trial";
 import { playerLook } from "./appearance";
 import { lights } from "./editing";
 import { useEditing } from "./useEditing";
-import { PanelJumps } from "./PanelJumps";
+import {
+  LibraryBig,
+  Smile,
+  Palette,
+  Scissors,
+  Activity,
+  Drama,
+  SunMedium,
+  PackageOpen,
+} from "lucide-react";
+import "./rail.css";
+const categories = [
+  ["library", "Library", LibraryBig, "overview"],
+  ["face", "Face", Smile, "face"],
+  ["eyes", "Eyes", Eye, "eyes"],
+  ["hair", "Hair", Scissors, "hair"],
+  ["makeup", "Makeup", Palette, "face"],
+  ["light", "Lighting", SunMedium, "face"],
+  ["pose", "Pose", Drama, "face"],
+  ["motion", "Motion", Activity, "overview"],
+  ["export", "Export", PackageOpen, "overview"],
+] as const;
+const categoryHelp = {
+  library: "Ouvre la bibliothèque des portraits.",
+  face: "Ouvre les réglages de la forme du visage et de la bouche.",
+  eyes: "Ouvre les réglages du regard et des yeux.",
+  hair: "Ouvre les réglages de coupe et de coiffage.",
+  makeup: "Ouvre les réglages de maquillage et de pigments.",
+  light: "Ouvre les réglages de lumière du portrait.",
+  pose: "Ouvre les réglages d’expression et d’orientation de la tête.",
+  motion: "Ouvre les réglages d’animation et de parole.",
+  export: "Ouvre l’enregistrement, l’export et le mode hors ligne.",
+} as const;
+
 import { EyePanel } from "./EyePanel";
 import { MouthPanel } from "./MouthPanel";
 import {
@@ -11,7 +46,8 @@ import {
   useState,
   useRef,
   useEffect,
-  type ReactNode,
+  cloneElement,
+  type ReactElement,
   type Dispatch,
   type SetStateAction,
 } from "react";
@@ -54,6 +90,7 @@ import {
   type Makeup,
 } from "./makeup";
 import Library from "./Library";
+import { cutPreset } from "./hairPresets";
 import { CutPicker, HairStudio } from "./HairStudio";
 const MotionCapture = lazy(() => import("./MotionCapture"));
 
@@ -73,24 +110,26 @@ function SpeechPanel() {
     };
   }, [clip]);
   return (
-    <details>
-      <summary>Timed speech</summary>
+    <details data-help="Ouvre les réglages de parole calée.">
+      <summary data-help="Ouvre les réglages de parole calée.">Timed speech</summary>
       <p>Local audio + aligned JSON. No synthesis.</p>
-      <label>
+      <label data-help="Choisis le fichier audio local à synchroniser.">
         Audio
         <input
           style={{ width: "100%" }}
           type="file"
           accept="audio/*"
+          data-help="Importe le fichier audio local à synchroniser."
           onChange={(e) => setClip(e.target.files?.[0])}
         />
       </label>
-      <label>
+      <label data-help="Choisis le fichier JSON contenant les visèmes.">
         Visemes
         <input
           style={{ width: "100%" }}
           type="file"
           accept=".json"
+          data-help="Importe le fichier JSON des visèmes."
           onChange={async (e) => {
             try {
               const track = JSON.parse(await e.target.files![0].text());
@@ -103,7 +142,12 @@ function SpeechPanel() {
         />
       </label>
       <p>{status}</p>
-      <audio id="gnm-clock" style={{ width: "100%" }} controls />
+      <audio
+        id="gnm-clock"
+        style={{ width: "100%" }}
+        controls
+        data-help="Écoute l’audio chargé et vérifie son minutage."
+      />
     </details>
   );
 }
@@ -149,6 +193,13 @@ function MakeupPanel({
     liner: "Eyeliner",
     cheeks: "Blush",
   };
+  const zoneHelp = {
+    lips: "des lèvres",
+    eyes: "des paupières",
+    liner: "du trait d’eye-liner",
+    cheeks: "des joues",
+  } as const;
+  const shadeHelp = { rose: "rose", peach: "pêche", berry: "prune" } as const;
   const frame = (target: string) =>
     document
       .querySelector<HTMLButtonElement>(`main [data-camera-zone="${target}"]`)
@@ -157,17 +208,20 @@ function MakeupPanel({
   return (
     <section className="makeup">
       <details
+        data-help="Ouvre les réglages de maquillage et de comparaison."
+        open
         ref={panel}
         onToggle={(e) => {
           if (!e.currentTarget.open) freeze(undefined);
         }}
       >
-        <summary>Makeup</summary>
+        <summary data-help="Ouvre les réglages de maquillage.">Makeup</summary>
         <div className="look-grid" aria-label="Makeup looks">
           {[{ name: "Initial", value: bare }, ...looks].map(
             ({ name, value }, i) => (
               <button
                 key={name}
+                data-help={`Applique le look de maquillage ${name}.`}
                 aria-pressed={
                   i === 0
                     ? !worn(m)
@@ -200,6 +254,13 @@ function MakeupPanel({
           {(["before", "after", undefined] as const).map((mode) => (
             <button
               key={mode ?? "live"}
+              data-help={
+                mode === "before"
+                  ? "Affiche le maquillage avant les retouches."
+                  : mode === "after"
+                    ? "Affiche le maquillage après les retouches."
+                    : "Affiche le rendu du maquillage en direct."
+              }
               aria-pressed={inspect === mode}
               onClick={() => freeze(mode)}
             >
@@ -211,6 +272,7 @@ function MakeupPanel({
           {zones.map((z) => (
             <button
               key={z}
+              data-help={`Sélectionne les réglages ${zoneHelp[z]}.`}
               aria-pressed={z === zone}
               onClick={() => {
                 freeze(undefined);
@@ -228,14 +290,19 @@ function MakeupPanel({
           <div className="lash-tools">
             <Slider
               name="Eyeliner"
+              help="Ajuste l’intensité du trait d’eye-liner."
               value={amount}
               on={(liner) => apply({ ...m, liner })}
             />
             <div className="pigment-row">
-              <label className="check">
+              <label
+                className="check"
+                data-help="Ajoute une petite extension au trait d’eye-liner."
+              >
                 <input
                   type="checkbox"
                   checked={!!m.wing}
+                  data-help="Ajoute une petite extension au trait d’eye-liner."
                   onChange={(e) =>
                     apply({
                       ...m,
@@ -248,6 +315,7 @@ function MakeupPanel({
               </label>
               <button
                 aria-label="Clear added makeup"
+                data-help="Supprime tout le maquillage ajouté."
                 disabled={!worn(m)}
                 onClick={() => apply(bare)}
               >
@@ -256,6 +324,7 @@ function MakeupPanel({
             </div>
             <Slider
               name="Mascara"
+              help="Ajuste l’intensité du mascara."
               value={m.mascara ?? 0}
               on={(mascara) => apply({ ...m, mascara })}
             />
@@ -265,6 +334,7 @@ function MakeupPanel({
           {(Object.keys(shades) as Makeup["shade"][]).map((shade) => (
             <button
               key={shade}
+              data-help={`Choisit la teinte ${shadeHelp[shade]} pour ${zoneHelp[zone]}.`}
               aria-pressed={!!amount && tone(m, zone) === shade}
               onClick={() =>
                 apply({
@@ -291,6 +361,7 @@ function MakeupPanel({
         {zone !== "liner" && (
           <Slider
             name={labels[zone]}
+            help={`Ajuste l’intensité ${zoneHelp[zone]}.`}
             value={amount}
             on={(n) => apply({ ...m, [zone]: n })}
           />
@@ -300,39 +371,7 @@ function MakeupPanel({
   );
 }
 
-function Slider({
-  name,
-  value,
-  on,
-  min = 0,
-  max = 100,
-}: {
-  name: string;
-  value: number;
-  on: (n: number) => void;
-  min?: number;
-  max?: number;
-}) {
-  return (
-    <label className="slider">
-      <span>
-        {name}
-        <output>
-          {Math.round(value)}
-          {max === 100 && min === 0 ? "%" : ""}
-        </output>
-      </span>
-      <input
-        aria-label={name}
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => on(+e.target.value)}
-      />
-    </label>
-  );
-}
+const Slider = Dial;
 import { Lab } from "./Lab";
 import { SkinPanel } from "./SkinPanel";
 import { face, snapshot, type Draft, type SharedLook } from "./appearance";
@@ -421,6 +460,7 @@ function LookControls({
       {notice && <p role="status">{notice}</p>}
       {look && localStorage.getItem("lookDirty:" + id) && (
         <button
+          data-help="Remplace les réglages locaux par l’apparence enregistrée."
           disabled={saving}
           onClick={() => {
             sessionStorage.removeItem(recovery);
@@ -435,7 +475,11 @@ function LookControls({
         </button>
       )}
       {draft && (
-        <button disabled={saving} onClick={restore}>
+        <button
+          data-help="Restaure le dernier brouillon local non envoyé."
+          disabled={saving}
+          onClick={restore}
+        >
           Restore local draft
         </button>
       )}
@@ -534,7 +578,7 @@ export default function Studio({
   onSaved,
   refresh,
 }: {
-  stage: ReactNode;
+  stage: ReactElement<{ headTest?: HeadTest; finishTest?: (test: HeadTest) => void }>;
   id: string;
   choose: (i: string) => void;
   list: Avatar[];
@@ -550,6 +594,13 @@ export default function Studio({
   refresh: (i?: string) => Promise<void>;
 }) {
   const toolbar = useCameraToolbar(id);
+  const [tab, setTab] = useState<string>(
+    new URLSearchParams(location.search).get("makeup") === "liner"
+      ? "makeup"
+      : new URLSearchParams(location.search).get("panel") === "eyes" ? "eyes" : "library",
+  );
+  // An empty ID at first mount can mean the library is still loading.
+  const pendingEyes = useRef(tab === "eyes");
   // Keep the Studio document alive until the PUT (including a native shape
   // export) has committed. A failed save or intervening edit cancels the jump.
   const pending = useRef<{ open: boolean } | null>(null);
@@ -571,10 +622,14 @@ export default function Studio({
       setBlocked(revision === undefined);
       setOpening(false);
       if (!task.open) return;
-      if (revision === undefined) document.getElementById("save-look")?.scrollIntoView();
+      if (revision === undefined) setTab("export");
       else location.assign(`/player?id=${id}&revision=${revision}`);
     });
   }
+  useEffect(() => {
+    if (id) pendingEyes.current = false;
+    else if (!pendingEyes.current) setTab("library");
+  }, [id]);
   const [capture, setCapture] = useState(false);
   const [mode, setMode] = useState("refined"),
     [busy, setBusy] = useState(false),
@@ -670,6 +725,18 @@ export default function Studio({
       setCaching(false);
     }
   }
+  const [test, setTest] = useState<HeadTest>();
+  useEffect(() => {
+    if (!test) return;
+    const stop = () => test.stop();
+    if (playing || tab !== 'motion' || capture || p.idle) stop();
+    window.addEventListener('remote-control', stop);
+    document.addEventListener('play', stop, true);
+    return () => {
+      window.removeEventListener('remote-control', stop);
+      document.removeEventListener('play', stop, true);
+    };
+  }, [test, playing, tab, capture, p.idle, id]);
   useEffect(() => {
     if (!playing || !cues.length) return;
     setPose(cues[index]);
@@ -736,7 +803,7 @@ export default function Studio({
     setTimeout(() => update({ transition: p.transition, weights: w }), 145);
   }
   return (
-    <div className="app">
+    <div className="app rail-app">
       <header>
         <b className="logo">
           <ScanFace /> GNM <span>Avatar Studio</span>
@@ -747,6 +814,7 @@ export default function Studio({
         <div className="edit-actions">
           <button
             aria-label="Undo edit"
+            data-help="Annule la dernière modification."
             title="Undo (Ctrl/⌘ Z)"
             disabled={!h.canUndo}
             onClick={() => step("undo")}
@@ -755,6 +823,7 @@ export default function Studio({
           </button>
           <button
             aria-label="Redo edit"
+            data-help="Rétablit la modification annulée."
             title="Redo (Ctrl/⌘ Shift Z)"
             disabled={!h.canRedo}
             onClick={() => step("redo")}
@@ -764,6 +833,7 @@ export default function Studio({
         </div>
         <button
           className="try-look"
+          data-help="Essaie le brouillon en conversation, teinte des iris comprise, sans enregistrer l’avatar."
           disabled={!current}
           aria-label="Try in conversation"
           onClick={() => {
@@ -798,7 +868,8 @@ export default function Studio({
         </a>
       </header>
       <main>
-        {stage}
+        {cloneElement(stage, { headTest: test, finishTest: (finished) =>
+          setTest(active => active === finished ? undefined : active) })}
         <div className="tag">
           {current?.name} <small> / PBR</small>
         </div>
@@ -807,16 +878,27 @@ export default function Studio({
           className="camera-toolbar"
           aria-label="Camera controls"
         >
-          <button title="Front" onClick={() => look(0)}>
+          <button
+            title="Front"
+            data-help="Place la caméra de face."
+            onClick={() => look(0)}
+          >
             Front
           </button>
-          <button title="Three-quarter" onClick={() => look(38)}>
+          <button
+            title="Three-quarter"
+            data-help="Place la caméra en trois-quarts."
+            onClick={() => look(38)}
+          >
             ¾
           </button>
-          <button onClick={() => look(88)}>Side</button>
+          <button data-help="Place la caméra de profil." onClick={() => look(88)}>
+            Side
+          </button>
           <i />
           <button
             title="Wireframe"
+            data-help="Affiche ou masque le maillage filaire."
             className={v.wire ? "active" : ""}
             onClick={() => setView({ ...v, wire: !v.wire })}
           >
@@ -824,6 +906,7 @@ export default function Studio({
           </button>
           <button
             title="Compare portrait"
+            data-help="Affiche ou masque la comparaison avec le portrait."
             className={v.compare ? "active" : ""}
             onClick={() => setView({ ...v, compare: !v.compare })}
           >
@@ -832,17 +915,27 @@ export default function Studio({
           <input
             type="color"
             title="Backdrop"
+            data-help="Choisit la couleur du fond derrière l’avatar."
             value={v.bg}
             onChange={(e) => setView({ ...v, bg: e.target.value })}
           />
-          <button title="Fullscreen" onClick={fullscreen}>
+          <button
+            title="Fullscreen"
+            data-help="Passe la scène en plein écran."
+            onClick={fullscreen}
+          >
             <Maximize />
           </button>
         </nav>
         <Axis3d className="axis" />
         {atlas && id && (
           <article>
-            <button onClick={() => setAtlas(false)}>Close ×</button>
+            <button
+              data-help="Ferme l’aperçu des diagnostics de texture."
+              onClick={() => setAtlas(false)}
+            >
+              Close ×
+            </button>
             <h2>Skin · UDIM 1001</h2>
             <img src={src + "skin.png"} />
             <img src={src + "coverage.png"} />
@@ -883,9 +976,46 @@ export default function Studio({
           </article>
         )}
       </main>
-      <PanelJumps panel="studio" />
-      <div id="studio-scroll" className="studio-scroll">
-        <aside className="left" id="studio-Library" tabIndex={-1}>
+      <div
+        className="studio-rail"
+        role="navigation"
+        aria-label="Studio categories"
+      >
+        {categories.map(([key, label, Icon, focus]) => (
+          <button
+            type="button"
+            key={key}
+            data-help={categoryHelp[key]}
+            aria-pressed={tab === key}
+            aria-controls={"pane-" + key}
+            disabled={!current && key !== "library"}
+            onClick={(e) => {
+              if (tab === "makeup" && v.inspectMakeup)
+                setView((prev) => ({ ...prev, inspectMakeup: undefined }));
+              setTab(key);
+              e.currentTarget.scrollIntoView({
+                block: "nearest",
+                inline: "nearest",
+              });
+              document
+                .querySelector<HTMLButtonElement>(
+                  `main [data-camera-zone="${focus}"]`,
+                )
+                ?.click();
+            }}
+          >
+            <Icon />
+            {label}
+          </button>
+        ))}
+      </div>
+      <aside
+        id="studio-scroll"
+        className="studio-scroll rail-panel"
+        aria-label="Studio controls"
+      >
+        <div id="pane-library" className="rail-page" hidden={tab !== "library"}>
+          <h3>Library · portraits</h3>{" "}
           <Library
             {...{ list, id, choose, refresh, onRenamed }}
             disabled={busy || caching}
@@ -899,6 +1029,7 @@ export default function Studio({
           <section className="import-portrait">
             <label
               className="drop"
+              data-help="Importe une à quatre photos du même portrait."
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
@@ -912,6 +1043,7 @@ export default function Studio({
                 type="file"
                 multiple
                 accept="image/jpeg,image/png,image/webp"
+                data-help="Choisis une à quatre photos JPG, PNG ou WebP."
                 disabled={busy}
                 hidden
                 onChange={(e) => {
@@ -923,6 +1055,7 @@ export default function Studio({
             </label>
             <select
               aria-label="Quality"
+              data-help="Choisit le niveau de qualité de la reconstruction."
               value={mode}
               onChange={(e) => setMode(e.target.value)}
             >
@@ -943,35 +1076,68 @@ export default function Studio({
               </p>
             )}
           </section>
-          <h3 id="studio-Look" tabIndex={-1}>
-            Appearance
-          </h3>
+        </div>
+        <div id="pane-face" className="rail-page" hidden={tab !== "face"}>
+          <h3>Face · shape & mouth</h3>{" "}
           {current && (
-            <section className="quick-light">
-              <strong>GNM lighting</strong>
-              <div>
-                {Object.entries(lights).map(([name, value]) => (
-                  <button
-                    key={name}
-                    aria-pressed={Object.entries(value).every(
-                      ([key, n]) => v.light[key as keyof typeof value] === n,
-                    )}
-                    onClick={() => setLighting(value)}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-              <p>
-                Changes only the rig, tone mapping, exposure and reflections.
-              </p>
-            </section>
+            <Morphology
+              key={`morphology:${id}`}
+              current={current}
+              settings={h.current.shape}
+              onChange={(shape) => edit({ shape })}
+              setView={setView}
+              refresh={refresh}
+            />
           )}
+          <section data-help="Ajuste les mouvements de la bouche et des lèvres.">
+            {" "}
+            <SkinPanel key={`skin:${id}`} id={id} view={v} update={editView} />
+            <MouthPanel key={id} id={id} view={v} update={editView} />
+          </section>
+        </div>
+        <div id="pane-eyes" className="rail-page" hidden={tab !== "eyes"}>
+          <h3>Eyes · gaze & optics</h3>
+          <section data-help="Ajuste le regard, les paupières et les lentilles.">
+            {" "}
+            <EyePanel
+              expanded
+              key={id}
+              id={id}
+              view={v}
+              update={editView}
+            />{" "}
+            <details data-help="Ouvre les anciens réglages d’orientation des yeux.">
+              <summary data-help="Ouvre les anciens réglages d’orientation des yeux.">
+                Eye gaze · legacy
+              </summary>
+              {(["lx", "ly", "rx", "ry"] as const).map((k, i) => (
+                <Slider
+                  key={k}
+                  name={(k[0] == "l" ? "Left " : "Right ") + k[1]}
+                  help={`Déplace l’œil ${k[0] === "l" ? "gauche" : "droit"} sur l’axe ${k[1]}.`}
+                  min={-100}
+                  value={(v.eyes?.legacy[i] ?? 0) * 100}
+                  on={(n) => v.eyes && edit({
+                    eyes: { ...v.eyes, legacy: v.eyes.legacy.map((x, j) => j === i ? n / 100 : x) },
+                  })}
+                />
+              ))}
+            </details>
+          </section>
+        </div>
+        <div id="pane-hair" className="rail-page" hidden={tab !== "hair"}>
+          <h3>Hair · cut & style</h3>{" "}
           {current?.hair_fit && (
             <section>
-              <details>
-                <summary>Hair Studio</summary>
+              <details
+                data-help="Ouvre les réglages de coupe, couleur et mouvement des cheveux."
+                open
+              >
+                <summary data-help="Ouvre les réglages de coupe, couleur et mouvement des cheveux.">
+                  Hair Studio
+                </summary>
                 <button
+                  data-help="Analyse le portrait pour estimer la coupe et la couleur des cheveux."
                   onClick={async () => {
                     try {
                       const result = await api("avatars/" + id + "/hair", {
@@ -1021,14 +1187,27 @@ export default function Studio({
                   />
                   <Slider
                     name="Hair movement"
+                    help="Ajuste l’amplitude du mouvement des cheveux."
+                    reset={
+                      cutPreset(v.hair.style, current.hair_fit.settings).sway ??
+                      groom.sway
+                    }
                     value={v.hair.sway}
                     on={(sway) => hair({ sway })}
                   />
                 </HairStudio>
-                <button onClick={() => hair(groom)}>Reset fit</button>
+                <button
+                  data-help="Rétablit les réglages de coiffure par défaut."
+                  onClick={() => hair(groom)}
+                >
+                  Reset fit
+                </button>
               </details>
             </section>
           )}
+        </div>
+        <div id="pane-makeup" className="rail-page" hidden={tab !== "makeup"}>
+          <h3>Makeup · looks & pigments</h3>{" "}
           {current && (
             <MakeupPanel
               key={id}
@@ -1040,11 +1219,39 @@ export default function Studio({
               }
             />
           )}
+        </div>
+        <div id="pane-light" className="rail-page" hidden={tab !== "light"}>
+          <h3>Lighting · presets</h3>{" "}
+          {current && (
+            <section className="quick-light">
+              <strong>GNM lighting</strong>
+              <div>
+                {Object.entries(lights).map(([name, value]) => (
+                  <button
+                    key={name}
+                    data-help={`Applique le preset d’éclairage « ${name} ».`}
+                    aria-pressed={Object.entries(value).every(
+                      ([key, n]) => v.light[key as keyof typeof value] === n,
+                    )}
+                    onClick={() => setLighting(value)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <p>
+                Changes only the rig, tone mapping, exposure and reflections.
+              </p>
+            </section>
+          )}{" "}
           <section>
-            <details>
-              <summary>Portrait lighting</summary>
+            <details data-help="Ouvre les réglages détaillés de l’éclairage du portrait.">
+              <summary data-help="Ouvre les réglages détaillés de l’éclairage du portrait.">
+                Portrait lighting
+              </summary>
               <select
                 aria-label="Light rig"
+                data-help="Choisit le type de source lumineuse."
                 value={v.light.rig}
                 onChange={(e) =>
                   setLighting({ rig: e.target.value as keyof typeof rigs })
@@ -1066,6 +1273,7 @@ export default function Studio({
               </select>
               <select
                 aria-label="Tone mapping"
+                data-help="Choisit le rendu des contrastes et des hautes lumières."
                 value={v.light.tone}
                 onChange={(e) => setLighting({ tone: e.target.value })}
               >
@@ -1075,6 +1283,8 @@ export default function Studio({
               </select>
               <Slider
                 name="Exposure"
+                help="Ajuste la luminosité générale du portrait."
+                reset={lighting.exposure}
                 value={v.light.exposure}
                 min={45}
                 max={190}
@@ -1082,12 +1292,294 @@ export default function Studio({
               />
               <Slider
                 name="Reflections"
+                help="Ajuste l’intensité des reflets sur le visage et les cheveux."
+                reset={lighting.reflection}
                 value={v.light.reflection}
                 on={(reflection) => setLighting({ reflection })}
               />
-              <button onClick={() => setLighting()}>Reset lighting</button>
+              <button
+                data-help="Rétablit l’éclairage GNM par défaut."
+                onClick={() => setLighting()}
+              >
+                Reset lighting
+              </button>
             </details>
           </section>
+        </div>
+        <div id="pane-pose" className="rail-page" hidden={tab !== "pose"}>
+          <h3>Pose · expression & head</h3>{" "}
+          <h3>
+            Expressions
+            <button
+              title="Reset pose"
+              data-help="Réinitialise l’expression et l’orientation de la tête."
+              onClick={() =>
+                update({
+                  emotion: initial.emotion,
+                  secondary: initial.secondary,
+                  intensity: initial.intensity,
+                  blend: initial.blend,
+                  transition: initial.transition,
+                  weights: {},
+                  yaw: 0,
+                  pitch: 0,
+                  roll: 0,
+                })
+              }
+            >
+              <RotateCcw />
+            </button>
+          </h3>
+          <section>
+            <div className="presets">
+              {emotions.map((emotion) => (
+                <button
+                  key={emotion}
+                  data-help={`Applique l’expression ${title(emotion)}.`}
+                  className={p.emotion === emotion ? "active" : ""}
+                  onClick={() => update({ emotion, weights: {} })}
+                >
+                  {title(emotion)}
+                </button>
+              ))}
+            </div>
+            <Slider
+              name="Intensity"
+              help="Ajuste l’intensité de l’expression choisie."
+              reset={initial.intensity * 100}
+              value={p.intensity * 100}
+              on={(n) => update({ intensity: n / 100 })}
+            />
+            <Slider
+              name="Transition"
+              help="Ajuste la durée de transition entre deux expressions."
+              unit="ms"
+              reset={initial.transition}
+              value={p.transition}
+              max={1800}
+              on={(transition) => update({ transition })}
+            />
+            <details data-help="Ouvre le mélange avec une seconde expression.">
+              <summary data-help="Ouvre le mélange avec une seconde expression.">
+                Blend expression
+              </summary>
+              <select
+                data-help="Choisit la seconde expression à mélanger."
+                value={p.secondary}
+                onChange={(e) => update({ secondary: e.target.value })}
+              >
+                {emotions.map((em) => (
+                  <option key={em} value={em}>
+                    {title(em)}
+                  </option>
+                ))}
+              </select>
+              <Slider
+                name="Mix"
+                help="Ajuste la part de la seconde expression."
+                value={100 * p.blend}
+                on={(n) => update({ blend: n / 100 })}
+              />
+            </details>
+          </section>
+          <section>
+            {" "}
+            <Slider
+              name="Jaw"
+              help="Ajuste l’ouverture de la mâchoire."
+              value={(p.weights.jaw_drop || 0) * 100}
+              on={(n) =>
+                update({ weights: { ...p.weights, jaw_drop: n / 100 } })
+              }
+            />
+            <div className="head-angles">
+              {(["yaw", "pitch", "roll"] as const).map((k, i) => (
+                <Slider
+                  key={k}
+                  name={title(k)}
+                  help={`Ajuste l’angle de ${k === "yaw" ? "rotation horizontale" : k === "pitch" ? "inclinaison avant-arrière" : "roulis de la tête"}.`}
+                  unit="°"
+                  min={-[55, 30, 25][i]}
+                  max={[55, 30, 25][i]}
+                  value={p[k]}
+                  on={(n) => update({ [k]: n })}
+                />
+              ))}
+            </div>{" "}
+            <details data-help="Ouvre les curseurs des canaux OpenXR détectés.">
+              <summary data-help="Ouvre les curseurs des canaux OpenXR détectés.">
+                OpenXR channels · {names.length}
+              </summary>
+              <input
+                placeholder="Filter channels"
+                data-help="Filtre les canaux OpenXR par leur nom."
+                value={filter}
+                onChange={(e) => search(e.target.value)}
+              />
+              <button
+                data-help="Supprime toutes les corrections manuelles OpenXR."
+                onClick={() => update({ weights: {} })}
+              >
+                Clear overrides
+              </button>
+              {names
+                .filter((k) => k.includes(filter))
+                .map((k) => (
+                  <Slider
+                    key={k}
+                    name={k}
+                    help={`Ajuste le canal OpenXR ${k}.`}
+                    value={(p.weights[k] || 0) * 100}
+                    on={(n) =>
+                      update({ weights: { ...p.weights, [k]: n / 100 } })
+                    }
+                  />
+                ))}
+            </details>
+          </section>
+        </div>
+        <div id="pane-motion" className="rail-page" hidden={tab !== "motion"}>
+          <h3>Head motion · hair test</h3>
+          <section className="head-tests" aria-label="Head motion test">
+            {moves.map(m => <button data-help="Anime temporairement la tête pour observer les cheveux, sans modifier la pose." key={m.axis+m.ms} disabled={!id || !!test || playing || p.idle || capture}
+              aria-pressed={test?.move === m} onClick={() => setTest(headPath(m))}>{m.name}</button>)}
+            <button data-help="Revient doucement à la pose de départ." disabled={!test} onClick={() => test?.stop()}>Stop</button>
+            <small role="status">{test ? `${test.move.name} · ${test.move.ms/1000}s` :
+              p.idle ? 'Turn off Natural idle below' : playing ? 'Pause timeline first' : 'Preview only · returns to pose'}</small>
+          </section>
+          <h3>Motion · animation & speech</h3>{" "}
+          <button
+            style={{ margin: "12px 12px 0", width: "calc(100% - 24px)" }}
+            data-help="Ouvre l’outil d’extraction des expressions depuis une vidéo."
+            onClick={() => {
+              play(false);
+              test?.stop();
+              setCapture(true);
+            }}
+          >
+            <ScanFace /> Motion Capture
+          </button>
+          {capture && (
+            <Suspense fallback={<small>Opening Motion Capture…</small>}>
+              <MotionCapture
+                id={id}
+                list={list}
+                view={v}
+                close={() => setCapture(false)}
+              />
+            </Suspense>
+          )}{" "}
+          <h3>Motion</h3>
+          <section>
+            <select
+              aria-label="Conversation"
+              data-help="Choisit le mouvement automatique de conversation."
+              value={p.idle ? p.state : "manual"}
+              onChange={(e) =>
+                e.target.value === "manual"
+                  ? update({ idle: false })
+                  : setPose(conversation(p, e.target.value as Pose["state"]))
+              }
+            >
+              <option value="manual">Manual</option>
+              {states.map((s) => (
+                <option key={s} value={s}>
+                  {title(s)}
+                </option>
+              ))}
+            </select>
+            <div className="check">
+              <label
+                className="check"
+                data-help="Active les mouvements naturels quand l’avatar est au repos."
+              >
+                <input
+                  type="checkbox"
+                  checked={p.idle}
+                  data-help="Active les mouvements naturels quand l’avatar est au repos."
+                  onChange={() => update({ idle: !p.idle })}
+                />{" "}
+                Natural idle
+              </label>
+              <button data-help="Déclenche un clignement immédiat." onClick={blink}>
+                <Eye /> Blink
+              </button>
+            </div>
+          </section>{" "}
+          <footer>
+            <div className="tools">
+              <button
+                title="Play timeline"
+                data-help="Lit ou met en pause la séquence de poses."
+                className="primary"
+                disabled={!cues.length}
+                onClick={() => play(!playing)}
+              >
+                {playing ? <Pause /> : <Play />}
+              </button>
+              <b>Timeline</b>
+              <button
+                data-help="Ajoute la pose actuelle à la séquence."
+                disabled={playing}
+                onClick={() => setCues([...cues, p])}
+              >
+                <Plus /> Add cue
+              </button>
+              <button
+                title="Clear"
+                data-help="Supprime toutes les poses de la séquence."
+                onClick={() => {
+                  setCues([]);
+                  play(false);
+                  seek(0);
+                }}
+              >
+                <Trash2 />
+              </button>
+              <small>Hold</small>
+              <select
+                data-help="Choisit la durée d’affichage de chaque pose."
+                value={hold}
+                onChange={(e) => setHold(+e.target.value)}
+              >
+                {[600, 1400, 2400, 4000].map((n) => (
+                  <option key={n} value={n}>
+                    {n / 1000}s
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="track">
+              {cues.length === 0 && (
+                <small>Capture a pose to start a sequence</small>
+              )}
+              {cues.map((c, i) => (
+                <button
+                  className={index === i ? "active" : ""}
+                  key={i}
+                  data-help={`Affiche la pose ${i + 1} dans la séquence.`}
+                  onClick={() => {
+                    seek(i);
+                    setPose(c);
+                  }}
+                >
+                  {i + 1} · {title(c.emotion)}
+                </button>
+              ))}
+            </div>
+          </footer>{" "}
+          <h3 id="studio-Speech" tabIndex={-1}>
+            Speech
+          </h3>
+          <section>
+            {current && (
+              <Lab key={id} id={id} setPose={setPose} />
+            )}
+            <SpeechPanel />
+          </section>
+        </div>
+        <div id="pane-export" className="rail-page" hidden={tab !== "export"}>
+          <h3>Appearance · export & offline</h3>{" "}
           {current && (
             <LookControls
               key={`look:${id}`}
@@ -1099,22 +1591,13 @@ export default function Studio({
               savedLook={saved}
               onSaved={onSaved}
             />
-          )}
-          {current && (
-            <Morphology
-              key={`morphology:${id}`}
-              current={current}
-              settings={h.current.shape}
-              onChange={(shape) => edit({ shape })}
-              setView={setView}
-              refresh={refresh}
-            />
-          )}
+          )}{" "}
           {current && <h3>Export &amp; tools</h3>}
           {current && (
             <section>
               <a
                 className="wide btn"
+                data-help="Télécharge le modèle 3D brut de l’avatar au format GLB."
                 download={current.name + ".glb"}
                 href={src + "avatar.glb"}
               >
@@ -1123,6 +1606,7 @@ export default function Studio({
               {current.hair_fit && (
                 <button
                   className="wide"
+                  data-help="Télécharge le modèle GLB avec la coiffure et le maquillage actuels."
                   onClick={() =>
                     downloadGroom(
                       src + "avatar.glb",
@@ -1140,6 +1624,11 @@ export default function Studio({
                 data-pinned={id === pinned}
                 title="Cache for offline player"
                 className="wide"
+                data-help={
+                  id === pinned
+                    ? "Supprime la copie hors ligne de cet avatar."
+                    : "Enregistre cet avatar pour le lire hors connexion."
+                }
                 disabled={caching}
                 onClick={cache}
               >
@@ -1148,6 +1637,7 @@ export default function Studio({
               </button>
               <button
                 className="wide"
+                data-help="Affiche les cartes et masques de texture utilisés par l’avatar."
                 onClick={() => {
                   setAtlas(!atlas);
                   if (!atlas && innerWidth <= 840)
@@ -1160,226 +1650,8 @@ export default function Studio({
               </button>
             </section>
           )}
-        </aside>
-        <aside className="right" id="studio-Motion" tabIndex={-1}>
-          <button
-            style={{ margin: "12px 12px 0", width: "calc(100% - 24px)" }}
-            onClick={() => {
-              play(false);
-              setCapture(true);
-            }}
-          >
-            <ScanFace /> Motion Capture
-          </button>
-          {capture && (
-            <Suspense fallback={<small>Opening Motion Capture…</small>}>
-              <MotionCapture
-                id={id}
-                list={list}
-                view={v}
-                close={() => setCapture(false)}
-              />
-            </Suspense>
-          )}
-          <h3>
-            Expressions
-            <button title="Reset pose" onClick={() => setPose({ ...initial })}>
-              <RotateCcw />
-            </button>
-          </h3>
-          <section>
-            <div className="presets">
-              {emotions.map((emotion) => (
-                <button
-                  key={emotion}
-                  className={p.emotion === emotion ? "active" : ""}
-                  onClick={() => update({ emotion, weights: {} })}
-                >
-                  {title(emotion)}
-                </button>
-              ))}
-            </div>
-            <Slider
-              name="Intensity"
-              value={p.intensity * 100}
-              on={(n) => update({ intensity: n / 100 })}
-            />
-            <Slider
-              name="Transition · ms"
-              value={p.transition}
-              max={1800}
-              on={(transition) => update({ transition })}
-            />
-            <details>
-              <summary>Blend expression</summary>
-              <select
-                value={p.secondary}
-                onChange={(e) => update({ secondary: e.target.value })}
-              >
-                {emotions.map((em) => (
-                  <option key={em} value={em}>
-                    {title(em)}
-                  </option>
-                ))}
-              </select>
-              <Slider
-                name="Mix"
-                value={100 * p.blend}
-                on={(n) => update({ blend: n / 100 })}
-              />
-            </details>
-          </section>
-          <h3>Motion</h3>
-          <section>
-            <select
-              aria-label="Conversation"
-              value={p.idle ? p.state : "manual"}
-              onChange={(e) =>
-                e.target.value === "manual"
-                  ? update({ idle: false })
-                  : setPose(conversation(p, e.target.value as Pose["state"]))
-              }
-            >
-              <option value="manual">Manual</option>
-              {states.map((s) => (
-                <option key={s} value={s}>
-                  {title(s)}
-                </option>
-              ))}
-            </select>
-            <div className="check">
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={p.idle}
-                  onChange={() => update({ idle: !p.idle })}
-                />{" "}
-                Natural idle
-              </label>
-              <button onClick={blink}>
-                <Eye /> Blink
-              </button>
-            </div>
-            <Slider
-              name="Jaw"
-              value={(p.weights.jaw_drop || 0) * 100}
-              on={(n) =>
-                update({ weights: { ...p.weights, jaw_drop: n / 100 } })
-              }
-            />
-            <div className="head-angles">
-              {(["yaw", "pitch", "roll"] as const).map((k, i) => (
-                <Slider
-                  key={k}
-                  name={title(k)}
-                  min={-[55, 30, 25][i]}
-                  max={[55, 30, 25][i]}
-                  value={p[k]}
-                  on={(n) => update({ [k]: n })}
-                />
-              ))}
-            </div>
-            <EyePanel key={id} id={id} view={v} update={editView} />
-            <SkinPanel key={`skin:${id}`} id={id} view={v} update={editView} />
-            <MouthPanel key={id} id={id} view={v} update={editView} />
-            <details>
-              <summary>Eye gaze · legacy</summary>
-              {(["lx", "ly", "rx", "ry"] as const).map((k, i) => (
-                <Slider
-                  key={k}
-                  name={(k[0] == "l" ? "Left " : "Right ") + k[1]}
-                  min={-100}
-                  value={(v.eyes?.legacy[i] ?? 0) * 100}
-                  on={(n) => v.eyes && edit({
-                    eyes: { ...v.eyes, legacy: v.eyes.legacy.map((x, j) => j === i ? n / 100 : x) },
-                  })}
-                />
-              ))}
-            </details>
-            <details>
-              <summary>OpenXR channels · {names.length}</summary>
-              <input
-                placeholder="Filter channels"
-                value={filter}
-                onChange={(e) => search(e.target.value)}
-              />
-              <button onClick={() => update({ weights: {} })}>
-                Clear overrides
-              </button>
-              {names
-                .filter((k) => k.includes(filter))
-                .map((k) => (
-                  <Slider
-                    key={k}
-                    name={k}
-                    value={(p.weights[k] || 0) * 100}
-                    on={(n) =>
-                      update({ weights: { ...p.weights, [k]: n / 100 } })
-                    }
-                  />
-                ))}
-            </details>
-          </section>
-          <h3 id="studio-Speech" tabIndex={-1}>
-            Speech
-          </h3>
-          <section>
-            {current && <Lab key={id} id={id} setPose={setPose} />}
-            <SpeechPanel />
-          </section>
-        </aside>
-        <footer>
-          <div className="tools">
-            <button
-              title="Play timeline"
-              className="primary"
-              disabled={!cues.length}
-              onClick={() => play(!playing)}
-            >
-              {playing ? <Pause /> : <Play />}
-            </button>
-            <b>Timeline</b>
-            <button disabled={playing} onClick={() => setCues([...cues, p])}>
-              <Plus /> Add cue
-            </button>
-            <button
-              title="Clear"
-              onClick={() => {
-                setCues([]);
-                play(false);
-                seek(0);
-              }}
-            >
-              <Trash2 />
-            </button>
-            <small>Hold</small>
-            <select value={hold} onChange={(e) => setHold(+e.target.value)}>
-              {[600, 1400, 2400, 4000].map((n) => (
-                <option key={n} value={n}>
-                  {n / 1000}s
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="track">
-            {cues.length === 0 && (
-              <small>Capture a pose to start a sequence</small>
-            )}
-            {cues.map((c, i) => (
-              <button
-                className={index === i ? "active" : ""}
-                key={i}
-                onClick={() => {
-                  seek(i);
-                  setPose(c);
-                }}
-              >
-                {i + 1} · {title(c.emotion)}
-              </button>
-            ))}
-          </div>
-        </footer>
-      </div>
+        </div>
+      </aside>
     </div>
   );
 }

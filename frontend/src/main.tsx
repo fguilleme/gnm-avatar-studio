@@ -1,4 +1,5 @@
 import { useEffect, useState, lazy, Suspense, useRef } from "react";
+import { installGuide } from "./guide";
 import { Reactions } from "./reactions";
 import { createRoot } from "react-dom/client";
 import { Scenery } from "./Scenery";
@@ -262,8 +263,8 @@ function App() {
         }}
       >
         <h2>GNM Studio</h2>
-        <input name="token" type="password" placeholder="Studio access token" />
-        <button>Unlock</button>
+        <input data-help="Saisissez le jeton du serveur." name="token" type="password" placeholder="Studio access token" />
+        <button data-help="Vérifie le jeton pour ouvrir cette session.">Unlock</button>
         {err}
       </form>
     );
@@ -276,19 +277,19 @@ function App() {
   return (
     <>
       {err && <div role="alert">{err}
-        {player && !id && <button onClick={() => { error(""); refresh(); }}>Retry</button>}
+        {player && !id && <button data-help="Recharge la liste des avatars après un échec." onClick={() => { error(""); refresh(); }}>Retry</button>}
       </div>}
       {player ? (
         <main className="player">
           {stage}
           {talking&&id&&<Suspense>{demo?<ReactionDemo rx={rx} id={id} name={list.find(x=>x.id===id)?.name||id}/>:<Talk key={id} rx={rx} {...{id,list,choose,setPose,view}} update={setView}/>}</Suspense>}
           <nav className={talking?'inTalk':''}>
-            {!talking&&<a href={'/player?talk=1&id='+id}>Conversation</a>}
-            {id && <button aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}
-            {view.trial?<button onClick={()=>window.close()}>Close draft</button>:<a href="/" title="Studio">
+            {!talking&&<a data-help="Passe à la conversation avec cet avatar." href={'/player?talk=1&id='+id}>Conversation</a>}
+            {id && <button data-help="Choisissez le décor derrière le personnage." aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}
+            {view.trial?<button data-help="Ferme la fenêtre d’essai du brouillon." onClick={()=>window.close()}>Close draft</button>:<a data-help="Revient au Studio pour modifier les avatars." href="/" title="Studio">
               <SlidersHorizontal />
             </a>}
-            <button onClick={fullscreen}>
+            <button data-help="Active ou quitte le plein écran si le navigateur le permet." onClick={fullscreen}>
               <Maximize />
             </button>
           </nav>
@@ -323,4 +324,5 @@ function App() {
     </>
   );
 }
+installGuide();
 createRoot(document.getElementById("root")!).render(<App />);

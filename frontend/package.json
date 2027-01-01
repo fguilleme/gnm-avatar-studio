@@ -6,7 +6,7 @@
     "build": "tsc --noEmit && vite build && node sw-build.mjs",
     "dev": "vite",
     "test:gaze": "node gaze-test.mjs && node attention-test.mjs && node eye-optics-test.mjs",
-    "test": "node makeup-test.mjs && node editing-test.mjs && node stage-camera-test.mjs && node voice-test.mjs && node live-voice-test.mjs && node test.mjs && node groom-test.mjs && node coiffage-test.mjs && node precision-test.mjs && node guides-test.mjs && node surface-d-test.mjs && node optics-d-test.mjs && node physics-d-test.mjs && node strands-e-test.mjs && node physics-e-test.mjs && node hair-f-test.mjs && node hair-g-test.mjs && node reactions-test.mjs && node catalogue-test.mjs && node score-test.mjs && npm run test:gaze && node mouth-test.mjs"
+    "test": "node dial-test.mjs && node head-test.mjs && node kiss-test.mjs && node natural-test.mjs && node makeup-test.mjs && node editing-test.mjs && node stage-camera-test.mjs && node voice-test.mjs && node live-voice-test.mjs && node test.mjs && node groom-test.mjs && node coiffage-test.mjs && node precision-test.mjs && node guides-test.mjs && node surface-d-test.mjs && node optics-d-test.mjs && node physics-d-test.mjs && node strands-e-test.mjs && node physics-e-test.mjs && node hair-f-test.mjs && node hair-g-test.mjs && node reactions-test.mjs && node catalogue-test.mjs && node score-test.mjs && npm run test:gaze && node mouth-test.mjs && node skin-test.mjs"
   },
   "keywords": [],
   "type": "module",

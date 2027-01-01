@@ -1,3 +1,4 @@
+import { Dial } from "./Dial";
 import { useEffect, useState, useRef } from "react";
 import { api, type Avatar } from "./main";
 import { url, type View } from "./Stage";
@@ -104,7 +105,11 @@ export default function Morphology({
   }
   return (
     <section className="identity">
-      <button className="wide" onClick={() => compare(true)}>
+      <button
+        className="wide"
+        data-help="Ouvrir une comparaison entre la photo source et la morphologie rendue."
+        onClick={() => compare(true)}
+      >
         Identity comparison
       </button>
       {show && (
@@ -114,8 +119,13 @@ export default function Morphology({
           settings={before ? {} : settings}
         />
       )}
-      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>Morphology</summary>
+      <details
+        data-help="Afficher ou masquer les réglages de morphologie du visage."
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+      >
+        <summary data-help="Ouvrir ou fermer les réglages de morphologie du visage.">
+          Morphology
+        </summary>
         <p>
           GNM V4 ·{" "}
           {current.fit_metrics
@@ -126,11 +136,17 @@ export default function Morphology({
             : "Original fit"}
         </p>
         <div className="row3">
-          <button onClick={() => change({})}>Reset all</button>
+          <button
+            data-help="Réinitialiser tous les paramètres de morphologie à l’identité courante."
+            onClick={() => change({})}
+          >
+            Reset all
+          </button>
         </div>
         <button
           className="wide"
           aria-pressed={before}
+          data-help="Afficher l’identité originale ou revenir à l’aperçu avec les modifications actuelles."
           onClick={() => B(!before)}
         >
           {before ? "Show edits" : "Show original"}
@@ -138,6 +154,7 @@ export default function Morphology({
         <p role="status">{status}</p>
         <select
           aria-label="Morphology presets"
+          data-help="Ajouter un préréglage qui modifie plusieurs paramètres de morphologie à la fois."
           value=""
           onChange={(e) => change({ ...settings, ...presets[e.target.value] })}
         >
@@ -149,44 +166,40 @@ export default function Morphology({
           ))}
         </select>
         <label className="check">
-          <input type="checkbox" checked={fine} onChange={() => F(!fine)} />{" "}
+          <input
+            type="checkbox"
+            data-help="Activer les pas de réglage fins de 0,1 pour les paramètres de morphologie."
+            checked={fine}
+            onChange={() => F(!fine)}
+          />{" "}
           Fine adjustment
         </label>
         {[...new Set(Object.values(schema))].map((group) => (
-          <details key={group}>
-            <summary>{group}</summary>
+          <details
+            key={group}
+            data-help="Afficher ou masquer ce groupe de paramètres du visage."
+          >
+            <summary data-help="Ouvrir ou fermer ce groupe de paramètres du visage.">
+              {group}
+            </summary>
             {Object.keys(schema)
               .filter((k) => schema[k] === group)
               .map((k) => (
-                <div key={k} className="slider">
-                  <span>
-                    {k}
-                    <button
-                      aria-label={"Reset " + k}
-                      title="Reset"
-                      onClick={() => change({ ...settings, [k]: 0 })}
-                    >
-                      {settings[k] || 0} ↺
-                    </button>
-                  </span>
-                  <input
-                    aria-label={k}
-                    type="range"
-                    min={-100}
-                    max={100}
-                    step={fine ? 0.1 : 1}
-                    value={settings[k] || 0}
-                    onDoubleClick={() => change({ ...settings, [k]: 0 })}
-                    onChange={(e) =>
-                      change({ ...settings, [k]: +e.target.value })
-                    }
-                  />
-                </div>
+                <Dial
+                  key={k}
+                  name={k}
+                  help={`Réduire ou accentuer la caractéristique «${k}»; la plage va de -100 à +100 et le pas dépend du réglage fin.`}
+                  min={-100}
+                  step={fine ? 0.1 : 1}
+                  value={settings[k] || 0}
+                  on={(n) => change({ ...settings, [k]: n })}
+                />
               ))}
           </details>
         ))}
         <input
           aria-label="Copy name"
+          data-help="Saisir le nom de la copie qui sera enregistrée comme nouvel avatar."
           value={name}
           maxLength={80}
           onChange={(e) => N(e.target.value)}
@@ -194,11 +207,16 @@ export default function Morphology({
         <button
           className="wide"
           disabled={saving || before}
+          data-help="Enregistrer les modifications dans une nouvelle copie d’avatar."
           onClick={() => save(false)}
         >
           Save edited copy
         </button>
-        <button disabled={saving} onClick={() => save(true)}>
+        <button
+          disabled={saving}
+          data-help="Dupliquer l’avatar enregistré sans appliquer les modifications en cours."
+          onClick={() => save(true)}
+        >
           Duplicate saved avatar
         </button>
       </details>
@@ -242,7 +260,12 @@ function Compare({
       .catch((e) => E(String(e)));
   }, []);
   return (
-    <dialog className="match" ref={ref} onCancel={close}>
+    <dialog
+      className="match"
+      ref={ref}
+      data-help="Comparer la photo source avec le rendu de la morphologie."
+      onCancel={close}
+    >
       <div>
         <div style={{ position: "relative" }}>
           <img src={url(id) + "portrait.png"} />
@@ -256,22 +279,43 @@ function Compare({
         </div>
       </div>
       <article>
-        <button onClick={close}>Close ×</button>
+        <button
+          data-help="Fermer la comparaison et revenir aux réglages de morphologie."
+          onClick={close}
+        >
+          Close ×
+        </button>
         <h3>Identity comparison</h3>
         <p>Source camera · photographed expression</p>
-        <button onClick={() => O(opacity ? 0 : 100)}>Photo / fit</button>
+        <button
+          data-help="Basculer entre la photo source seule et la superposition du rendu ajusté."
+          onClick={() => O(opacity ? 0 : 100)}
+        >
+          Photo / fit
+        </button>
         <input
           type="range"
           value={opacity}
           aria-label="Overlay opacity"
+          data-help="Régler l’opacité de la superposition du rendu, de 0 à 100 %."
           onChange={(e) => O(+e.target.value)}
         />
         <label>
-          <input type="checkbox" checked={marks} onChange={() => M(!marks)} />{" "}
+          <input
+            type="checkbox"
+            data-help="Afficher ou masquer les repères de points détectés et ajustés."
+            checked={marks}
+            onChange={() => M(!marks)}
+          />{" "}
           Landmarks
         </label>
         <label>
-          <input type="checkbox" checked={sil} onChange={() => S(!sil)} />{" "}
+          <input
+            type="checkbox"
+            data-help="Afficher ou masquer les contours de la photo et du maillage ajusté."
+            checked={sil}
+            onChange={() => S(!sil)}
+          />{" "}
           Outlines
         </label>
         <p>Orange: detected · mint: mesh · violet: visible hair</p>

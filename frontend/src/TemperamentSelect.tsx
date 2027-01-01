@@ -12,6 +12,7 @@ export function TemperamentSelect({
   return (
     <select
       aria-label="Temperament"
+      data-help="Choisissez le ton émotionnel utilisé pour les prochaines réponses."
       disabled={disabled}
       value={value}
       onChange={(e) => onChange(e.target.value as Temperament)}
