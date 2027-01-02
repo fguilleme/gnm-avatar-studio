@@ -63,7 +63,8 @@ export function illuminate(scene: T.Scene, renderer: T.WebGLRenderer) {
   return {
     sky,
     key,
-    update(l: typeof lighting) {
+    fill,
+    update(l: typeof lighting, bustPortrait = false) {
       if (prev === l) return;
       prev = l;
       const [a, b, d, e, f, g, h] = rigs[l.rig];
@@ -75,6 +76,15 @@ export function illuminate(scene: T.Scene, renderer: T.WebGLRenderer) {
       fill.intensity = g;
       rim.intensity = h;
       key.position.set(l.rig === "cinematic" ? -5 : -2, 2.7, 4);
+      // Fixed opt-in for the private bust viewer. Preserve the saved colors,
+      // rim, environment, tone mapping and exposure.
+      if (bustPortrait) {
+        sky.intensity = 0.94;
+        key.intensity = 2.15;
+        key.position.set(-2.3, 5, 2.85);
+        fill.intensity = 0.60;
+        fill.position.set(3, 3.8, 3);
+      }
       renderer.toneMapping =
         l.tone === "film"
           ? T.ACESFilmicToneMapping

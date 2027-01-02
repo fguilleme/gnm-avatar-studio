@@ -1,5 +1,6 @@
 import * as T from "three";
 import { sections } from "./crewNeck.ts";
+import type { BustProfile } from "./bustA.ts";
 
 // Mirror the envelope used by contact() for the *centre*. The shader still
 // checks each final edge and each individual fibre against the exact surface.
@@ -11,6 +12,7 @@ export function projector(
   groom: T.Matrix4,
   scalp: T.Matrix4,
   local: T.Matrix4,
+  profile?: () => BustProfile | undefined,
 ) {
   const field = depth.image.data as Uint8Array,
     v = new T.Vector3();
@@ -62,12 +64,18 @@ export function projector(
     let ax = 0,
       ay = 44,
       slide = 0;
+    const dynamic = profile?.();
     for (let i = 2; i < sections.length; i++) {
-      const ring = sections[i],
-        x = dx / ring[0],
-        z = dz / ring[v.z > 0 ? 1 : 2];
+      const ring = sections[i];
+      const width = dynamic?.rings[4 * i] ?? ring[0];
+      const front = dynamic?.rings[4 * i + 1] ?? ring[1];
+      const back = dynamic?.rings[4 * i + 2] ?? ring[2];
+      const height = dynamic?.rings[4 * i + 3] ?? ring[3];
+      const drop = dynamic?.drops[i] ?? ring[4];
+      const x = dx / width,
+        z = dz / (v.z > 0 ? front : back);
       const radius = 1 / Math.sqrt(x * x + z * z),
-        by = ring[3] - ring[4] * Math.max(0, z * radius) ** 2;
+        by = height - drop * Math.max(0, z * radius) ** 2;
       const nx = ay - by,
         ny = radius - ax,
         t =

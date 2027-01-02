@@ -1,6 +1,7 @@
 import * as T from "three";
 import { sections } from "./crewNeck.ts";
 import { projector } from "./hairFollowers.ts";
+import { bustProfile } from "./bustA.ts";
 import type { Detail } from "./hairDetail.ts";
 
 // Fit two lateral depth maps to the unposed skin (including the helix).
@@ -91,9 +92,32 @@ export function surface(
     toGroom = new T.Matrix4(),
     toScalp = new T.Matrix4(),
     fromScalp = new T.Matrix4();
+  const shirt =
+    head.parent?.children.find(
+      (child) => child !== head && child instanceof T.Mesh && child.userData.bustA,
+    ) ??
+    head.parent?.children.find(
+      (child) => child !== head && child instanceof T.Mesh,
+    );
+  const rings = sections.map((a) => new T.Vector4(...a.slice(0, 4)));
+  const drops = sections.map((a) => a[4]);
+  function syncProfile() {
+    const dynamic = bustProfile(shirt);
+    if (!dynamic || dynamic.rings.length < sections.length * 4) return;
+    for (let i = 0; i < sections.length; i++) {
+      rings[i].set(
+        dynamic.rings[4 * i],
+        dynamic.rings[4 * i + 1],
+        dynamic.rings[4 * i + 2],
+        dynamic.rings[4 * i + 3],
+      );
+      drops[i] = dynamic.drops[i];
+    }
+  }
   mesh.geometry.addEventListener("dispose", () => depth?.dispose());
   function update() {
     if (!depth) return;
+    syncProfile();
     mesh.updateMatrix();
     head.updateMatrix();
     toNeck.multiplyMatrices(head.matrix, mesh.matrix);
@@ -122,6 +146,7 @@ export function surface(
       toGroom,
       toScalp,
       fromScalp,
+      () => bustProfile(shirt),
     );
   }
   function compile(s: T.WebGLProgramParametersWithUniforms) {
@@ -135,8 +160,8 @@ export function surface(
         shirtSize: { value: scale },
         clearance: { value: d.margin * 0.001 },
         skinDepth: { value: depth },
-        rings: { value: sections.map((a) => new T.Vector4(...a.slice(0, 4))) },
-        drops: { value: sections.map((a) => a[4]) },
+        rings: { value: rings },
+        drops: { value: drops },
       });
     }
     const begin = s.vertexShader.indexOf("#include <begin_vertex>"),

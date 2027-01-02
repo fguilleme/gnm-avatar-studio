@@ -21,6 +21,9 @@ import { hairDetail, hairMode, type Detail } from "./hairDetail";
 import { hairOit } from "./hairOit";
 import { installF } from "./hairF";
 import { HairMotion } from "./hairMotion";
+import { shoulders } from './shoulders';
+import { bustA } from './bustA';
+import { bustFit, portraitLight, bodyDrive } from './playerBust';
 import { illuminate, lighting, tissue } from "./light";
 import { speech } from "./speech";
 import { budget } from "./quality";
@@ -241,6 +244,9 @@ export function Stage(props: {
       skin.map = pigment;
     }
     let hairstyle: ReturnType<typeof createHair>, previous: Groom | undefined;
+    let extension: ReturnType<typeof shoulders>;
+    const fit = bustFit(props.id, props.player && !!props.rx && !query.has('demo'), query);
+    const lightMode = query.get('light');
     let shirt: ReturnType<typeof crewNeck> | undefined;
     let composite: ReturnType<typeof hairOit>;
     function clearHair() {
@@ -380,6 +386,10 @@ export function Stage(props: {
           shirt = crewNeck();
           fitCrewNeck(shirt, body.geometry, neck.position);
           neck.add(shirt);
+          if (fit !== undefined) {
+            extension = shoulders(body, neck, shirt, props.view.light.exposure, fit);
+            if (extension) bustA(shirt, 0, 0, 0, 0, true);
+          }
         }
         const names = Object.keys(meshes[0].morphTargetDictionary!);
         props.onNames(names);
@@ -431,7 +441,12 @@ export function Stage(props: {
             previous = undefined;
             el.dataset.edited = "true";
           }
-          lights.update(view.light);
+          const modeled = !!extension && portraitLight(fit, view.light, lightMode, !!view.trial);
+          lights.update(view.light, modeled);
+          if (extension && !view.trial) {
+            if (lightMode === 'front') lights.key.position.set(0, .65, 4);
+            if (lightMode === 'rake') lights.key.position.set(-5, .75, .45);
+          }
           applyMakeup(view.makeup, t);
           // Sway is a live uniform. Never rebuild geometry or the strand
           // atlas while adjusting only its strength.
@@ -545,6 +560,11 @@ export function Stage(props: {
               0.28,
               d * Math.cos(a) + center,
             );
+            if (extension) {
+              const focus = Math.abs(view.angle) > 60 ? .044 : center;
+              controls.target.set(0, .249, focus);
+              camera.position.set(.687 * Math.sin(a), .249, .687 * Math.cos(a) + focus);
+            }
             if (props.fringeView) {
               controls.target.set(0, 0.235, 0.014);
               camera.position.set(.84*Math.sin(a), .235, .014+.84*Math.cos(a));
@@ -601,7 +621,11 @@ export function Stage(props: {
               o.lip_corner_puller_r = (r * max) / peak;
             }
           }
-          g.scene.position.y = o.breath * 0.00048;
+          g.scene.position.y = extension ? 0 : o.breath * 0.00048;
+          if (extension && shirt) {
+            bustA(shirt, o.breath, ...bodyDrive(o.roll || 0, o.yaw || 0), true);
+            extension.profile();
+          }
           if (neck) neck.rotation.x = neckRest + (o.neckLean || 0) * rad;
           head.rotation.set(
             -(o.pitch || 0) * rad,
@@ -633,7 +657,7 @@ export function Stage(props: {
             hairstyle.material.wireframe = view.wire;
           }
           if (detail?.lighting) shade?.(hairstyle, hairstyle?.guides?.texture);
-          if (shirt) shirt.visible = !view.wire;
+          if (shirt) shirt.visible = !extension && !view.wire;
           for (const m of meshes) {
             rigMaterial(m).wireframe = view.wire;
             const v = m.morphTargetInfluences!;
@@ -651,6 +675,10 @@ export function Stage(props: {
           if (body && lastMakeup?.mascara && lashes === undefined)
             lashes = lashFan(body, head) ?? null;
           lashes?.update(lastMakeup?.mascara ?? 0, closure);
+          if (extension) {
+            g.scene.updateMatrixWorld(true);
+            extension.update();
+          }
           deep?.render();
           updateSkin(view.skin);
           if (composite) composite();
@@ -674,6 +702,12 @@ export function Stage(props: {
           rx?.debugFrame?.(o);
           if (el.hasAttribute("data-probe"))
             Object.assign(el, {
+              bust: extension && {
+                fit, modeled, breath: o.breath, gap: extension.gap(), normalGap: extension.normalGap(),
+                point: extension.mesh.geometry.getAttribute('position').getZ(385),
+                key: lights.key.position.toArray(), intensity: lights.key.intensity,
+                sky: lights.sky.intensity, fill: lights.fill.intensity,
+              },
               renderedLook: {hair:previous,makeup:lastMakeup,light:view.light,eyes:view.eyes,mouth:view.mouth,skin:view.skin,
                 vertices:body && Array.from(body.geometry.attributes.position.array.slice(0,24)),
                 exposure:renderer.toneMappingExposure, reflection:scene.environmentIntensity, detail, edited:!!applied},
@@ -786,6 +820,7 @@ export function Stage(props: {
       if (zoneCamera.current === zoneController) zoneCamera.current = null;
       controls.dispose();
       clearHair();
+      extension?.dispose();
       shirt?.geometry.dispose();
       shirt?.material.dispose();
       if (pigment) original?.dispose();

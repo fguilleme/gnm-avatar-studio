@@ -1,6 +1,7 @@
 import * as T from "three";
 import { solveXpbdE } from "./hairPhysicsE.ts";
 import { followers } from "./hairFollowers.ts";
+import { bustProfile } from "./bustA.ts";
 
 export type Fall = { base: number; steps: number };
 export type HairGuideOptions = {
@@ -122,6 +123,8 @@ export class HairGuides {
   private readonly margin: number;
   private readonly shirtScaleX: number;
   private readonly shirtScaleZ: number;
+  private readonly shirtScaleY: number;
+  private readonly shirt?: T.Object3D;
   contacts = 0;
   private mesh: T.Mesh;
   private points: GuidePoint[];
@@ -163,6 +166,17 @@ export class HairGuides {
     this.margin = T.MathUtils.clamp(options?.margin ?? 2, 0, 6) * 0.001;
     this.shirtScaleX = shirtScale.x;
     this.shirtScaleZ = shirtScale.z;
+    this.shirt =
+      head.parent?.children.find(
+        (child) => child !== head && child instanceof T.Mesh && child.userData.bustA,
+      ) ??
+      head.parent?.children.find(
+        (child) => child !== head && child instanceof T.Mesh,
+      );
+    this.shirtScaleY =
+      this.shirt && Math.abs(this.shirt.scale.y) < 0.01
+        ? this.shirt.scale.y
+        : 0.001;
     const rows = bind(mesh, falls, this.width, compact ? 64 : 128);
     const data = new Float32Array(rows.length * this.width * 4);
     this.texture = new T.DataTexture(
@@ -622,11 +636,22 @@ export class HairGuides {
 
   private profileAt(y: number, zNorm: number) {
     const frontness = Math.max(0, zNorm);
+    const dynamic = bustProfile(this.shirt);
+    const useDynamic =
+      !!dynamic && dynamic.rings.length >= shirtSections.length * 4;
+    const rings = useDynamic ? dynamic!.rings : undefined;
+    const drops = useDynamic ? dynamic!.drops : undefined;
     let minY = Infinity;
     let maxY = -Infinity;
     for (let s = 0; s < shirtSections.length; s++) {
       const section = shirtSections[s];
-      const sy = (section[3] - section[4] * frontness * frontness) * 0.001;
+      const height = rings
+        ? rings[4 * s + 3] * this.shirtScaleY
+        : section[3] * 0.001;
+      const drop = rings
+        ? drops![s] * this.shirtScaleY
+        : section[4] * 0.001;
+      const sy = height - drop * frontness * frontness;
       minY = Math.min(minY, sy);
       maxY = Math.max(maxY, sy);
     }
@@ -637,8 +662,20 @@ export class HairGuides {
     for (let i = 0; i < shirtSections.length - 1; i++) {
       const a = shirtSections[i];
       const b = shirtSections[i + 1];
-      const ay = (a[3] - a[4] * frontness * frontness) * 0.001;
-      const by = (b[3] - b[4] * frontness * frontness) * 0.001;
+      const ay =
+        (rings ? rings[4 * i + 3] * this.shirtScaleY : a[3] * 0.001) -
+        (rings ? drops![i] * this.shirtScaleY : a[4] * 0.001) *
+          frontness *
+          frontness;
+      const by =
+        (rings
+          ? rings[4 * (i + 1) + 3] * this.shirtScaleY
+          : b[3] * 0.001) -
+        (rings
+          ? drops![i + 1] * this.shirtScaleY
+          : b[4] * 0.001) *
+          frontness *
+          frontness;
       const t = T.MathUtils.clamp((y - ay) / (by - ay || 1), 0, 1);
       const error = Math.abs(y - T.MathUtils.lerp(ay, by, t));
       if (error < bestError) {
@@ -649,9 +686,31 @@ export class HairGuides {
     }
     const a = shirtSections[best];
     const b = shirtSections[best + 1];
-    this.profileWidth = T.MathUtils.lerp(a[0], b[0], bestT) * this.shirtScaleX;
-    this.profileFront = T.MathUtils.lerp(a[1], b[1], bestT) * this.shirtScaleZ;
-    this.profileBack = T.MathUtils.lerp(a[2], b[2], bestT) * this.shirtScaleZ;
+    this.profileWidth = T.MathUtils.lerp(
+      rings ? rings[4 * best] * this.shirtScaleX : a[0] * this.shirtScaleX,
+      rings
+        ? rings[4 * (best + 1)] * this.shirtScaleX
+        : b[0] * this.shirtScaleX,
+      bestT,
+    );
+    this.profileFront = T.MathUtils.lerp(
+      rings
+        ? rings[4 * best + 1] * this.shirtScaleZ
+        : a[1] * this.shirtScaleZ,
+      rings
+        ? rings[4 * (best + 1) + 1] * this.shirtScaleZ
+        : b[1] * this.shirtScaleZ,
+      bestT,
+    );
+    this.profileBack = T.MathUtils.lerp(
+      rings
+        ? rings[4 * best + 2] * this.shirtScaleZ
+        : a[2] * this.shirtScaleZ,
+      rings
+        ? rings[4 * (best + 1) + 2] * this.shirtScaleZ
+        : b[2] * this.shirtScaleZ,
+      bestT,
+    );
     return true;
   }
 
