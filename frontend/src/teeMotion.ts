@@ -2,7 +2,7 @@ import {bustA,type BustShirt} from './bustA.ts';
 import {bodyDrive} from './playerBust.ts';
 
 // Follow the composed pose; the low-pass envelope never writes back into it.
-export function teeMotion(shirt: BustShirt) {
+export function teeMotion(shirt: BustShirt, visibleTee = true) {
   let last=0, b=0, left=0, right=0, turn=0, accent=0, old=0;
   return (now:number, active:boolean, breath:number, roll:number, yaw:number, phase:string, jaw:number) => {
     if (!active && !shirt.userData.bust?.enabled) return;
@@ -19,6 +19,6 @@ export function teeMotion(shirt: BustShirt) {
     left+=(rise+Math.max(0,bias)+.45*l-left)*k;
     right+=(rise+Math.max(0,-bias)+.45*r-right)*k;
     turn+=(.32*t-turn)*k;
-    bustA(shirt,b,left,right,turn,active,true);
+    bustA(shirt,b,left,right,turn,active,visibleTee);
   };
 }

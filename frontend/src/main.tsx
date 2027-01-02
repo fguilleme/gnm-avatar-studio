@@ -33,7 +33,7 @@ const talking = player && playerQuery.get('talk') === '1';
 function conversationLink(id: string) {
   const query = new URLSearchParams({ talk: '1', id });
   const bust = playerQuery.get('bust');
-  if (playerQuery.get('id') === id && bust && ['classic', 'portrait', 'natural', 'off'].includes(bust))
+  if (playerQuery.get('id') === id && bust && ['adaptive', 'classic', 'portrait', 'natural', 'off'].includes(bust))
     query.set('bust', bust);
   return '/player?' + query;
 }

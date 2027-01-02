@@ -155,7 +155,7 @@ export function Stage(props: {
         // once per viewport, not per line of dialogue. Keep the canvas full
         // size so shoulders and scenery still extend behind the controls.
         const bottom = safeArea.offsetTop + safeArea.clientHeight;
-        camera.zoom = frameZoom(camera.zoom, safeArea.clientHeight / (0.76 * h), conversation, fit);
+        camera.zoom = frameZoom(camera.zoom, safeArea.clientHeight / (0.76 * h), conversation, fit, animateTee);
         // With the HUD up a short screen can require a downward shift.
         // Bound both sides of the head rather than scaling it down again.
         const topLimit = h / 2 - 0.42 * h * camera.zoom - safeArea.offsetTop;
@@ -393,8 +393,8 @@ export function Stage(props: {
             if (extension) bustA(shirt, 0, 0, 0, 0, true);
           }
         }
-        const driveTee = shirt && !extension && animateTee && props.player &&
-          !props.view.trial && !query.has('demo') ? teeMotion(shirt) : undefined;
+        const driveTee = shirt && animateTee && props.player &&
+          !props.view.trial && !query.has('demo') ? teeMotion(shirt, !extension) : undefined;
         const names = Object.keys(meshes[0].morphTargetDictionary!);
         props.onNames(names);
         const eyes = eyeRig(props.id, el, head, [left, right], meshes, camera, lights);
@@ -564,7 +564,7 @@ export function Stage(props: {
               0.28,
               d * Math.cos(a) + center,
             );
-            if (extension) {
+            if (extension && !driveTee) {
               const focus = Math.abs(view.angle) > 60 ? .044 : center;
               controls.target.set(0, .249, focus);
               camera.position.set(.687 * Math.sin(a), .249, .687 * Math.cos(a) + focus);
@@ -629,7 +629,7 @@ export function Stage(props: {
           driveTee?.(t, true, o.breath, o.roll || 0, o.yaw || 0,
             speech.bound ? 'speaking' : rx?.phase ?? 'idle', o.jaw_drop || 0);
           if (extension && shirt) {
-            bustA(shirt, o.breath, ...bodyDrive(o.roll || 0, o.yaw || 0), true);
+            if (!driveTee) bustA(shirt, o.breath, ...bodyDrive(o.roll || 0, o.yaw || 0), true);
             extension.profile();
           }
           if (neck) neck.rotation.x = neckRest + (o.neckLean || 0) * rad;
