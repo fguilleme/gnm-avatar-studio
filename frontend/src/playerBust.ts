@@ -17,6 +17,11 @@ export function bustFit(
   return preset === 'portrait' ? portrait : preset === 'natural' ? 0 : undefined;
 }
 
+// Classic conversations can shift for the composer without changing Player scale.
+export function frameZoom(zoom: number, limit: number, conversation: boolean, fit: number | undefined) {
+  return conversation && fit === undefined ? zoom : Math.min(zoom, limit);
+}
+
 export function portraitLight(fit: number | undefined, light: typeof lighting, mode: string | null, draft: boolean) {
   if (draft || fit !== portrait) return false;
   if (mode !== null) return mode === 'model';

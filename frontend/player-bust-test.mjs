@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { bustFit, portraitLight, bodyDrive } from './src/playerBust.ts';
+import { bustFit, frameZoom, portraitLight, bodyDrive } from './src/playerBust.ts';
 
 const prefs = new Map([['bust:one', 'portrait'], ['bust:two', 'natural'], ['bust:bad', 'unknown']]);
 const read = key => prefs.get(key) ?? null;
@@ -15,6 +15,15 @@ assert.equal(fit('one', 'id=one&bust=off'), undefined);
 assert.equal(fit('one'), portrait); // link did not persist
 assert.equal(bustFit('one', false, new URLSearchParams(), read), undefined);
 assert.equal(bustFit('one', true, new URLSearchParams(), () => { throw Error('storage blocked'); }), undefined);
+
+// A short viewport would otherwise shrink the classic Player for the composer.
+const zoom = (fit, conversation = true) => frameZoom(0.9, 0.6, conversation, fit);
+assert.equal(zoom(fit('other')), 0.9);
+assert.equal(zoom(fit('one', 'id=one&bust=off')), 0.9);
+assert.equal(zoom(portrait), 0.6);
+assert.equal(zoom(natural), 0.6);
+assert.equal(zoom(undefined, false), 0.6); // demo framing
+assert.equal(frameZoom(0.5, 0.6, true, natural), 0.5);
 
 const light = {rig:'studio',tone:'neutral',reflection:55,exposure:176};
 assert(portraitLight(portrait, light, null, false));

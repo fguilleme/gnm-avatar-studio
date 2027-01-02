@@ -23,7 +23,7 @@ import { installF } from "./hairF";
 import { HairMotion } from "./hairMotion";
 import { shoulders } from './shoulders';
 import { bustA } from './bustA';
-import { bustFit, portraitLight, bodyDrive } from './playerBust';
+import { bustFit, frameZoom, portraitLight, bodyDrive } from './playerBust';
 import { illuminate, lighting, tissue } from "./light";
 import { speech } from "./speech";
 import { budget } from "./quality";
@@ -136,6 +136,9 @@ export function Stage(props: {
     let density = Math.min(window.devicePixelRatio, 1.65),
       slow = 0,
       compact = innerWidth < 520;
+    let query = new URLSearchParams(props.view.trial?.query ?? location.search);
+    const conversation = props.player && !!props.rx && !query.has('demo');
+    const fit = bustFit(props.id, conversation, query);
     const safeArea = talkFrame.current;
     const resize = () => {
       let w = el.clientWidth,
@@ -151,7 +154,7 @@ export function Stage(props: {
         // once per viewport, not per line of dialogue. Keep the canvas full
         // size so shoulders and scenery still extend behind the controls.
         const bottom = safeArea.offsetTop + safeArea.clientHeight;
-        camera.zoom = Math.min(camera.zoom, safeArea.clientHeight / (0.76 * h));
+        camera.zoom = frameZoom(camera.zoom, safeArea.clientHeight / (0.76 * h), conversation, fit);
         // With the HUD up a short screen can require a downward shift.
         // Bound both sides of the head rather than scaling it down again.
         const topLimit = h / 2 - 0.42 * h * camera.zoom - safeArea.offsetTop;
@@ -178,7 +181,6 @@ export function Stage(props: {
     const motion = new Motion(),
       strands = new HairMotion(),
       meshes: T.SkinnedMesh[] = [];
-    let query = new URLSearchParams(props.view.trial?.query ?? location.search);
     let ocular: ReturnType<typeof eyeRig> | undefined;
     const baseEyes = settings(query, null, false);
     // The procedural environment itself needs a half-float PMREM. A DOM
@@ -245,7 +247,6 @@ export function Stage(props: {
     }
     let hairstyle: ReturnType<typeof createHair>, previous: Groom | undefined;
     let extension: ReturnType<typeof shoulders>;
-    const fit = bustFit(props.id, props.player && !!props.rx && !query.has('demo'), query);
     const lightMode = query.get('light');
     let shirt: ReturnType<typeof crewNeck> | undefined;
     let composite: ReturnType<typeof hairOit>;
