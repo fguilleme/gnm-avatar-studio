@@ -40,6 +40,7 @@ function conversationLink(id: string) {
 const demo=talking&&new URLSearchParams(location.search).get('demo')==='1';
 const ReactionDemo=lazy(()=>import('./ReactionDemo'));
 export type Avatar = {
+  bust?: import('./playerBust').BustMode | null;
   id: string;
   name: string;
   coverage: number;
@@ -86,7 +87,7 @@ function App() {
     const { hair, makeup, light } = look;
     const panels = face(i, look, talking && !demo, new URLSearchParams(location.search));
     setView(v => ({
-      ...v, hair, makeup, light, ...panels, preview: undefined,
+      ...v, hair, makeup, light, ...panels, preview: undefined, bust: avatar?.bust ?? 'default',
       rigRevision: avatar ? avatar.look?.revision ?? 0 : undefined,
     }));
     if (i) localStorage.setItem("current", i);
@@ -318,6 +319,8 @@ function App() {
               online,
               removed,
               refresh,
+              onBustSaved: (key: string, bust: NonNullable<Avatar['bust']>) =>
+                setList(items => items.map(a => a.id === key ? { ...a, bust } : a)),
               onRenamed: ({ id, name }: Pick<Avatar, "id" | "name">) => setList(items =>
                 items.map(a => a.id === id ? { ...a, name } : a)),
               onSaved: (key: string, look: SharedLook) => {

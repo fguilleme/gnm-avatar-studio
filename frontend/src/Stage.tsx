@@ -40,6 +40,7 @@ import "./stageCamera.css";
 import { rendered } from './trial';
 export type View = {
   inspectMakeup?: "before" | "after";
+  bust?: import('./playerBust').BustMode;
   trial?: { rig:string; query:string };
   eyes?: Options;
   mouth?: Mouth;
@@ -139,7 +140,9 @@ export function Stage(props: {
       compact = innerWidth < 520;
     let query = new URLSearchParams(props.view.trial?.query ?? location.search);
     const conversation = props.player && !!props.rx && !query.has('demo');
-    const { fit, animateTee } = resolveBust(props.id, conversation, query);
+    const { fit, animateTee } = resolveBust(
+      props.id, conversation, query, undefined, props.view.bust, !!props.view.trial,
+    );
     const safeArea = talkFrame.current;
     const resize = () => {
       let w = el.clientWidth,
@@ -394,7 +397,7 @@ export function Stage(props: {
           }
         }
         const driveTee = shirt && animateTee && props.player &&
-          !props.view.trial && !query.has('demo') ? teeMotion(shirt, !extension) : undefined;
+          !query.has('demo') ? teeMotion(shirt, !extension) : undefined;
         const names = Object.keys(meshes[0].morphTargetDictionary!);
         props.onNames(names);
         const eyes = eyeRig(props.id, el, head, [left, right], meshes, camera, lights);
@@ -405,6 +408,10 @@ export function Stage(props: {
         const rad = Math.PI / 180;
         let frozen: View["inspectMakeup"];
         function tick(t: number) {
+          if (!props.player && el.dataset.trialPaused) {
+            frame = requestAnimationFrame(tick);
+            return;
+          }
           const { pose, view } = latest.current;
           // Repaint just the already posed scene. No sampling or guide steps
           // between comparison frames, and never store Before as a draft.
@@ -834,7 +841,7 @@ export function Stage(props: {
       lights.dispose();
       renderer.dispose();
     };
-  }, [props.id, props.player, props.player ? props.view.rigRevision : undefined, retry]);
+  }, [props.id, props.player, props.player ? props.view.rigRevision : undefined, props.player ? props.view.bust : undefined, retry]);
   return (
     <div
       className="surface"

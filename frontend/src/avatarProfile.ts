@@ -2,6 +2,7 @@ import type { Reactions, Temperament } from "./reactions";
 
 export type Engine = { id: string; label: string; voices: string[] };
 export type Profile = {
+  bust?: import('./playerBust').BustMode;
   engine: string;
   voices: Record<string, string>;
   persona: string;

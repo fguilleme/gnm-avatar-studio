@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { bustFit, frameZoom, portraitLight, bodyDrive } from './src/playerBust.ts';
+import { resolveBust, bustFit, frameZoom, portraitLight, bodyDrive } from './src/playerBust.ts';
 
 const prefs = new Map([['bust:one', 'portrait'], ['bust:two', 'natural'], ['bust:bad', 'unknown']]);
 const read = key => prefs.get(key) ?? null;
@@ -15,6 +15,20 @@ assert.equal(fit('one', 'id=one&bust=off'), undefined);
 assert.equal(fit('one'), portrait); // link did not persist
 assert.equal(bustFit('one', false, new URLSearchParams(), read), undefined);
 assert.equal(bustFit('one', true, new URLSearchParams(), () => { throw Error('storage blocked'); }), undefined);
+
+const mode = (saved, query = '', draft = false, talking = true) =>
+  resolveBust('one', talking, new URLSearchParams(query), read, saved, draft);
+assert.equal(mode('adaptive').fit, 0);
+assert.equal(mode('adaptive', '', false, false).animateTee, true);
+assert.equal(mode('default').fit, portrait); // legacy browser preference
+assert.equal(mode('classic', 'id=one&bust=natural').fit, 0);
+assert.equal(mode('classic', 'id=two&bust=portrait').animateTee, true);
+assert.equal(mode('classic', 'id=one&bust=portrait', true).animateTee, true);
+assert.equal(mode('off').fit, undefined);
+assert.equal(mode('off').animateTee, false);
+assert.equal(mode('portrait').fit, portrait);
+assert.equal(mode('natural').animateTee, false);
+assert.equal(mode('adaptive', 'id=one&bust=unknown').fit, 0);
 
 // A short viewport would otherwise shrink the classic Player for the composer.
 const zoom = (fit, conversation = true) => frameZoom(0.9, 0.6, conversation, fit);

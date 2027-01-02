@@ -18,6 +18,7 @@ export function tryConversation(
   expected: View["makeup"],
   expectedHair: View["hair"],
   expectedEyes?: View["eyes"],
+  bust?: View["bust"],
 ) {
   const canvas = document.querySelector<HTMLCanvasElement>(
     ".app main .surface > canvas",
@@ -39,7 +40,7 @@ export function tryConversation(
     id,
     key,
     query: frame.query.toString(),
-    view: { hair, makeup, light, eyes, mouth, skin, preview, bg },
+    view: { hair, makeup, light, eyes, mouth, skin, preview, bg, bust },
   };
   // A tab-local capability; no settings, portrait or rig in HTTP requests.
   // Blob URLs avoid the Web Storage quota for large morphology buffers.
@@ -59,8 +60,24 @@ export function tryConversation(
     tab.location.replace(
       "/player?talk=1&id=" + encodeURIComponent(id) + "#draft=" + key,
     );
+    // Mobile WebKit can starve the new tab while both WebGL surfaces draw.
+    // Keep the Studio rig and edits mounted; yield only the background render.
+    const resume = () => {
+      if (canvas.dataset.trialPaused === key) delete canvas.dataset.trialPaused;
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pointerdown', resume, true);
+      window.removeEventListener('keydown', resume, true);
+      document.removeEventListener('visibilitychange', visible);
+    };
+    const visible = () => { if (!document.hidden) resume(); };
+    canvas.dataset.trialPaused = key;
+    window.addEventListener('focus', resume);
+    window.addEventListener('pointerdown', resume, true);
+    window.addEventListener('keydown', resume, true);
+    document.addEventListener('visibilitychange', visible);
     const timer = window.setInterval(() => {
       if (tab.closed) {
+        resume();
         clearInterval(timer);
         release();
       }

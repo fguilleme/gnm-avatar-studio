@@ -1,5 +1,6 @@
 import { moves, headPath, type HeadTest } from "./headTest";
 import { Dial } from "./Dial";
+import { bustModes, type BustMode } from './playerBust';
 import { tryConversation } from "./trial";
 import { playerLook } from "./appearance";
 import { lights } from "./editing";
@@ -376,10 +377,11 @@ import { Lab } from "./Lab";
 import { SkinPanel } from "./SkinPanel";
 import { face, snapshot, type Draft, type SharedLook } from "./appearance";
 function LookControls({
-  avatar, draftView, submitted, edit, onSaved, savedLook, trackSave,
+  avatar, draftView, submitted, edit, onSaved, savedLook, trackSave, saveBust,
 }: {
   avatar: Avatar;
   draftView: Draft;
+  saveBust: () => Promise<void>;
   trackSave: (request: Promise<number | undefined>) => void;
   submitted: (draft: Draft) => Draft;
   edit: (value: Partial<Draft>) => void;
@@ -396,6 +398,7 @@ function LookControls({
   async function save() {
     setSaving(true);
     try {
+      await saveBust();
       const saved: SharedLook = await api(`avatars/${id}/look`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -456,7 +459,7 @@ function LookControls({
       >
         {saving ? "Saving…" : "Save appearance to avatar"}
       </button>
-      <p>Saves face shape, eyes, hair, skin, mouth, makeup and lighting. Poses and diagnostics stay temporary.</p>
+      <p>Saves bust mode, face shape, eyes, hair, skin, mouth, makeup and lighting. Poses and diagnostics stay temporary.</p>
       {notice && <p role="status">{notice}</p>}
       {look && localStorage.getItem("lookDirty:" + id) && (
         <button
@@ -575,6 +578,7 @@ export default function Studio({
   online,
   removed,
   onRenamed,
+  onBustSaved,
   onSaved,
   refresh,
 }: {
@@ -589,6 +593,7 @@ export default function Studio({
   names: string[];
   online: boolean;
   removed: (key: string) => void;
+  onBustSaved: (id: string, value: BustMode) => void;
   onRenamed: (entry: Pick<Avatar, "id" | "name">) => void;
   onSaved: (id: string, look: SharedLook) => void;
   refresh: (i?: string) => Promise<void>;
@@ -597,10 +602,11 @@ export default function Studio({
   const [tab, setTab] = useState<string>(
     new URLSearchParams(location.search).get("makeup") === "liner"
       ? "makeup"
+      : new URLSearchParams(location.search).get("panel") === "motion" ? "motion"
       : new URLSearchParams(location.search).get("panel") === "eyes" ? "eyes" : "library",
   );
   // An empty ID at first mount can mean the library is still loading.
-  const pendingEyes = useRef(tab === "eyes");
+  const pendingEyes = useRef(tab === "eyes" || tab === "motion");
   // Keep the Studio document alive until the PUT (including a native shape
   // export) has committed. A failed save or intervening edit cancels the jump.
   const pending = useRef<{ open: boolean } | null>(null);
@@ -627,6 +633,9 @@ export default function Studio({
     });
   }
   useEffect(() => {
+    if (id && pendingEyes.current && tab === 'motion') {
+      document.querySelector('[aria-controls="pane-motion"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
     if (id) pendingEyes.current = false;
     else if (!pendingEyes.current) setTab("library");
   }, [id]);
@@ -645,6 +654,26 @@ export default function Studio({
     [hold, setHold] = useState(1400);
   const current = list.find((a) => a.id === id),
     src = url(id);
+  const bust = v.bust ?? 'default';
+  const previous = current?.bust ?? 'default';
+  const [bustState, reportBust] = useState({id:'', busy:false, text:''});
+  const savingBust = bustState.id === id && bustState.busy;
+  async function saveBust() {
+    if (!current || bust === previous) return;
+    reportBust({id,busy:true,text:'Saving…'});
+    try {
+      const result = await api(`avatars/${id}/profile`, {
+        method:'PATCH', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({previous,bust}),
+      });
+      if (result.bust !== bust) throw Error('Check the saved bust mode.');
+      onBustSaved(id,bust);
+      reportBust({id,busy:false,text:'Saved to avatar. Reopen Player to apply.'});
+    } catch (e) {
+      reportBust({id,busy:false,text:String(e)});
+      throw e;
+    }
+  }
   const update = (q: Partial<Pose>) => setPose((prev) => ({ ...prev, ...q }));
   const look = (angle: number) => setView({ ...v, angle, reset: v.reset + 1 });
   async function upload(files: FileList) {
@@ -838,7 +867,7 @@ export default function Studio({
           aria-label="Try in conversation"
           onClick={() => {
             try {
-              tryConversation(id, v.makeup, v.hair, v.eyes);
+              tryConversation(id, v.makeup, v.hair, v.eyes, bust);
             } catch (e) {
               alert(String(e));
             }
@@ -1439,6 +1468,25 @@ export default function Studio({
           </section>
         </div>
         <div id="pane-motion" className="rail-page" hidden={tab !== "motion"}>
+          {current && <>
+            <h3>Player · Bust &amp; shoulders</h3>
+            <section className="bust-choice">
+              <label htmlFor="bust-mode">Bust mode · {current.name}</label>
+              <select id="bust-mode" aria-describedby="bust-hint" data-help="Choisissez le mouvement du buste et le cadrage du Player pour cet avatar."
+                value={bust} disabled={savingBust || current.bust === null} onChange={e=>{
+                  const value=e.currentTarget.value as BustMode;
+                  setView(prev=>({...prev,bust:value}));
+                  reportBust({id,busy:false,text:''});
+                }}>
+                {Object.entries(bustModes).map(([key,[name]])=><option key={key} value={key}>{name}</option>)}
+              </select>
+              <p id="bust-hint">{bustModes[bust][1]}</p>
+              <small>Saved: {previous === 'default' ? 'Default' : bustModes[previous][0]} · Use Try to preview without saving.</small>
+              <button data-help="Enregistre seulement le mode de buste dans le profil de cet avatar." disabled={savingBust || bust===previous || current.bust===null}
+                onClick={()=>trackSave(saveBust().then(()=>current.look?.revision ?? 0,()=>undefined))}>Save to Avatar</button>
+              <span role="status">{current.bust===null ? 'Profile unavailable.' : (bustState.id===id && bustState.text) || (bust!==previous?'Unsaved draft':'')}</span>
+            </section>
+          </>}
           <h3>Head motion · hair test</h3>
           <section className="head-tests" aria-label="Head motion test">
             {moves.map(m => <button data-help="Anime temporairement la tête pour observer les cheveux, sans modifier la pose." key={m.axis+m.ms} disabled={!id || !!test || playing || p.idle || capture}
@@ -1584,6 +1632,7 @@ export default function Studio({
             <LookControls
               key={`look:${id}`}
               avatar={current}
+              saveBust={saveBust}
               trackSave={trackSave}
               submitted={submitted}
               draftView={h.current}

@@ -1,3 +1,10 @@
+.rail-page .bust-choice {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:12px;line-height:1.4;overflow-wrap:anywhere}
+.bust-choice label {font-weight:600;color:#f0f3f5}
+.rail-app .rail-panel .bust-choice select,.rail-app .rail-panel .bust-choice button {width:100%;min-height:44px;font-size:16px}
+.bust-choice p {margin:0;color:#e3e7ed;font-size:14px}
+.bust-choice small {color:#b4bdcb;font-size:13px}
+.bust-choice button:not(:disabled) {background:#ace4d3;color:#13262b;font-weight:600}
+.bust-choice [role=status] {color:#ace4d3;font-size:13px}
 /* Distinct from Player: one persistent camera and independent scroll per panel. */
 .app.rail-app {
   grid-template:

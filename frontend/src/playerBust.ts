@@ -1,5 +1,14 @@
 import type { lighting } from './light';
 
+export const bustModes = {
+  default: ['Default · Browser', 'Use the previous preference for this avatar on this browser, or a fixed shirt if none is set.'],
+  off: ['Off · Fixed', 'Keep a fixed shirt in both modes. Head and facial animation stay on.'],
+  classic: ['Classic · Animated', 'Animate the shirt and shoulders in both modes. Keep the collar anchored and the same zoom.'],
+  natural: ['Natural', 'Fixed shirt in Player. In conversation, show moving shoulders with a wider frame and saved lighting.'],
+  portrait: ['Portrait', 'Fixed shirt in Player. In conversation, widen the frame and add shoulder definition and portrait lighting where compatible.'],
+  adaptive: ['Adaptive', 'Animate the shirt in Player and bare shoulders in conversation. Keep the same zoom and lighting.'],
+} as const;
+export type BustMode = keyof typeof bustModes;
 // Opt in per browser with localStorage.setItem('bust:' + id, 'classic') for an animated shirt.
 // A /player?talk=1&id=…&bust=adaptive|classic|natural|portrait|off link overrides just that avatar.
 // Never infer a fit from a display name or a shared mesh. Zero is an active fit.
@@ -7,10 +16,13 @@ const portrait = 1.16;
 export function resolveBust(
   id: string, conversation: boolean, query: URLSearchParams,
   read: (key: string) => string | null = key => localStorage.getItem(key),
+  saved: BustMode = 'default', draft = false,
 ) {
   const disabled = { fit: undefined, animateTee: false };
   if (!id) return disabled;
-  let preset = query.get('id') === id ? query.get('bust') : null;
+  // A trial owns its snapshot. Links never overwrite the profile.
+  const link = !draft && query.get('id') === id ? query.get('bust') : null;
+  let preset = link && Object.hasOwn(bustModes, link) && link !== 'default' ? link : saved === 'default' ? null : saved;
   if (preset === null) {
     try { preset = read('bust:' + id); }
     catch { return disabled; } // Storage may be disabled in private browsing.

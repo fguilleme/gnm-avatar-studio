@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from .control import control
 from .avatar_look import AvatarLook, checked, load_look, save_look
-from .player_profile import PlayerProfile, load_profile, save_profile
+from .player_profile import BustChange, PlayerProfile, load_profile, save_profile
 from .speech_api import router as speech_routes
 from .capture import router as capture_routes
 from .editor import register
@@ -203,6 +203,11 @@ def entries(folder):
                 info["look"] = look.model_dump()
                 if look.morphology is not None:
                     info["morphology"] = look.morphology
+            # Expose only the rendering preference, never the rest of the profile.
+            try:
+                info["bust"] = load_profile(d).bust
+            except HTTPException:
+                info["bust"] = None  # Preserve access to avatars with unreadable settings.
             yield info
 
 
@@ -321,6 +326,20 @@ def get_profile(key: str):
         if not finished(d):
             raise HTTPException(404, "Avatar not found")
         return load_profile(d)
+
+
+@app.patch("/api/v1/avatars/{key}/profile")
+def update_bust(key: str, change: BustChange):
+    with library_lock:
+        d = directory(key)
+        if not finished(d):
+            raise HTTPException(404, "Avatar not found")
+        profile = load_profile(d)
+        if profile.bust != change.previous:
+            raise HTTPException(409, "Bust changed elsewhere. Reload Studio.")
+        profile.bust = change.bust
+        saved = save_profile(d, profile)
+        return {"bust": saved.bust, "revision": saved.revision}
 
 
 @app.put("/api/v1/avatars/{key}/profile")

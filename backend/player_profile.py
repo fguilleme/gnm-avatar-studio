@@ -22,7 +22,16 @@ class ReactionProfile(Strict):
     patience: Literal[1300, 2100] = 1300
 
 
+Bust = Literal["default", "off", "classic", "natural", "portrait", "adaptive"]
+
+
+class BustChange(Strict):
+    previous: Bust
+    bust: Bust
+
+
 class PlayerProfile(Strict):
+    bust: Bust = "default"
     revision: int = Field(ge=0)
     temperament: Temperament = "balanced"
     persona: str = Field(default="", max_length=1600)
@@ -55,7 +64,10 @@ def load_profile(folder: Path) -> PlayerProfile:
 
 def save_profile(folder: Path, profile: PlayerProfile) -> PlayerProfile:
     # The caller holds library_lock through the version check and rename.
-    if profile.revision != load_profile(folder).revision:
+    current = load_profile(folder)
+    if "bust" not in profile.model_fields_set:
+        profile = profile.model_copy(update={"bust": current.bust})
+    if profile.revision != current.revision:
         raise HTTPException(409, "Settings changed elsewhere.")
     saved = profile.model_copy(update={"revision": profile.revision + 1})
     with NamedTemporaryFile(dir=folder, delete=False) as tmp:

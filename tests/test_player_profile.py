@@ -21,6 +21,26 @@ def client(tmp_path, monkeypatch):
     return TestClient(server.app, base_url="http://localhost")
 
 
+def test_bust_profile_compatibility(client, tmp_path):
+    path = tmp_path / A / "profile.json"
+    path.write_text(json.dumps({"revision": 3, "head": 1.2}))
+    legacy = client.get(URL).json()
+    assert legacy.pop("bust") == "default"
+    change = {"previous": "default", "bust": "adaptive"}
+    assert client.patch(URL, json=change).json() == {"revision": 4, "bust": "adaptive"}
+    saved = path.read_bytes()
+    assert client.patch(URL, json=change).status_code == 409
+    assert client.patch(URL, json={**change, "bust": "invalid"}).status_code == 422
+    assert client.patch(URL, json={**change, "head": 0}).status_code == 422
+    assert path.read_bytes() == saved
+    assert client.get(URL.replace(A, B)).json()["bust"] == "default"
+    # Older clients omit the field when saving unrelated settings.
+    legacy["revision"] = 4
+    assert client.put(URL, json=legacy).json() == {**legacy, "revision": 5, "bust": "adaptive"}
+    entry = next(x for x in client.get("/api/v1/avatars").json() if x["id"] == A)
+    assert entry["bust"] == "adaptive" and "persona" not in entry
+
+
 def test_temperament_is_optional_and_per_avatar(client):
     data = client.get(URL).json()
     assert data.get("temperament") == "balanced"
