@@ -120,6 +120,7 @@ export function bustA(
   right: number,
   turn: number,
   enabled: boolean,
+  visibleTee = false,
 ): void {
   const attribute = shirt.geometry.getAttribute("position");
   if (!attribute || attribute.itemSize !== 3) return;
@@ -145,7 +146,7 @@ export function bustA(
     const y0 = rest[offset + 1];
     const z0 = rest[offset + 2];
     const ring = Math.min(ringCount - 1, Math.floor(i / ringSize));
-    const collar = ring <= 3 ? 0 : smooth(ring, 3.25, 5.2);
+    const collar = visibleTee ? smooth(ring, 5.9, 8.6) : ring <= 3 ? 0 : smooth(ring, 3.25, 5.2);
     const base = 1 - smooth(ring, 13.35, 15);
     const thorax =
       Math.exp(-(((y0 + 24) / 70) ** 2)) * collar * base;
@@ -201,6 +202,9 @@ export function bustA(
   }
 
   profileFromPositions(source, state.rings, state.drops);
+  if (visibleTee && !active) sections.forEach(([w,f,b,y,drop],i)=>{
+    state.rings.set([w,f,b,y],i*4); state.drops[i]=drop;
+  });
   state.version++;
   state.enabled = active;
   state.breath = b;

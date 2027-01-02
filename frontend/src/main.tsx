@@ -28,7 +28,15 @@ if (window.top === window && location.pathname === "/index.html") {
 }
 const player = location.pathname === "/player";
 const Talk=lazy(()=>import('./Talk'));
-const talking=player&&new URLSearchParams(location.search).get('talk')==='1';
+const playerQuery = new URLSearchParams(location.search);
+const talking = player && playerQuery.get('talk') === '1';
+function conversationLink(id: string) {
+  const query = new URLSearchParams({ talk: '1', id });
+  const bust = playerQuery.get('bust');
+  if (playerQuery.get('id') === id && bust && ['classic', 'portrait', 'natural', 'off'].includes(bust))
+    query.set('bust', bust);
+  return '/player?' + query;
+}
 const demo=talking&&new URLSearchParams(location.search).get('demo')==='1';
 const ReactionDemo=lazy(()=>import('./ReactionDemo'));
 export type Avatar = {
@@ -284,7 +292,7 @@ function App() {
           {stage}
           {talking&&id&&<Suspense>{demo?<ReactionDemo rx={rx} id={id} name={list.find(x=>x.id===id)?.name||id}/>:<Talk key={id} rx={rx} {...{id,list,choose,setPose,view}} update={setView}/>}</Suspense>}
           <nav className={talking?'inTalk':''}>
-            {!talking&&<a data-help="Passe à la conversation avec cet avatar." href={'/player?talk=1&id='+id}>Conversation</a>}
+            {!talking&&<a data-help="Passe à la conversation avec cet avatar." href={conversationLink(id)}>Conversation</a>}
             {id && <button data-help="Choisissez le décor derrière le personnage." aria-label="Background" title="Background" popoverTarget="decors"><Picture /></button>}
             {view.trial?<button data-help="Ferme la fenêtre d’essai du brouillon." onClick={()=>window.close()}>Close draft</button>:<a data-help="Revient au Studio pour modifier les avatars." href="/" title="Studio">
               <SlidersHorizontal />

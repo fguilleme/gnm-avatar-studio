@@ -23,7 +23,8 @@ import { installF } from "./hairF";
 import { HairMotion } from "./hairMotion";
 import { shoulders } from './shoulders';
 import { bustA } from './bustA';
-import { bustFit, frameZoom, portraitLight, bodyDrive } from './playerBust';
+import { teeMotion } from './teeMotion';
+import { resolveBust, frameZoom, portraitLight, bodyDrive } from './playerBust';
 import { illuminate, lighting, tissue } from "./light";
 import { speech } from "./speech";
 import { budget } from "./quality";
@@ -138,7 +139,7 @@ export function Stage(props: {
       compact = innerWidth < 520;
     let query = new URLSearchParams(props.view.trial?.query ?? location.search);
     const conversation = props.player && !!props.rx && !query.has('demo');
-    const fit = bustFit(props.id, conversation, query);
+    const { fit, animateTee } = resolveBust(props.id, conversation, query);
     const safeArea = talkFrame.current;
     const resize = () => {
       let w = el.clientWidth,
@@ -392,6 +393,8 @@ export function Stage(props: {
             if (extension) bustA(shirt, 0, 0, 0, 0, true);
           }
         }
+        const driveTee = shirt && !extension && animateTee && props.player &&
+          !props.view.trial && !query.has('demo') ? teeMotion(shirt) : undefined;
         const names = Object.keys(meshes[0].morphTargetDictionary!);
         props.onNames(names);
         const eyes = eyeRig(props.id, el, head, [left, right], meshes, camera, lights);
@@ -623,6 +626,8 @@ export function Stage(props: {
             }
           }
           g.scene.position.y = extension ? 0 : o.breath * 0.00048;
+          driveTee?.(t, true, o.breath, o.roll || 0, o.yaw || 0,
+            speech.bound ? 'speaking' : rx?.phase ?? 'idle', o.jaw_drop || 0);
           if (extension && shirt) {
             bustA(shirt, o.breath, ...bodyDrive(o.roll || 0, o.yaw || 0), true);
             extension.profile();

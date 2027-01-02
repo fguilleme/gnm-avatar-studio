@@ -1,20 +1,27 @@
 import type { lighting } from './light';
 
-// Opt in per browser with localStorage.setItem('bust:' + id, 'portrait') or use 'natural'.
-// A /player?talk=1&id=…&bust=natural|portrait|off link overrides just that avatar.
+// Opt in per browser with localStorage.setItem('bust:' + id, 'classic') for an animated shirt.
+// A /player?talk=1&id=…&bust=classic|natural|portrait|off link overrides just that avatar.
 // Never infer a fit from a display name or a shared mesh. Zero is an active fit.
 const portrait = 1.16;
-export function bustFit(
+export function resolveBust(
   id: string, conversation: boolean, query: URLSearchParams,
   read: (key: string) => string | null = key => localStorage.getItem(key),
 ) {
-  if (!id || !conversation) return undefined;
+  const disabled = { fit: undefined, animateTee: false };
+  if (!id) return disabled;
   let preset = query.get('id') === id ? query.get('bust') : null;
   if (preset === null) {
     try { preset = read('bust:' + id); }
-    catch { return undefined; } // Storage may be disabled in private browsing.
+    catch { return disabled; } // Storage may be disabled in private browsing.
   }
-  return preset === 'portrait' ? portrait : preset === 'natural' ? 0 : undefined;
+  const fit = !conversation ? undefined :
+    preset === 'portrait' ? portrait : preset === 'natural' ? 0 : undefined;
+  return { fit, animateTee: preset === 'classic' };
+}
+
+export function bustFit(...args: Parameters<typeof resolveBust>) {
+  return resolveBust(...args).fit;
 }
 
 // Classic conversations can shift for the composer without changing Player scale.
